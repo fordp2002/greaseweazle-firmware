@@ -9,6 +9,20 @@
 This repository contains the Greaseweazle device firmware and its binary
 releases. Find the tools repository [here][tools].
 
+### This fork: logical mode
+
+This fork (`fordp2002/greaseweazle-firmware`, branch `logical-mode`) adds
+**logical mode** to the firmware for every board (F1, F7, V4/V4.1). Two new
+commands, **READ FM Track** and **READ FM Sector**, decode FM (single
+density, e.g. Acorn DFS) sectors on the Greaseweazle itself and return only
+the sector data over USB.
+
+All existing commands are unchanged, and stock host tools work as normal.
+See [docs/LOGICAL_MODE.md](docs/LOGICAL_MODE.md) for the protocol, building
+and flashing, and the tests (`make -C tests/fm_decode test`).
+[py8dis](https://github.com/fordp2002/py8dis) can read discs in logical mode
+from its DFS GUI.
+
 ### [Purchase a Greaseweazle][rmb]
 ### [Download the Greaseweazle software][Downloads]
 ### [Read the Greaseweazle Wiki](https://github.com/keirf/greaseweazle/wiki)

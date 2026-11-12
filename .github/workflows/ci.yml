@@ -23,6 +23,9 @@ jobs:
     - name: Dependency packages (pip)
       run: python3 -m pip install --user crcmod intelhex
 
+    - name: Logical mode unit tests (host)
+      run: make -C tests/fm_decode test
+
     - name: Build dist
       run: |
         export P=greaseweazle-firmware

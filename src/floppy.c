@@ -126,6 +126,8 @@ static enum {
     ST_zlp,
     ST_read_flux,
     ST_read_flux_drain,
+    ST_read_fm,
+    ST_read_fm_send,
     ST_write_flux_wait_data,
     ST_write_flux_wait_index,
     ST_write_flux,
@@ -914,6 +916,8 @@ static void floppy_read(void)
     }
 }
 
+#include "floppy_fm.c"
+
 
 /*
  * WRITE PATH
@@ -1541,6 +1545,12 @@ static void process_command(void)
             memcpy(&u_buf[2], &bw, sizeof(bw));
             break;
         }
+        case GETINFO_LOGICAL: /* gw_logical_info */ {
+            struct gw_logical_info li;
+            fm_get_info(&li);
+            memcpy(&u_buf[2], &li, sizeof(li));
+            break;
+        }
         case GETINFO_CURRENT_DRIVE:
         case GETINFO_DRIVE(0) ... GETINFO_DRIVE(2): {
             struct gw_drive_info d;
@@ -1622,6 +1632,15 @@ static void process_command(void)
             goto bad_command;
         memcpy(&rf, &u_buf[2], len-2);
         u_buf[1] = floppy_read_prep(&rf);
+        goto out;
+    }
+    case CMD_READ_FM_TRACK:
+    case CMD_READ_FM_SECTOR: {
+        struct gw_read_fm rq;
+        if (len != (2 + sizeof(rq)))
+            goto bad_command;
+        memcpy(&rq, &u_buf[2], sizeof(rq));
+        u_buf[1] = fm_read_prep(&rq, cmd == CMD_READ_FM_SECTOR);
         goto out;
     }
     case CMD_WRITE_FLUX: {
@@ -1790,6 +1809,14 @@ void floppy_process(void)
     case ST_read_flux:
     case ST_read_flux_drain:
         floppy_read();
+        break;
+
+    case ST_read_fm:
+        fm_read_process();
+        break;
+
+    case ST_read_fm_send:
+        fm_read_send();
         break;
 
     case ST_write_flux_wait_data:

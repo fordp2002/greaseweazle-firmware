@@ -22,6 +22,7 @@ else
 
 OBJS += main.o
 OBJS += floppy.o
+OBJS += fm_decode.o
 OBJS += testmode.o
 
 endif

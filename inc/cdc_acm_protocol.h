@@ -81,6 +81,20 @@
 #define CMD_NOCLICK_STEP   22
 #define CMD_MAX            22
 
+/*
+ * LOGICAL MODE COMMANDS (fordp2002 fork; not in upstream Greaseweazle).
+ * Numbered well above CMD_MAX, which is unchanged so that stock host tools
+ * see this firmware exactly as upstream firmware. Stock firmware answers
+ * these with ACK_BAD_COMMAND. Discover support with GETINFO_LOGICAL.
+ */
+/* CMD_READ_FM_TRACK, length=9. Argument is gw_read_fm.
+ * Decodes FM sectors on the current cylinder/head and, after the ACK,
+ * returns a gw_fm_result reply block (see below). */
+#define CMD_READ_FM_TRACK  64
+/* CMD_READ_FM_SECTOR, length=9. Argument is gw_read_fm, nr_sectors=1.
+ * As CMD_READ_FM_TRACK, for the single sector first_sector. */
+#define CMD_READ_FM_SECTOR 65
+
 
 /*
  * CMD_SET_BUS CODES
@@ -108,6 +122,9 @@
 #define ACK_BAD_CYLINDER   11
 #define ACK_OUT_OF_SRAM    12
 #define ACK_OUT_OF_FLASH   13
+/* Logical mode (fork): */
+#define ACK_BAD_SIZE_CODE  14 /* sector size code N not supported */
+#define ACK_BAD_FM_ARGS    15 /* bad nr_sectors, or reply too big */
 
 
 /*
@@ -234,6 +251,60 @@ struct packed gw_delay {
     uint16_t post_write;   /* (usec) min time to next write/step/head-change */
     uint16_t index_mask;   /* (usec) post-trigger index mask */
 };
+
+/* CMD_GET_INFO, index 64 (fork): logical mode capabilities. */
+#define GETINFO_LOGICAL 64
+struct packed gw_logical_info {
+    uint8_t api_version;   /* 1 */
+    uint8_t commands;      /* LCMD_* bit mask */
+    uint8_t max_sectors;   /* largest nr_sectors accepted */
+    uint8_t max_size_code; /* largest N accepted */
+    uint8_t fork_major;
+    uint8_t fork_minor;
+};
+#define LCMD_READ_FM_TRACK  (1u<<0)
+#define LCMD_READ_FM_SECTOR (1u<<1)
+
+/* CMD_READ_FM_TRACK, CMD_READ_FM_SECTOR (fork) */
+struct packed gw_read_fm {
+    uint8_t cyl_id;       /* expected C in ID fields (logical track) */
+    uint8_t head_id;      /* expected H in ID fields (0 for Acorn DFS) */
+    uint8_t first_sector; /* first R wanted (sector read: the R wanted) */
+    uint8_t nr_sectors;   /* sectors wanted (sector read: must be 1) */
+    uint8_t size_code;    /* N: 0=128, 1=256 bytes */
+    uint8_t max_revs;     /* give up after this many revolutions (0 -> 3) */
+    uint8_t flags;        /* LFLAG_* */
+};
+#define LFLAG_ANY_CYL  (1u<<0) /* do not check C */
+#define LFLAG_ANY_HEAD (1u<<1) /* do not check H */
+
+/* Reply to CMD_READ_FM_{TRACK,SECTOR}, sent after a successful ACK:
+ *   gw_fm_result
+ *   nr_sectors x gw_fm_sector     (in R order: first_sector upwards)
+ *   nr_sectors x (128<<N) bytes   (in R order; zeroes if nothing read) */
+struct packed gw_fm_result {
+    uint8_t status;       /* ACK_OKAY, ACK_NO_INDEX or ACK_FLUX_OVERFLOW */
+    uint8_t nr_sectors;
+    uint8_t nr_good;      /* entries with LSEC_OK or LSEC_DELETED */
+    uint8_t revs_used;    /* index pulses seen */
+    uint32_t index_us;    /* last index-to-index time (0 if unknown) */
+    uint32_t elapsed_us;  /* command start to finish */
+    uint16_t cell_ns;     /* final PLL half-cell period */
+    uint8_t last_c;       /* C and H of the last good ID field seen on */
+    uint8_t last_h;       /* the track, wanted or not (diagnostic) */
+};
+struct packed gw_fm_sector {
+    uint8_t status;       /* LSEC_* */
+    uint8_t c, h, r, n;   /* ID field as read (r always set) */
+    uint8_t attempts;     /* data fields decoded for this sector */
+    uint16_t data_crc;    /* data CRC as recorded on disc */
+};
+#define LSEC_OK         0
+#define LSEC_NOT_FOUND  1 /* no matching ID field seen */
+#define LSEC_ID_CRC     2 /* matching ID field seen, always bad CRC */
+#define LSEC_NO_DATA    3 /* good ID field seen, no data field followed */
+#define LSEC_DATA_CRC   4 /* data field always had a bad CRC (data sent) */
+#define LSEC_DELETED    5 /* good data under a deleted data mark */
 
 /* CMD_SWITCH_FW_MODE */
 #define FW_MODE_BOOTLOADER 0

@@ -3,3 +3,5 @@
 *.rej
 /out
 /ext
+tests/fm_decode/test_fm_decode
+tests/fm_decode/test_floppy_fm
