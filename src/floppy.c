@@ -1526,6 +1526,12 @@ static void process_command(void)
     watchdog_arm();
     act_led(TRUE);
 
+    /* Logical mode sector cache: anything that may move the head, change
+     * the drive or disc state, or use u_buf discards it. */
+    if ((cmd != CMD_READ_FM_TRACK) && (cmd != CMD_READ_FM_SECTOR)
+        && (cmd != CMD_GET_INFO) && (cmd != CMD_GET_FLUX_STATUS))
+        fm_cache_invalidate();
+
     switch (cmd) {
     case CMD_GET_INFO: {
         uint8_t idx = u_buf[2];
@@ -1767,6 +1773,7 @@ bad_command:
 
 static void floppy_configure(void)
 {
+    fm_cache_invalidate();
     watchdog_arm();
     floppy_flux_end();
     floppy_state = ST_command_wait;

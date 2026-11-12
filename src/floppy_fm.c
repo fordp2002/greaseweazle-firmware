@@ -6,6 +6,11 @@
  * decoded on the device by fm_decode.c instead of being streamed to the
  * host. The reply is a fixed-size gw_fm_result block.
  *
+ * Good sectors are also kept in a small sector cache at the top of u_buf,
+ * so that further READ FM requests for the same track (typically READ FM
+ * Sector for each sector in turn) are answered without waiting for the
+ * disc to come round again.
+ *
  * Included by floppy.c (like the mcu/ floppy files) so that it shares the
  * read path's static state.
  *
@@ -27,6 +32,25 @@
 #define FM_HDR_SZ  sizeof(struct gw_fm_result)
 #define FM_ENT_SZ  sizeof(struct gw_fm_sector)
 
+/* Sector cache: metadata here, data in the top FM_CACHE_SZ bytes of u_buf
+ * (only command bytes and READ FM replies use u_buf while it is valid;
+ * every other command discards it). */
+#define FM_CACHE_SECTORS    16
+#define FM_CACHE_SZ         (FM_CACHE_SECTORS * FM_MAX_DATA)
+#define FM_CACHE_LIFETIME   time_ms(2000)
+
+static struct {
+    bool_t valid;
+    uint8_t size_code;
+    uint8_t nr;
+    time_t filled;
+    struct fm_cache_entry {
+        uint8_t c, h, r, n;
+        uint8_t deleted;
+        uint16_t crc;
+    } ent[FM_CACHE_SECTORS];
+} fm_cache;
+
 static struct {
     struct gw_read_fm req;
     bool_t started;
@@ -39,6 +63,9 @@ static struct {
     uint8_t status;
     uint8_t last_c, last_h;
     unsigned int last_pkt_len;
+    bool_t use_cache;     /* this command may read and fill the cache */
+    bool_t cache_only;    /* every wanted sector is cached: no disc read */
+    unsigned int nr_cached;
 } fm;
 
 static struct fm_decoder fm_dec;
@@ -64,6 +91,70 @@ static void fm_get_info(struct gw_logical_info *li)
     li->max_size_code = FM_MAX_SIZE_CODE;
     li->fork_major = LOGICAL_FORK_MAJOR;
     li->fork_minor = LOGICAL_FORK_MINOR;
+    li->cache_sectors = (U_BUF_SZ > FM_CACHE_SZ) ? FM_CACHE_SECTORS : 0;
+}
+
+/* Discard the sector cache. Called for every command other than READ FM
+ * and the read-only info commands, and on reset. */
+static void fm_cache_invalidate(void)
+{
+    fm_cache.valid = FALSE;
+    fm_cache.nr = 0;
+}
+
+static uint8_t *fm_cache_data(unsigned int i)
+{
+    return &u_buf[U_BUF_SZ - FM_CACHE_SZ + i * FM_MAX_DATA];
+}
+
+static bool_t fm_entry_matches(uint8_t c, uint8_t h, uint8_t r);
+
+/* Find a cached copy of wanted sector @r. Returns index or -1. */
+static int fm_cache_lookup(uint8_t r)
+{
+    unsigned int i;
+    struct fm_cache_entry *ce;
+
+    if (!fm_cache.valid)
+        return -1;
+    for (i = 0; i < fm_cache.nr; i++) {
+        ce = &fm_cache.ent[i];
+        if ((ce->r == r) && fm_entry_matches(ce->c, ce->h, ce->r))
+            return i;
+    }
+    return -1;
+}
+
+static void fm_cache_add(const struct fm_data *dat)
+{
+    unsigned int i;
+    struct fm_cache_entry *ce;
+
+    if (!fm.use_cache)
+        return;
+    if (!fm_cache.valid) {
+        fm_cache.valid = TRUE;
+        fm_cache.size_code = fm.req.size_code;
+        fm_cache.nr = 0;
+    }
+    for (i = 0; i < fm_cache.nr; i++) {
+        ce = &fm_cache.ent[i];
+        if ((ce->c == dat->id.c) && (ce->h == dat->id.h)
+            && (ce->r == dat->id.r))
+            return; /* already have it */
+    }
+    if (fm_cache.nr >= FM_CACHE_SECTORS)
+        return;
+    ce = &fm_cache.ent[fm_cache.nr];
+    ce->c = dat->id.c;
+    ce->h = dat->id.h;
+    ce->r = dat->id.r;
+    ce->n = dat->id.n;
+    ce->deleted = dat->deleted;
+    ce->crc = dat->crc;
+    memcpy(fm_cache_data(fm_cache.nr), dat->buf, fm.sec_sz);
+    fm_cache.nr++;
+    fm_cache.filled = time_now();
 }
 
 static struct gw_fm_sector *fm_entry(unsigned int i)
@@ -88,8 +179,6 @@ static uint8_t fm_read_prep(const struct gw_read_fm *rq, bool_t is_sector)
         || (fm_reply_len(rq->nr_sectors, rq->size_code) > U_BUF_SZ))
         return ACK_BAD_FM_ARGS;
 
-    op_delay_wait(DELAY_read);
-
     memset(&fm, 0, sizeof(fm));
     fm.req = *rq;
     if (fm.req.max_revs == 0)
@@ -98,6 +187,34 @@ static uint8_t fm_read_prep(const struct gw_read_fm *rq, bool_t is_sector)
         fm.req.max_revs = FM_MAX_REVS;
     fm.sec_sz = 128u << rq->size_code;
     fm.reply_len = fm_reply_len(rq->nr_sectors, rq->size_code);
+
+    /* Sector cache: only if the reply leaves the cache area untouched. */
+    fm.use_cache = (U_BUF_SZ > FM_CACHE_SZ)
+        && (fm.reply_len <= (U_BUF_SZ - FM_CACHE_SZ));
+    if (!fm.use_cache
+        || (rq->flags & LFLAG_NO_CACHE)
+        || (fm_cache.size_code != rq->size_code)
+        || (fm_cache.valid
+            && (time_since(fm_cache.filled) > FM_CACHE_LIFETIME)))
+        fm_cache_invalidate();
+    if (fm_cache.valid) {
+        unsigned int i;
+        fm.cache_only = TRUE;
+        for (i = 0; i < rq->nr_sectors; i++)
+            if (fm_cache_lookup(rq->first_sector + i) < 0)
+                fm.cache_only = FALSE;
+    }
+
+    floppy_state = ST_read_fm;
+    flux_op.start = time_now();
+    flux_op.status = ACK_OKAY;
+    usb_packet.ready = FALSE;
+
+    if (fm.cache_only)
+        return ACK_OKAY; /* answered from the cache: no disc access */
+
+    op_delay_wait(DELAY_read);
+    flux_op.start = time_now();
 
     /* Prepare Timer & DMA, exactly as for a flux read. */
     dma_rdata.mar = (uint32_t)(unsigned long)dma.buf;
@@ -108,11 +225,6 @@ static uint8_t fm_read_prep(const struct gw_read_fm *rq, bool_t is_sector)
     tim_rdata->cr1 = TIM_CR1_CEN;
 
     index.count = 0;
-    usb_packet.ready = FALSE;
-
-    floppy_state = ST_read_fm;
-    flux_op.start = time_now();
-    flux_op.status = ACK_OKAY;
 
     return ACK_OKAY;
 }
@@ -124,23 +236,42 @@ static void fm_start(void)
     unsigned int i;
     struct gw_fm_sector *e;
 
+    int ci;
+
     memset(u_buf, 0, fm.reply_len);
     for (i = 0; i < fm.req.nr_sectors; i++) {
         e = fm_entry(i);
         e->status = LSEC_NOT_FOUND;
         e->r = fm.req.first_sector + i;
+        ci = fm_cache_lookup(e->r);
+        if (ci >= 0) {
+            const struct fm_cache_entry *ce = &fm_cache.ent[ci];
+            e->status = ce->deleted ? LSEC_DELETED : LSEC_OK;
+            e->c = ce->c;
+            e->h = ce->h;
+            e->n = ce->n;
+            e->data_crc = ce->crc;
+            memcpy(fm_sector_data(i), fm_cache_data(ci), fm.sec_sz);
+            fm.nr_good++;
+            fm.nr_cached++;
+        }
     }
     fm_decode_init(&fm_dec, FM_CELL_TICKS);
     fm.started = TRUE;
 }
 
+static bool_t fm_entry_matches(uint8_t c, uint8_t h, uint8_t r)
+{
+    if (!(fm.req.flags & LFLAG_ANY_CYL) && (c != fm.req.cyl_id))
+        return FALSE;
+    if (!(fm.req.flags & LFLAG_ANY_HEAD) && (h != fm.req.head_id))
+        return FALSE;
+    return ((uint8_t)(r - fm.req.first_sector) < fm.req.nr_sectors);
+}
+
 static bool_t fm_id_matches(const struct fm_id *id)
 {
-    if (!(fm.req.flags & LFLAG_ANY_CYL) && (id->c != fm.req.cyl_id))
-        return FALSE;
-    if (!(fm.req.flags & LFLAG_ANY_HEAD) && (id->h != fm.req.head_id))
-        return FALSE;
-    return ((uint8_t)(id->r - fm.req.first_sector) < fm.req.nr_sectors);
+    return fm_entry_matches(id->c, id->h, id->r);
 }
 
 /* Higher rank = better knowledge of a sector. Never go backwards. */
@@ -194,6 +325,9 @@ static void fm_event(int ev)
 
     /* FM_EV_DATA */
     id = &fm_dec.data.id;
+    if (fm_dec.data.crc_ok && (id->n == fm.req.size_code)
+        && (fm_dec.data.len == fm.sec_sz))
+        fm_cache_add(&fm_dec.data); /* any good sector on this track */
     if (!fm_id_matches(id) || (id->n != fm.req.size_code)
         || (fm_dec.data.len != fm.sec_sz))
         return;
@@ -221,18 +355,21 @@ static void fm_finish(void)
     struct gw_fm_result *res = (struct gw_fm_result *)u_buf;
     uint32_t cell_ns;
 
-    floppy_flux_end();
+    if (!fm.cache_only)
+        floppy_flux_end();
 
     res->status = fm.status;
     res->nr_sectors = fm.req.nr_sectors;
     res->nr_good = fm.nr_good;
+    res->nr_cached = fm.nr_cached;
     res->revs_used = min_t(unsigned int, fm.nr_index, 255);
-    res->index_us = fm.index_us;
-    res->elapsed_us = time_since(flux_op.start) / time_us(1);
-    cell_ns = (fm_decode_period_q4(&fm_dec) * 1000u) / (16u * SAMPLE_MHZ);
-    res->cell_ns = min_t(uint32_t, cell_ns, 0xffff);
     res->last_c = fm.last_c;
     res->last_h = fm.last_h;
+    res->index_us = fm.index_us;
+    res->elapsed_us = time_since(flux_op.start) / time_us(1);
+    cell_ns = fm.cache_only ? 0
+        : (fm_decode_period_q4(&fm_dec) * 1000u) / (16u * SAMPLE_MHZ);
+    res->cell_ns = min_t(uint32_t, cell_ns, 0xffff);
 
     u_cons = 0;
     u_prod = fm.reply_len;
@@ -291,6 +428,12 @@ static void fm_read_process(void)
 {
     if (!fm.started)
         fm_start();
+
+    if (fm.cache_only) {
+        fm.status = ACK_OKAY;
+        fm_finish();
+        return;
+    }
 
     fm_decode_ring();
 

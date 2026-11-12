@@ -37,6 +37,7 @@ struct packed gw_logical_info {
     uint8_t max_size_code; /* largest N accepted */
     uint8_t fork_major;
     uint8_t fork_minor;
+    uint8_t cache_sectors; /* sector cache capacity (0 = no cache) */
 };                         /* zero-padded to 32 bytes */
 #define LCMD_READ_FM_TRACK  (1u<<0)
 #define LCMD_READ_FM_SECTOR (1u<<1)
@@ -73,6 +74,7 @@ struct packed gw_read_fm {
 };
 #define LFLAG_ANY_CYL  (1u<<0) /* do not check C */
 #define LFLAG_ANY_HEAD (1u<<1) /* do not check H */
+#define LFLAG_NO_CACHE (1u<<2) /* ignore cached sectors: read from disc */
 ```
 
 Example: read Acorn DFS track 39 using a double-stepped head on side 0
@@ -106,25 +108,29 @@ bytes: the command number and an ACK code.
 ### Reply block
 
 After `ACK_OKAY` the device sends **exactly**
-16 + `nr_sectors` × (8 + (128 << N)) bytes:
+20 + `nr_sectors` × (8 + (128 << N)) bytes:
 
 ```c
-struct packed gw_fm_result {        /* 16 bytes */
+struct packed gw_fm_result {        /* 20 bytes */
     uint8_t status;       /* ACK_OKAY, ACK_NO_INDEX or ACK_FLUX_OVERFLOW */
     uint8_t nr_sectors;
     uint8_t nr_good;      /* entries with LSEC_OK or LSEC_DELETED */
-    uint8_t revs_used;    /* index pulses seen */
-    uint32_t index_us;    /* last index-to-index time (0 if unknown) */
-    uint32_t elapsed_us;  /* command start to finish */
-    uint16_t cell_ns;     /* final PLL half-cell period */
+    uint8_t nr_cached;    /* of which served from the sector cache */
+    uint8_t revs_used;    /* index pulses seen (0: disc not read) */
     uint8_t last_c;       /* C and H of the last good ID field seen on */
     uint8_t last_h;       /* the track, wanted or not (diagnostic) */
+    uint8_t _rsvd0;
+    uint32_t index_us;    /* last index-to-index time (0 if unknown) */
+    uint32_t elapsed_us;  /* command start to finish */
+    uint16_t cell_ns;     /* final PLL half-cell period (0 if not read) */
+    uint16_t _rsvd1;
 };
 /* then nr_sectors of these, in R order (first_sector upwards): */
 struct packed gw_fm_sector {        /* 8 bytes */
     uint8_t status;       /* LSEC_* */
     uint8_t c, h, r, n;   /* ID field as read (r always set) */
-    uint8_t attempts;     /* data fields decoded for this sector */
+    uint8_t attempts;     /* data fields decoded for this sector by this
+                           * command (0 if served from the cache) */
     uint16_t data_crc;    /* data CRC as recorded on disc */
 };
 /* then nr_sectors x (128<<N) data bytes, in R order (zeroes if nothing
@@ -135,8 +141,8 @@ All multi-byte fields are little-endian.
 
 | Request | Reply length |
 |---|---|
-| A DFS track, 10 × 256 | 16 + 80 + 2,560 = 2,656 bytes |
-| One DFS sector | 16 + 8 + 256 = 280 bytes |
+| A DFS track, 10 × 256 | 20 + 80 + 2,560 = 2,660 bytes |
+| One DFS sector | 20 + 8 + 256 = 284 bytes |
 
 If the final USB packet of the reply is full size, a zero-length packet
 follows, exactly as for other bulk replies.
@@ -168,6 +174,46 @@ been captured it is kept.
 
 Decoding starts as soon as the command arrives, without waiting for the
 index pulse.
+
+## Sector cache
+
+Every **good** sector the firmware decodes, during either command and
+whether it was asked for or not, is kept in a sector cache. Up to
+`cache_sectors` (16) are kept, enough for any DFS track. A later READ FM
+command for the same track is answered from the cache where possible:
+
+* If **every** wanted sector is cached, the reply is sent at once. The disc
+  is not read, `revs_used` and `cell_ns` are 0, and the reply takes
+  microseconds rather than up to a revolution.
+* If **some** are cached, those are filled in from the cache and the disc
+  is read only for the rest.
+* `nr_cached` in the reply header counts the sectors that came from the
+  cache, and their `attempts` is 0.
+
+The typical case is a host reading a track one sector at a time with READ
+FM Sector. The first command waits for its sector to come round, and caches
+every good sector that passes the head on the way. Most of the following
+commands are then answered at once. Reading all ten sectors in turn takes
+about one revolution rather than about five.
+
+Sectors with a bad CRC are never cached, so a retry always goes to the
+disc. A cached sector is served only if its ID field matches the new
+request's `cyl_id` / `head_id` (subject to the `LFLAG_ANY_*` flags).
+
+The cache is **discarded**:
+
+| When | Why |
+|---|---|
+| Any command other than READ FM Track, READ FM Sector, `CMD_GET_INFO` and `CMD_GET_FLUX_STATUS` | The head may have moved (seek, head select), or the drive, motor, bus or disc contents may have changed (select, motor, flux read/write/erase), or `u_buf` may have been used |
+| A request with a different `size_code` | Different sector size |
+| 2 seconds after a sector was last added to it | A safety limit, in case the disc is changed without any command |
+| A watchdog reset (host went away) | Back to a clean state |
+| The request has `LFLAG_NO_CACHE` | Forces a fresh read from the disc. The cache is then refilled by this read. |
+| A request whose reply would overlap the cache area | Very large requests only: more than 15 sectors on a board with an 8 KB USB buffer |
+
+The cache's data lives in the top 4 KB of the USB buffer (`u_buf`), which
+no other command uses while the cache is valid. Its index is about 140
+bytes of static RAM, so it fits every board, the F1 included.
 
 ## How it works
 
@@ -226,7 +272,7 @@ make -C tests/fm_decode test
 | Program | Covers |
 |---|---|
 | `test_fm_decode` | Synthetic DFS tracks: clean; starts mid-track; spindle 3% fast, 3% slow and 8% slow; bit-shift of ±10% and ±20%; decoder nominal 2% off; noise bursts; corrupt ID and data CRCs; deleted data; the mark patterns |
-| `test_floppy_fm` | `floppy_fm.c` unchanged, in a simulated firmware (DMA ring, 16-bit timer, index IRQ, USB): reply layout, early finish, `max_revs`, index timing, READ FM Sector, wrong cylinder and `LFLAG_ANY_CYL`, ID CRC and deleted data, no index, argument checks, ZLP |
+| `test_floppy_fm` | `floppy_fm.c` unchanged, in a simulated firmware (DMA ring, 16-bit timer, index IRQ, USB): reply layout, early finish, `max_revs`, index timing, READ FM Sector, wrong cylinder and `LFLAG_ANY_CYL`, ID CRC and deleted data, no index, argument checks, ZLP. Sector cache: served with no disc access, ten sequential READ FM Sector commands in about one revolution, READ FM Track topped up from the cache, every discard rule, and bad sectors never cached. |
 
 CI runs both on every push.
 
@@ -239,5 +285,6 @@ Python package plus these commands:
 PYTHONPATH=py8dis python -m gw_logical --drive A --step 2 39 0
 ```
 
-It prints the capability block, then the READ FM Track and READ FM Sector
-results for track 39, side 0.
+It prints the capability block, then the results for track 39, side 0: a
+READ FM Track, a READ FM Sector (normally answered from the cache), and
+the same READ FM Sector again with `LFLAG_NO_CACHE`.

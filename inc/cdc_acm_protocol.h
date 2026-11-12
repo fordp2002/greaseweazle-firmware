@@ -261,6 +261,7 @@ struct packed gw_logical_info {
     uint8_t max_size_code; /* largest N accepted */
     uint8_t fork_major;
     uint8_t fork_minor;
+    uint8_t cache_sectors; /* sector cache capacity (0 = no cache) */
 };
 #define LCMD_READ_FM_TRACK  (1u<<0)
 #define LCMD_READ_FM_SECTOR (1u<<1)
@@ -277,6 +278,14 @@ struct packed gw_read_fm {
 };
 #define LFLAG_ANY_CYL  (1u<<0) /* do not check C */
 #define LFLAG_ANY_HEAD (1u<<1) /* do not check H */
+#define LFLAG_NO_CACHE (1u<<2) /* ignore cached sectors: read from disc */
+
+/* Sector cache: every good sector decoded by READ FM Track/Sector is kept
+ * (up to gw_logical_info.cache_sectors). A later READ FM command for the
+ * same track is answered from the cache where possible; the disc is read
+ * only for sectors not cached. The cache is discarded by any other command
+ * (seek, head, select, motor, flux read/write, ...), by a change of size
+ * code, by a watchdog reset, and 2 seconds after it was last filled. */
 
 /* Reply to CMD_READ_FM_{TRACK,SECTOR}, sent after a successful ACK:
  *   gw_fm_result
@@ -286,17 +295,21 @@ struct packed gw_fm_result {
     uint8_t status;       /* ACK_OKAY, ACK_NO_INDEX or ACK_FLUX_OVERFLOW */
     uint8_t nr_sectors;
     uint8_t nr_good;      /* entries with LSEC_OK or LSEC_DELETED */
-    uint8_t revs_used;    /* index pulses seen */
-    uint32_t index_us;    /* last index-to-index time (0 if unknown) */
-    uint32_t elapsed_us;  /* command start to finish */
-    uint16_t cell_ns;     /* final PLL half-cell period */
+    uint8_t nr_cached;    /* of which served from the sector cache */
+    uint8_t revs_used;    /* index pulses seen (0: disc not read) */
     uint8_t last_c;       /* C and H of the last good ID field seen on */
     uint8_t last_h;       /* the track, wanted or not (diagnostic) */
+    uint8_t _rsvd0;
+    uint32_t index_us;    /* last index-to-index time (0 if unknown) */
+    uint32_t elapsed_us;  /* command start to finish */
+    uint16_t cell_ns;     /* final PLL half-cell period (0 if not read) */
+    uint16_t _rsvd1;
 };
 struct packed gw_fm_sector {
     uint8_t status;       /* LSEC_* */
     uint8_t c, h, r, n;   /* ID field as read (r always set) */
-    uint8_t attempts;     /* data fields decoded for this sector */
+    uint8_t attempts;     /* data fields decoded for this sector by this
+                           * command (0 if served from the cache) */
     uint16_t data_crc;    /* data CRC as recorded on disc */
 };
 #define LSEC_OK         0

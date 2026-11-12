@@ -114,6 +114,7 @@ struct drive {
 static void drive_init(struct drive *dr, struct track *t, unsigned int start)
 {
     memset(dr, 0, sizeof(*dr));
+    fm_cache_invalidate();   /* a new track means a seek: cache discarded */
     dr->t = t;
     dr->raw_pos = start % t->nr_raw;
     dr->cell = CELL_TICKS;
@@ -215,7 +216,7 @@ static void test_track_good(void)
     encode_track(&t, &clean);
     drive_init(&dr, &t, 12345);
     CHECK(do_command(&dr, 0, &rq) == ACK_OKAY, "track: ack");
-    CHECK(usb_out_len == 16 + 10 * 8 + 2560, "track: reply length %u",
+    CHECK(usb_out_len == 20 + 10 * 8 + 2560, "track: reply length %u",
           usb_out_len);
     CHECK(reply_hdr()->status == ACK_OKAY, "track: status");
     CHECK(reply_hdr()->nr_sectors == 10, "track: nr");
@@ -272,7 +273,7 @@ static void test_sector(void)
     encode_track(&t, &clean);
     drive_init(&dr, &t, 4000);
     CHECK(do_command(&dr, 1, &rq) == ACK_OKAY, "sector: ack");
-    CHECK(usb_out_len == 16 + 8 + 256, "sector: length %u", usb_out_len);
+    CHECK(usb_out_len == 20 + 8 + 256, "sector: length %u", usb_out_len);
     CHECK(reply_hdr()->nr_good == 1, "sector: good");
     CHECK(reply_ent(0)->r == 7 && reply_ent(0)->status == LSEC_OK,
           "sector: entry");
@@ -356,7 +357,7 @@ static void test_bad_args(void)
     CHECK(do_command(&dr, 0, &rq) == ACK_BAD_FM_ARGS, "nr=0");
     rq.nr_sectors = 2;
     CHECK(do_command(&dr, 1, &rq) == ACK_BAD_FM_ARGS, "sector nr=2");
-    rq.nr_sectors = 32; /* 16 + 32*264 > 8192 */
+    rq.nr_sectors = 32; /* 20 + 32*264 > 8192 */
     CHECK(do_command(&dr, 0, &rq) == ACK_BAD_FM_ARGS, "too big");
     CHECK(fm_max_sectors() == 30, "max sectors %u", fm_max_sectors());
     printf("  %-44s ok\n", "argument checks");
@@ -366,16 +367,181 @@ static void test_zlp(void)
 {
     static struct track t;
     struct drive dr;
-    /* 16 + 6*264 = 1600 = 25 x 64: final packet is full size. */
-    struct gw_read_fm rq = { 4, 0, 2, 6, 1, 0, 0 };
+    /* Replies are never a multiple of 8 bytes (20-byte header), so a full
+     * final packet only happens with an odd packet size: use 284, the
+     * exact size of a one-sector reply. */
+    struct gw_read_fm rq = { 4, 0, 2, 1, 1, 0, 0 };
     fill_track(&t, 4, 0);
     encode_track(&t, &clean);
     drive_init(&dr, &t, 0);
-    do_command(&dr, 0, &rq);
-    CHECK(usb_out_len == 1600, "zlp: length %u", usb_out_len);
+    usb_bulk_mps = 284;
+    do_command(&dr, 1, &rq);
+    usb_bulk_mps = 64;
+    CHECK(usb_out_len == 284, "zlp: length %u", usb_out_len);
     CHECK(floppy_state == ST_zlp, "zlp: state %d", floppy_state);
-    CHECK(reply_hdr()->nr_good == 6, "zlp: good");
+    CHECK(reply_hdr()->nr_good == 1, "zlp: good");
+    floppy_state = ST_command_wait;
     printf("  %-44s ok\n", "full final packet -> ZLP");
+}
+
+/* ---- Sector cache ---------------------------------------------------- */
+
+static void test_cache_after_track(void)
+{
+    static struct track t;
+    struct drive dr;
+    struct gw_read_fm trk = { 15, 0, 0, 10, 1, 0, 0 };
+    struct gw_read_fm sec = { 15, 0, 4, 1, 1, 0, 0 };
+    unsigned int r;
+    uint64_t before;
+    fill_track(&t, 15, 0);
+    encode_track(&t, &clean);
+    drive_init(&dr, &t, 777);
+    do_command(&dr, 0, &trk);
+    CHECK(reply_hdr()->nr_cached == 0, "cache: first read not cached");
+    for (r = 0; r < 10; r++) {
+        sec.first_sector = r;
+        before = sim_ticks;
+        tim_rdata->cr1 = 0;
+        do_command(&dr, 1, &sec);
+        CHECK(reply_hdr()->nr_good == 1 && reply_hdr()->nr_cached == 1,
+              "cache: sector %u good=%u cached=%u", r, reply_hdr()->nr_good,
+              reply_hdr()->nr_cached);
+        CHECK(reply_ent(0)->attempts == 0, "cache: attempts");
+        CHECK(reply_hdr()->revs_used == 0 && reply_hdr()->cell_ns == 0,
+              "cache: no disc read");
+        CHECK(tim_rdata->cr1 == 0, "cache: capture not started");
+        CHECK(sim_ticks - before <= 50 * SAMPLE_MHZ,
+              "cache: took %llu us", (unsigned long long)((sim_ticks - before) / SAMPLE_MHZ));
+        CHECK(!memcmp(reply_data(1, 0), t.data[r], 256), "cache: data %u",
+              r);
+    }
+    printf("  %-44s ok\n", "READ FM Sector served from cache");
+}
+
+static void test_cache_sequential_sectors(void)
+{
+    static struct track t;
+    struct drive dr;
+    struct gw_read_fm sec = { 33, 1, 0, 1, 1, 0, LFLAG_ANY_HEAD };
+    unsigned int r, cached = 0;
+    uint64_t start;
+    fill_track(&t, 33, 0);
+    encode_track(&t, &clean);
+    drive_init(&dr, &t, 30000);
+    start = sim_ticks;
+    for (r = 0; r < 10; r++) {
+        sec.first_sector = r;
+        do_command(&dr, 1, &sec);
+        CHECK(reply_hdr()->nr_good == 1, "seq: sector %u", r);
+        CHECK(!memcmp(reply_data(1, 0), t.data[r], 256), "seq: data %u", r);
+        cached += reply_hdr()->nr_cached;
+    }
+    /* Without a cache: ~10 x half a revolution = 1s. With: one pass of
+     * the track serves the rest. */
+    CHECK((sim_ticks - start) / SAMPLE_MHZ < 420000,
+          "seq: took %llu us", (unsigned long long)((sim_ticks - start) / SAMPLE_MHZ));
+    CHECK(cached >= 5, "seq: only %u served from cache", cached);
+    printf("  %-44s ok (%llu ms, %u cached)\n",
+           "10 x READ FM Sector, sequential",
+           (unsigned long long)((sim_ticks - start) / SAMPLE_MHZ / 1000), cached);
+}
+
+static void test_cache_partial_track(void)
+{
+    static struct track t;
+    struct drive dr;
+    struct gw_read_fm sec = { 6, 0, 0, 1, 1, 0, 0 };
+    struct gw_read_fm trk = { 6, 0, 0, 10, 1, 0, 0 };
+    fill_track(&t, 6, 0);
+    encode_track(&t, &clean);
+    drive_init(&dr, &t, 0);
+    do_command(&dr, 1, &sec); /* passes sectors before 0 in rotation */
+    do_command(&dr, 0, &trk);
+    CHECK(reply_hdr()->nr_good == 10, "partial: good %u",
+          reply_hdr()->nr_good);
+    CHECK(reply_hdr()->nr_cached >= 1 && reply_hdr()->nr_cached < 10,
+          "partial: cached %u", reply_hdr()->nr_cached);
+    printf("  %-44s ok (%u cached)\n", "READ FM Track tops up from cache",
+           reply_hdr()->nr_cached);
+}
+
+static void test_cache_invalidation(void)
+{
+    static struct track t;
+    struct drive dr;
+    struct gw_read_fm trk = { 8, 0, 0, 10, 1, 0, 0 };
+    struct gw_read_fm sec = { 8, 0, 3, 1, 1, 0, 0 };
+    fill_track(&t, 8, 0);
+    encode_track(&t, &clean);
+
+    /* Any other command (e.g. a seek) discards it. */
+    drive_init(&dr, &t, 0);
+    do_command(&dr, 0, &trk);
+    fm_cache_invalidate();
+    do_command(&dr, 1, &sec);
+    CHECK(reply_hdr()->nr_cached == 0, "inval: command");
+
+    /* LFLAG_NO_CACHE forces a disc read. */
+    do_command(&dr, 0, &trk);
+    sec.flags = LFLAG_NO_CACHE;
+    do_command(&dr, 1, &sec);
+    CHECK(reply_hdr()->nr_cached == 0 && reply_hdr()->nr_good == 1,
+          "inval: no_cache");
+    sec.flags = 0;
+
+    /* Expires 2s after it was last filled. */
+    do_command(&dr, 0, &trk);
+    drive_run(&dr, 2100000);
+    do_command(&dr, 1, &sec);
+    CHECK(reply_hdr()->nr_cached == 0, "inval: lifetime");
+
+    /* Different size code. */
+    do_command(&dr, 0, &trk);
+    sec.size_code = 0;
+    do_command(&dr, 1, &sec);
+    CHECK(reply_hdr()->nr_cached == 0, "inval: size code");
+    sec.size_code = 1;
+
+    /* Different cylinder ID is not served (but cache kept). */
+    drive_init(&dr, &t, 0);
+    do_command(&dr, 0, &trk);
+    sec.cyl_id = 9;
+    sec.max_revs = 1;
+    do_command(&dr, 1, &sec);
+    CHECK(reply_hdr()->nr_cached == 0 && reply_ent(0)->status
+          == LSEC_NOT_FOUND, "inval: wrong cyl served");
+    sec.cyl_id = 8;
+    do_command(&dr, 1, &sec);
+    CHECK(reply_hdr()->nr_cached == 1, "inval: right cyl not served");
+
+    /* A request whose reply would overlap the cache area disables it. */
+    trk.nr_sectors = 16; /* 20 + 16*264 = 4244 > 8192 - 4096 */
+    trk.first_sector = 0;
+    do_command(&dr, 0, &trk);
+    trk.nr_sectors = 10;
+    do_command(&dr, 1, &sec);
+    CHECK(reply_hdr()->nr_cached == 0, "inval: overlap");
+    printf("  %-44s ok\n", "cache invalidation rules");
+}
+
+static void test_cache_bad_sector_not_cached(void)
+{
+    static struct track t;
+    struct drive dr;
+    struct gw_read_fm trk = { 11, 0, 0, 10, 1, 1, 0 };
+    struct track_opts o = { 5, -1, -1 };
+    struct gw_read_fm sec = { 11, 0, 5, 1, 1, 1, 0 };
+    fill_track(&t, 11, 0);
+    encode_track(&t, &o);
+    drive_init(&dr, &t, 0);
+    do_command(&dr, 0, &trk);
+    do_command(&dr, 1, &sec);
+    CHECK(reply_hdr()->nr_cached == 0
+          && reply_ent(0)->status == LSEC_DATA_CRC,
+          "badsec: status %u cached %u", reply_ent(0)->status,
+          reply_hdr()->nr_cached);
+    printf("  %-44s ok\n", "bad sectors never cached");
 }
 
 static void test_info(void)
@@ -385,7 +551,10 @@ static void test_info(void)
     CHECK(li.api_version == 1 && li.commands == 3 && li.max_size_code == 1,
           "info");
     CHECK(sizeof(struct gw_read_fm) == 7, "request size");
-    CHECK(sizeof(struct gw_fm_result) == 16, "result size");
+    CHECK(sizeof(struct gw_fm_result) == 20, "result size");
+    CHECK(sizeof(struct gw_logical_info) == 7, "info size");
+    CHECK(li.cache_sectors == FM_CACHE_SECTORS, "cache sectors %u",
+          li.cache_sectors);
     CHECK(sizeof(struct gw_fm_sector) == 8, "entry size");
     printf("  %-44s ok\n", "GETINFO_LOGICAL, struct sizes");
 }
@@ -402,6 +571,11 @@ int main(void)
     test_no_index();
     test_bad_args();
     test_zlp();
+    test_cache_after_track();
+    test_cache_sequential_sectors();
+    test_cache_partial_track();
+    test_cache_invalidation();
+    test_cache_bad_sector_not_cached();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }
