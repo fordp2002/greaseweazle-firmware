@@ -3,20 +3,20 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Debug test_fm_decode (host)",
+            "name": "Debug test_sector_decode (host)",
             "type": "cppdbg",
             "request": "launch",
-            "program": "${workspaceFolder}/tests/fm_decode/test_fm_decode",
-            "cwd": "${workspaceFolder}/tests/fm_decode",
+            "program": "${workspaceFolder}/tests/logical/test_sector_decode",
+            "cwd": "${workspaceFolder}/tests/logical",
             "MIMode": "gdb",
             "preLaunchTask": "Build unit tests (host, for debugging)"
         },
         {
-            "name": "Debug test_floppy_fm (host)",
+            "name": "Debug test_floppy_logical (host)",
             "type": "cppdbg",
             "request": "launch",
-            "program": "${workspaceFolder}/tests/fm_decode/test_floppy_fm",
-            "cwd": "${workspaceFolder}/tests/fm_decode",
+            "program": "${workspaceFolder}/tests/logical/test_floppy_logical",
+            "cwd": "${workspaceFolder}/tests/logical",
             "MIMode": "gdb",
             "preLaunchTask": "Build unit tests (host, for debugging)"
         }

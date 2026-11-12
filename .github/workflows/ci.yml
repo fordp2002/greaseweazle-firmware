@@ -24,7 +24,7 @@ jobs:
       run: python3 -m pip install --user crcmod intelhex
 
     - name: Logical mode unit tests (host)
-      run: make -C tests/fm_decode test
+      run: make -C tests/logical test
 
     - name: Build dist
       run: |

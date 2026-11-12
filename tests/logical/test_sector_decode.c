@@ -1,7 +1,7 @@
 /*
- * test_fm_decode.c
+ * test_sector_decode.c
  *
- * Host-side unit tests for src/fm_decode.c. An Acorn DFS track (IBM 3740
+ * Host-side unit tests for src/sector_decode.c. An Acorn DFS track (IBM 3740
  * FM layout, 10 x 256-byte sectors, 125kbit/s) is encoded to flux timings
  * at 72MHz, optionally distorted, and fed through the decoder.
  *
@@ -14,7 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "fm_track.h"
+#include "test_track.h"
 
 /* ---- Flux generation and decoding ---------------------------------------- */
 
@@ -28,11 +28,11 @@ static int rnd(int range) /* uniform in [-range, range] */
 }
 
 struct result {
-    int good[NSEC];       /* good data seen */
-    int bad_crc[NSEC];    /* data field with bad CRC seen */
-    int deleted[NSEC];
-    int ids[NSEC];        /* good IDs seen */
-    int data_ok_match[NSEC];
+    int good[MAXSEC];       /* good data seen */
+    int bad_crc[MAXSEC];    /* data field with bad CRC seen */
+    int deleted[MAXSEC];
+    int ids[MAXSEC];        /* good IDs seen */
+    int data_ok_match[MAXSEC];
     int wrong_chs;
 };
 
@@ -48,14 +48,14 @@ struct flux_opts {
 static void run(const struct track *t, const struct flux_opts *f,
                 struct result *res)
 {
-    struct fm_decoder d;
+    struct sector_decoder d;
     unsigned int n, total = f->revs * t->nr_raw, idx;
-    double cell = CELL_TICKS * f->speed;
+    double cell = t->cell_ticks * f->speed;
     double last_t = 0, ideal;
-    int jit = (int)(CELL_TICKS * f->jitter_pct / 100);
+    int jit = (int)(t->cell_ticks * f->jitter_pct / 100);
 
     memset(res, 0, sizeof(*res));
-    fm_decode_init(&d, f->cell_ticks ? f->cell_ticks : CELL_TICKS);
+    sd_init(&d, t->enc, f->cell_ticks ? f->cell_ticks : t->cell_ticks);
 
     for (n = 0; n < total; n++) {
         idx = (f->start + n) % t->nr_raw;
@@ -70,14 +70,14 @@ static void run(const struct track *t, const struct flux_opts *f,
                 /* Inject a burst of short junk intervals. */
                 int j;
                 for (j = 0; j < 20; j++)
-                    (void)fm_decode_interval(&d, 30 + (rnd(20) + 20));
+                    (void)sd_interval(&d, 30 + (rnd(20) + 20));
             }
-            ev = fm_decode_interval(&d, ticks);
-            if (ev == FM_EV_ID && d.id.crc_ok && d.id.r < NSEC) {
+            ev = sd_interval(&d, ticks);
+            if (ev == SD_EV_ID && d.id.crc_ok && d.id.r < t->nsec) {
                 res->ids[d.id.r]++;
                 if (d.id.c != t->cyl || d.id.h != t->head || d.id.n != 1)
                     res->wrong_chs++;
-            } else if (ev == FM_EV_DATA && d.data.id.r < NSEC) {
+            } else if (ev == SD_EV_DATA && d.data.id.r < t->nsec) {
                 unsigned int r = d.data.id.r;
                 if (d.data.crc_ok) {
                     res->good[r]++;
@@ -116,7 +116,7 @@ static void expect_all_good(const char *name, const struct track *t,
     struct result res;
     unsigned int r;
     run(t, f, &res);
-    for (r = 0; r < NSEC; r++) {
+    for (r = 0; r < t->nsec; r++) {
         CHECK(res.data_ok_match[r] >= 1,
               "%s: sector %u not read correctly (good=%d bad=%d ids=%d)",
               name, r, res.good[r], res.bad_crc[r], res.ids[r]);
@@ -268,9 +268,125 @@ static void test_raw_patterns(void)
     printf("  %-40s ok\n", "address mark patterns");
 }
 
+/* ---- MFM (Acorn ADFS L) ------------------------------------------------ */
+
+static void test_mfm_clean(void)
+{
+    static struct track t;
+    struct flux_opts f = { 1.0, 0, 0, 1, 0, 0 };
+    fill_track_enc(&t, SD_MFM, 40, 1);
+    encode_track(&t, &clean_opts);
+    expect_all_good("MFM clean, one revolution", &t, &f);
+}
+
+static void test_mfm_mid_track(void)
+{
+    static struct track t;
+    struct flux_opts f = { 1.0, 0, 0, 2, 0, 0 };
+    unsigned int start;
+    fill_track_enc(&t, SD_MFM, 79, 0);
+    encode_track(&t, &clean_opts);
+    for (start = 1; start < t.nr_raw; start += t.nr_raw / 5) {
+        f.start = start;
+        expect_all_good("MFM mid-track start, two revolutions", &t, &f);
+    }
+}
+
+static void test_mfm_speed_jitter(void)
+{
+    static struct track t;
+    struct flux_opts f = { 0.97, 0, 0, 1, 0, 0 };
+    fill_track_enc(&t, SD_MFM, 1, 0);
+    encode_track(&t, &clean_opts);
+    expect_all_good("MFM spindle 3% fast", &t, &f);
+    f.speed = 1.03;
+    expect_all_good("MFM spindle 3% slow", &t, &f);
+    f.speed = 1.0;
+    f.jitter_pct = 10;
+    expect_all_good("MFM bit-shift +/-10%", &t, &f);
+    f.jitter_pct = 15;
+    f.speed = 1.02;
+    expect_all_good("MFM bit-shift +/-15% and 2% slow", &t, &f);
+    f.speed = 1.0;
+    f.jitter_pct = 5;
+    f.cell_ticks = MFM_CELL_TICKS * 102 / 100;
+    expect_all_good("MFM decoder nominal 2% off", &t, &f);
+}
+
+static void test_mfm_noise(void)
+{
+    static struct track t;
+    struct flux_opts f = { 1.0, 5, 0, 4, 1, 0 };
+    fill_track_enc(&t, SD_MFM, 22, 1);
+    encode_track(&t, &clean_opts);
+    expect_all_good("MFM noise bursts, four revolutions", &t, &f);
+}
+
+static void test_mfm_errors(void)
+{
+    static struct track t;
+    struct track_opts o = { 9, 12, 3 };
+    struct flux_opts f = { 1.0, 0, 0, 1, 0, 0 };
+    struct result res;
+    unsigned int r;
+    fill_track_enc(&t, SD_MFM, 50, 0);
+    encode_track(&t, &o);
+    run(&t, &f, &res);
+    CHECK(res.good[9] == 0 && res.bad_crc[9] == 1, "MFM data crc: %d %d",
+          res.good[9], res.bad_crc[9]);
+    CHECK(res.ids[12] == 0 && res.good[12] == 0 && res.bad_crc[12] == 0,
+          "MFM id crc");
+    CHECK(res.deleted[3] == 1 && res.data_ok_match[3] == 1, "MFM deleted");
+    for (r = 0; r < MFM_NSEC; r++)
+        if (r != 9 && r != 12)
+            CHECK(res.data_ok_match[r] == 1, "MFM errors: sector %u", r);
+    printf("  %-40s ok\n", "MFM data/ID CRC errors, deleted data");
+}
+
+static void test_mfm_not_fm(void)
+{
+    /* An MFM track fed to the FM decoder (and vice versa) yields nothing. */
+    static struct track t;
+    struct flux_opts f = { 1.0, 0, 0, 1, 0, 0 };
+    struct result res;
+    unsigned int r, n = 0;
+    fill_track_enc(&t, SD_MFM, 3, 0);
+    encode_track(&t, &clean_opts);
+    t.enc = SD_FM;
+    t.nsec = MFM_NSEC;
+    run(&t, &f, &res);
+    for (r = 0; r < MFM_NSEC; r++)
+        n += res.good[r] + res.bad_crc[r];
+    CHECK(n == 0, "MFM via FM decoder found %u fields", n);
+    fill_track_enc(&t, SD_FM, 3, 0);
+    encode_track(&t, &clean_opts);
+    t.enc = SD_MFM;
+    run(&t, &f, &res);
+    for (r = 0, n = 0; r < NSEC; r++)
+        n += res.good[r] + res.bad_crc[r];
+    CHECK(n == 0, "FM via MFM decoder found %u fields", n);
+    printf("  %-40s ok\n", "FM and MFM not confused");
+}
+
+static void test_mfm_sync_pattern(void)
+{
+    static struct track t;
+    uint32_t w = 0;
+    unsigned int i;
+    t.nr_raw = 0;
+    t.prev_bit = 0;
+    put_mfm_byte(&t, 0xa1);
+    for (i = 0; i < 16; i++)
+        w = (w << 1) | t.raw[i];
+    CHECK(w == 0x44a9, "A1 normal %04x", w);
+    CHECK(crc_bytes(0xffff, (const uint8_t *)"\xa1\xa1\xa1", 3)
+          == MFM_CRC_A1A1A1, "A1A1A1 CRC");
+    printf("  %-40s ok\n", "MFM A1 encoding, A1A1A1 CRC");
+}
+
 int main(void)
 {
-    printf("fm_decode unit tests\n");
+    printf("sector_decode unit tests (FM and MFM)\n");
     test_raw_patterns();
     test_clean();
     test_mid_track_start();
@@ -281,6 +397,13 @@ int main(void)
     test_corrupt_data();
     test_corrupt_id();
     test_deleted();
+    test_mfm_sync_pattern();
+    test_mfm_clean();
+    test_mfm_mid_track();
+    test_mfm_speed_jitter();
+    test_mfm_noise();
+    test_mfm_errors();
+    test_mfm_not_fm();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

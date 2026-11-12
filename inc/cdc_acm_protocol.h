@@ -87,13 +87,18 @@
  * see this firmware exactly as upstream firmware. Stock firmware answers
  * these with ACK_BAD_COMMAND. Discover support with GETINFO_LOGICAL.
  */
-/* CMD_READ_FM_TRACK, length=9. Argument is gw_read_fm.
+/* CMD_READ_FM_TRACK, length=9. Argument is gw_read_logical.
  * Decodes FM sectors on the current cylinder/head and, after the ACK,
- * returns a gw_fm_result reply block (see below). */
+ * returns a gw_logical_result reply block (see below). */
 #define CMD_READ_FM_TRACK  64
-/* CMD_READ_FM_SECTOR, length=9. Argument is gw_read_fm, nr_sectors=1.
+/* CMD_READ_FM_SECTOR, length=9. Argument is gw_read_logical, nr_sectors=1.
  * As CMD_READ_FM_TRACK, for the single sector first_sector. */
 #define CMD_READ_FM_SECTOR 65
+/* CMD_READ_MFM_TRACK, length=9. As CMD_READ_FM_TRACK, but MFM (double
+ * density, 250kbit/s, IBM System/34 style: e.g. Acorn ADFS). */
+#define CMD_READ_MFM_TRACK  66
+/* CMD_READ_MFM_SECTOR, length=9. As CMD_READ_FM_SECTOR, but MFM. */
+#define CMD_READ_MFM_SECTOR 67
 
 
 /*
@@ -124,7 +129,7 @@
 #define ACK_OUT_OF_FLASH   13
 /* Logical mode (fork): */
 #define ACK_BAD_SIZE_CODE  14 /* sector size code N not supported */
-#define ACK_BAD_FM_ARGS    15 /* bad nr_sectors, or reply too big */
+#define ACK_BAD_LOGICAL_ARGS    15 /* bad nr_sectors, or reply too big */
 
 
 /*
@@ -261,13 +266,16 @@ struct packed gw_logical_info {
     uint8_t max_size_code; /* largest N accepted */
     uint8_t fork_major;
     uint8_t fork_minor;
-    uint8_t cache_sectors; /* sector cache capacity (0 = no cache) */
+    uint8_t cache_sectors; /* sector cache capacity (0 = no cache); a
+                            * command may use fewer, see below */
 };
-#define LCMD_READ_FM_TRACK  (1u<<0)
-#define LCMD_READ_FM_SECTOR (1u<<1)
+#define LCMD_READ_FM_TRACK   (1u<<0)
+#define LCMD_READ_FM_SECTOR  (1u<<1)
+#define LCMD_READ_MFM_TRACK  (1u<<2)
+#define LCMD_READ_MFM_SECTOR (1u<<3)
 
-/* CMD_READ_FM_TRACK, CMD_READ_FM_SECTOR (fork) */
-struct packed gw_read_fm {
+/* CMD_READ_{FM,MFM}_{TRACK,SECTOR} (fork) */
+struct packed gw_read_logical {
     uint8_t cyl_id;       /* expected C in ID fields (logical track) */
     uint8_t head_id;      /* expected H in ID fields (0 for Acorn DFS) */
     uint8_t first_sector; /* first R wanted (sector read: the R wanted) */
@@ -280,18 +288,19 @@ struct packed gw_read_fm {
 #define LFLAG_ANY_HEAD (1u<<1) /* do not check H */
 #define LFLAG_NO_CACHE (1u<<2) /* ignore cached sectors: read from disc */
 
-/* Sector cache: every good sector decoded by READ FM Track/Sector is kept
- * (up to gw_logical_info.cache_sectors). A later READ FM command for the
- * same track is answered from the cache where possible; the disc is read
- * only for sectors not cached. The cache is discarded by any other command
- * (seek, head, select, motor, flux read/write, ...), by a change of size
- * code, by a watchdog reset, and 2 seconds after it was last filled. */
+/* Sector cache: every good sector decoded by a READ FM/MFM command is kept
+ * (up to gw_logical_info.cache_sectors, in the part of the USB buffer not
+ * needed for the reply). A later READ FM/MFM command for the same track is
+ * answered from the cache where possible; the disc is read only for
+ * sectors not cached. The cache is discarded by any other command (seek,
+ * head, select, motor, flux read/write, ...), by a change of encoding or
+ * size code, by a watchdog reset, and 2 seconds after it was last filled. */
 
-/* Reply to CMD_READ_FM_{TRACK,SECTOR}, sent after a successful ACK:
- *   gw_fm_result
- *   nr_sectors x gw_fm_sector     (in R order: first_sector upwards)
+/* Reply to CMD_READ_{FM,MFM}_{TRACK,SECTOR}, sent after a successful ACK:
+ *   gw_logical_result
+ *   nr_sectors x gw_logical_sector     (in R order: first_sector upwards)
  *   nr_sectors x (128<<N) bytes   (in R order; zeroes if nothing read) */
-struct packed gw_fm_result {
+struct packed gw_logical_result {
     uint8_t status;       /* ACK_OKAY, ACK_NO_INDEX or ACK_FLUX_OVERFLOW */
     uint8_t nr_sectors;
     uint8_t nr_good;      /* entries with LSEC_OK or LSEC_DELETED */
@@ -305,7 +314,7 @@ struct packed gw_fm_result {
     uint16_t cell_ns;     /* final PLL half-cell period (0 if not read) */
     uint16_t _rsvd1;
 };
-struct packed gw_fm_sector {
+struct packed gw_logical_sector {
     uint8_t status;       /* LSEC_* */
     uint8_t c, h, r, n;   /* ID field as read (r always set) */
     uint8_t attempts;     /* data fields decoded for this sector by this

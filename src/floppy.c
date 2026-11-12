@@ -126,8 +126,8 @@ static enum {
     ST_zlp,
     ST_read_flux,
     ST_read_flux_drain,
-    ST_read_fm,
-    ST_read_fm_send,
+    ST_read_logical,
+    ST_read_logical_send,
     ST_write_flux_wait_data,
     ST_write_flux_wait_index,
     ST_write_flux,
@@ -916,7 +916,7 @@ static void floppy_read(void)
     }
 }
 
-#include "floppy_fm.c"
+#include "floppy_logical.c"
 
 
 /*
@@ -1529,8 +1529,9 @@ static void process_command(void)
     /* Logical mode sector cache: anything that may move the head, change
      * the drive or disc state, or use u_buf discards it. */
     if ((cmd != CMD_READ_FM_TRACK) && (cmd != CMD_READ_FM_SECTOR)
+        && (cmd != CMD_READ_MFM_TRACK) && (cmd != CMD_READ_MFM_SECTOR)
         && (cmd != CMD_GET_INFO) && (cmd != CMD_GET_FLUX_STATUS))
-        fm_cache_invalidate();
+        lg_cache_invalidate();
 
     switch (cmd) {
     case CMD_GET_INFO: {
@@ -1553,7 +1554,7 @@ static void process_command(void)
         }
         case GETINFO_LOGICAL: /* gw_logical_info */ {
             struct gw_logical_info li;
-            fm_get_info(&li);
+            lg_get_info(&li);
             memcpy(&u_buf[2], &li, sizeof(li));
             break;
         }
@@ -1641,12 +1642,18 @@ static void process_command(void)
         goto out;
     }
     case CMD_READ_FM_TRACK:
-    case CMD_READ_FM_SECTOR: {
-        struct gw_read_fm rq;
+    case CMD_READ_FM_SECTOR:
+    case CMD_READ_MFM_TRACK:
+    case CMD_READ_MFM_SECTOR: {
+        struct gw_read_logical rq;
         if (len != (2 + sizeof(rq)))
             goto bad_command;
         memcpy(&rq, &u_buf[2], sizeof(rq));
-        u_buf[1] = fm_read_prep(&rq, cmd == CMD_READ_FM_SECTOR);
+        u_buf[1] = lg_read_prep(
+            &rq,
+            ((cmd == CMD_READ_MFM_TRACK) || (cmd == CMD_READ_MFM_SECTOR))
+            ? SD_MFM : SD_FM,
+            (cmd == CMD_READ_FM_SECTOR) || (cmd == CMD_READ_MFM_SECTOR));
         goto out;
     }
     case CMD_WRITE_FLUX: {
@@ -1773,7 +1780,7 @@ bad_command:
 
 static void floppy_configure(void)
 {
-    fm_cache_invalidate();
+    lg_cache_invalidate();
     watchdog_arm();
     floppy_flux_end();
     floppy_state = ST_command_wait;
@@ -1818,12 +1825,12 @@ void floppy_process(void)
         floppy_read();
         break;
 
-    case ST_read_fm:
-        fm_read_process();
+    case ST_read_logical:
+        lg_read_process();
         break;
 
-    case ST_read_fm_send:
-        fm_read_send();
+    case ST_read_logical_send:
+        lg_read_send();
         break;
 
     case ST_write_flux_wait_data:

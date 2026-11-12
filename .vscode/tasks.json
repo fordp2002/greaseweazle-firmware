@@ -30,14 +30,14 @@
         {
             "label": "Logical mode unit tests (host)",
             "type": "shell",
-            "command": "make -C tests/fm_decode test",
+            "command": "make -C tests/logical test",
             "group": { "kind": "test", "isDefault": true },
             "problemMatcher": ["$gcc"]
         },
         {
             "label": "Build unit tests (host, for debugging)",
             "type": "shell",
-            "command": "make -C tests/fm_decode all",
+            "command": "make -C tests/logical all",
             "problemMatcher": ["$gcc"]
         },
         {
@@ -49,7 +49,7 @@
         {
             "label": "Clean",
             "type": "shell",
-            "command": "make clean && make -C tests/fm_decode clean",
+            "command": "make clean && make -C tests/logical clean",
             "problemMatcher": []
         }
     ]

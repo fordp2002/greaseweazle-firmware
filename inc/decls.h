@@ -35,7 +35,7 @@
 #include "timer.h"
 #include "usb.h"
 #include "cdc_acm_protocol.h"
-#include "fm_decode.h"
+#include "sector_decode.h"
 
 /*
  * Local variables:
