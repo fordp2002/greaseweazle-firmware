@@ -18,7 +18,9 @@
 #define configure_pin(pin, type) \
     gpio_configure_pin(gpio_##pin, pin_##pin, type)
 
+#ifndef SAMPLE_MHZ
 #define SAMPLE_MHZ 72
+#endif
 #define TIM_PSC (SYSCLK_MHZ / SAMPLE_MHZ)
 #define sample_ns(x) (((x) * SAMPLE_MHZ) / 1000)
 #define sample_us(x) ((x) * SAMPLE_MHZ)
@@ -65,6 +67,75 @@ extern uint8_t u_buf[];
 #include "mcu/stm32f7/floppy.c"
 #elif MCU == AT32F4
 #include "mcu/at32f4/floppy.c"
+#elif MCU == RP2350
+#include "mcu/rp2350/floppy.c"
+#endif
+
+#ifndef DMA_RING_ALIGN
+#define DMA_RING_ALIGN
+#endif
+
+#ifndef FLUX_HW_HOOKS
+/* Flux timing hardware: an STM32/AT32 timer for each of RDATA and WDATA,
+ * each served by a circular DMA channel, and an EXTI line for INDEX.
+ * Other MCUs define FLUX_HW_HOOKS and provide their own versions. */
+#define rdata_timer_count() ((timcnt_t)tim_rdata->cnt)
+#define rdata_dma_ndtr() (dma_rdata.ndtr)
+#define wdata_dma_ndtr() (dma_wdata.ndtr)
+
+static void rdata_dma_setup(timcnt_t *buf, unsigned int nr)
+{
+    dma_rdata.mar = (uint32_t)(unsigned long)buf;
+    dma_rdata.ndtr = nr;
+}
+
+static void rdata_timer_start(void)
+{
+    tim_rdata->cr1 = TIM_CR1_CEN;
+}
+
+static void wdata_dma_setup(timcnt_t *buf, unsigned int nr)
+{
+    dma_wdata.par = (uint32_t)(unsigned long)&tim_wdata->arr;
+    dma_wdata.mar = (uint32_t)(unsigned long)buf;
+    dma_wdata.ndtr = nr;
+}
+
+static void wdata_timer_preload(void)
+{
+    tim_wdata->egr = TIM_EGR_UG;
+    tim_wdata->sr = 0; /* dummy write, gives h/w time to process EGR.UG=1 */
+}
+
+static void wdata_timer_start(void)
+{
+    tim_wdata->cr1 = TIM_CR1_CEN;
+}
+
+static void flux_timers_stop(void)
+{
+    /* Turn off timers. */
+    tim_rdata->ccer = 0;
+    tim_rdata->cr1 = 0;
+    tim_rdata->sr = 0; /* dummy, drains any pending DMA */
+    tim_wdata->ccer = 0;
+    tim_wdata->cr1 = 0;
+    tim_wdata->sr = 0; /* dummy, drains any pending DMA */
+
+    /* Turn off DMA. */
+    dma_rdata.cr &= ~DMA_CR_EN;
+    dma_wdata.cr &= ~DMA_CR_EN;
+    while ((dma_rdata.cr & DMA_CR_EN) || (dma_wdata.cr & DMA_CR_EN))
+        continue;
+}
+
+static void index_irq_init(void)
+{
+    exti->rtsr = 0;
+    exti->imr = exti->ftsr = m(pin_index);
+    IRQx_set_prio(irq_index, INDEX_IRQ_PRI);
+    IRQx_enable(irq_index);
+}
 #endif
 
 static struct index {
@@ -94,7 +165,7 @@ static struct dma_ring {
         timcnt_t prev_sample; /* dma_rd: previous CCRx sample value */
     };
     /* DMA ring buffer of timer values (ARR or CCRx). */
-    timcnt_t buf[512];
+    timcnt_t buf[512] DMA_RING_ALIGN;
 } dma;
 
 static struct {
@@ -126,6 +197,8 @@ static enum {
     ST_zlp,
     ST_read_flux,
     ST_read_flux_drain,
+    ST_read_logical,
+    ST_read_logical_send,
     ST_write_flux_wait_data,
     ST_write_flux_wait_index,
     ST_write_flux,
@@ -135,6 +208,11 @@ static enum {
     ST_sink_bytes,
     ST_update_bootloader,
     ST_testmode,
+#ifdef GW_FDC
+    ST_fdc_wait_data,
+    ST_fdc_run,
+    ST_fdc_send,
+#endif
 } floppy_state = ST_inactive;
 
 static uint32_t u_cons, u_prod;
@@ -542,19 +620,8 @@ static void floppy_flux_end(void)
                        delay_params.post_write);
     }
 
-    /* Turn off timers. */
-    tim_rdata->ccer = 0;
-    tim_rdata->cr1 = 0;
-    tim_rdata->sr = 0; /* dummy, drains any pending DMA */
-    tim_wdata->ccer = 0;
-    tim_wdata->cr1 = 0;
-    tim_wdata->sr = 0; /* dummy, drains any pending DMA */
-
-    /* Turn off DMA. */
-    dma_rdata.cr &= ~DMA_CR_EN;
-    dma_wdata.cr &= ~DMA_CR_EN;
-    while ((dma_rdata.cr & DMA_CR_EN) || (dma_wdata.cr & DMA_CR_EN))
-        continue;
+    /* Turn off timers and DMA. */
+    flux_timers_stop();
 
     /* Disable hard-sector index detection. */
     index_set_hard_sector_detection(0);
@@ -658,10 +725,7 @@ void floppy_init(void)
     /* Configure INDEX-changed IRQs and timer. */
     timer_init(&index.timer, index_timer, NULL);
     index_timer(NULL);
-    exti->rtsr = 0;
-    exti->imr = exti->ftsr = m(pin_index);
-    IRQx_set_prio(irq_index, INDEX_IRQ_PRI);
-    IRQx_enable(irq_index);
+    index_irq_init();
 
     op_delay.mask = 0;
     timer_init(&op_delay.timer, op_delay_timer, NULL);
@@ -674,7 +738,7 @@ void floppy_init(void)
 struct gw_info gw_info = {
     .is_main_firmware = 1,
     .max_cmd = CMD_MAX,
-    .sample_freq = 72000000u,
+    .sample_freq = SAMPLE_MHZ * 1000000u,
     .hw_model = MCU
 };
 
@@ -732,7 +796,7 @@ static void rdata_encode_flux(void)
     IRQ_global_disable();
 
     /* Find out where the DMA engine's producer index has got to. */
-    prod = (ARRAY_SIZE(dma.buf) - dma_rdata.ndtr) & buf_mask;
+    prod = (ARRAY_SIZE(dma.buf) - rdata_dma_ndtr()) & buf_mask;
 
     if (read.nr_index != index.count) {
         /* We have just passed the index mark: Record information about 
@@ -783,7 +847,7 @@ static void rdata_encode_flux(void)
      * the accumulated time to the host in a "long gap" sample. This avoids
      * timing overflow and, because we take care to keep @prev well behind the
      * sample clock, we cannot race the next flux timestamp. */
-    curr = tim_rdata->cnt - prev;
+    curr = rdata_timer_count() - prev;
     if (unlikely(curr > sample_us(400))) {
         ticks = sample_us(200);
         u_buf[U_MASK(u_prod++)] = 0xff;
@@ -802,16 +866,15 @@ static uint8_t floppy_read_prep(const struct gw_read_flux *rf)
     op_delay_wait(DELAY_read);
 
     /* Prepare Timer & DMA. */
-    dma_rdata.mar = (uint32_t)(unsigned long)dma.buf;
-    dma_rdata.ndtr = ARRAY_SIZE(dma.buf);    
+    rdata_dma_setup(dma.buf, ARRAY_SIZE(dma.buf));
     rdata_prep();
 
     /* DMA soft state. */
     dma.cons = 0;
-    dma.prev_sample = tim_rdata->cnt;
+    dma.prev_sample = rdata_timer_count();
 
     /* Start Timer. */
-    tim_rdata->cr1 = TIM_CR1_CEN;
+    rdata_timer_start();
 
     index.count = 0;
     usb_packet.ready = FALSE;
@@ -913,6 +976,11 @@ static void floppy_read(void)
         usb_packet.ready = FALSE;
     }
 }
+
+#include "floppy_logical.c"
+#ifdef GW_FDC
+#include "floppy_fdc.c"
+#endif
 
 
 /*
@@ -1082,7 +1150,7 @@ static void wdata_decode_flux(void)
     uint16_t nr_to_wrap, nr_to_cons, nr, dmacons;
 
     /* Find out where the DMA engine's consumer index has got to. */
-    dmacons = (ARRAY_SIZE(dma.buf) - dma_wdata.ndtr) & buf_mask;
+    dmacons = (ARRAY_SIZE(dma.buf) - wdata_dma_ndtr()) & buf_mask;
 
     /* Find largest contiguous stretch of ring buffer we can fill. */
     nr_to_wrap = ARRAY_SIZE(dma.buf) - dma.prod;
@@ -1130,12 +1198,9 @@ static uint8_t floppy_write_prep(const struct gw_write_flux *wf)
 
     wdata_prep();
 
-    /* WDATA DMA setup: From a circular buffer into the WDATA Timer's ARR. */
-    dma_wdata.par = (uint32_t)(unsigned long)&tim_wdata->arr;
-    dma_wdata.mar = (uint32_t)(unsigned long)dma.buf;
-
-    /* Initialise DMA ring indexes (consumer index is implicit). */
-    dma_wdata.ndtr = ARRAY_SIZE(dma.buf);
+    /* WDATA DMA setup: From a circular buffer into the WDATA Timer's ARR.
+     * Initialise DMA ring indexes (consumer index is implicit). */
+    wdata_dma_setup(dma.buf, ARRAY_SIZE(dma.buf));
     dma.prod = 0;
 
     usb_packet.ready = FALSE;
@@ -1187,8 +1252,7 @@ static void floppy_write_wait_data(void)
     dma_wdata_start();
 
     /* Preload timer with first flux value. */
-    tim_wdata->egr = TIM_EGR_UG;
-    tim_wdata->sr = 0; /* dummy write, gives h/w time to process EGR.UG=1 */
+    wdata_timer_preload();
 
     barrier(); /* Trigger timer update /then/ wait for next index pulse */
     index.count = 0;
@@ -1207,7 +1271,7 @@ static void floppy_write_wait_index(void)
     }
 
     /* Start timer. */
-    tim_wdata->cr1 = TIM_CR1_CEN;
+    wdata_timer_start();
 
     /* Enable output. */
     configure_pin(wdata, AFO_bus);
@@ -1263,7 +1327,7 @@ static void floppy_write(void)
             goto terminate;
         /* Check progress of draining the DMA ring. */
         prev_todo = todo;
-        dmacons = (ARRAY_SIZE(dma.buf) - dma_wdata.ndtr) & buf_mask;
+        dmacons = (ARRAY_SIZE(dma.buf) - wdata_dma_ndtr()) & buf_mask;
         todo = (dma.prod - dmacons) & buf_mask;
     } while ((todo != 0) && (todo <= prev_todo));
 
@@ -1440,9 +1504,11 @@ static void sink_bytes(void)
  * BOOTLOADER UPDATE
  */
 
+#ifndef BL_START
 #define BL_START 0x08000000
 #define BL_END   ((uint32_t)_stext)
 #define BL_SIZE  (BL_END - BL_START)
+#endif
 
 static struct {
     uint32_t len;
@@ -1522,6 +1588,13 @@ static void process_command(void)
     watchdog_arm();
     act_led(TRUE);
 
+    /* Logical mode sector cache: anything that may move the head, change
+     * the drive or disc state, or use u_buf discards it. */
+    if ((cmd != CMD_READ_FM_TRACK) && (cmd != CMD_READ_FM_SECTOR)
+        && (cmd != CMD_READ_MFM_TRACK) && (cmd != CMD_READ_MFM_SECTOR)
+        && (cmd != CMD_GET_INFO) && (cmd != CMD_GET_FLUX_STATUS))
+        lg_cache_invalidate();
+
     switch (cmd) {
     case CMD_GET_INFO: {
         uint8_t idx = u_buf[2];
@@ -1541,6 +1614,20 @@ static void process_command(void)
             memcpy(&u_buf[2], &bw, sizeof(bw));
             break;
         }
+        case GETINFO_LOGICAL: /* gw_logical_info */ {
+            struct gw_logical_info li;
+            lg_get_info(&li);
+            memcpy(&u_buf[2], &li, sizeof(li));
+            break;
+        }
+#ifdef GW_FDC
+        case GETINFO_FDC: /* fdc_info */ {
+            struct fdc_info fi;
+            fdc_get_info(&fi);
+            memcpy(&u_buf[2], &fi, sizeof(fi));
+            break;
+        }
+#endif
         case GETINFO_CURRENT_DRIVE:
         case GETINFO_DRIVE(0) ... GETINFO_DRIVE(2): {
             struct gw_drive_info d;
@@ -1624,6 +1711,21 @@ static void process_command(void)
         u_buf[1] = floppy_read_prep(&rf);
         goto out;
     }
+    case CMD_READ_FM_TRACK:
+    case CMD_READ_FM_SECTOR:
+    case CMD_READ_MFM_TRACK:
+    case CMD_READ_MFM_SECTOR: {
+        struct gw_read_logical rq;
+        if (len != (2 + sizeof(rq)))
+            goto bad_command;
+        memcpy(&rq, &u_buf[2], sizeof(rq));
+        u_buf[1] = lg_read_prep(
+            &rq,
+            ((cmd == CMD_READ_MFM_TRACK) || (cmd == CMD_READ_MFM_SECTOR))
+            ? SD_MFM : SD_FM,
+            (cmd == CMD_READ_FM_SECTOR) || (cmd == CMD_READ_MFM_SECTOR));
+        goto out;
+    }
     case CMD_WRITE_FLUX: {
         struct gw_write_flux wf = {};
         if ((len < (2 + offsetof(struct gw_write_flux, hard_sector_ticks)))
@@ -1681,6 +1783,9 @@ static void process_command(void)
         delay_params = factory_delay_params;
         _set_bus_type(BUS_NONE);
         reset_user_pins();
+#ifdef GW_FDC
+        fdc_reset();
+#endif
         break;
     }
     case CMD_ERASE_FLUX: {
@@ -1732,6 +1837,24 @@ static void process_command(void)
         u_buf[1] = floppy_noclick_step();
         goto out;
     }
+#ifdef GW_FDC
+    case CMD_READ_TRACK_FDC:
+    case CMD_READ_SECTOR_FDC:
+        u_buf[1] = fdc_read_prep(cmd, len);
+        goto out;
+    case CMD_WRITE_TRACK_FDC:
+        u_buf[1] = fdc_write_track_prep(len);
+        goto out;
+    case CMD_WRITE_SECTOR_FDC:
+        u_buf[1] = fdc_write_sector_prep(len);
+        goto out;
+    case CMD_FDC_TEST_MODE: {
+        if ((len != 3) || (u_buf[2] > 1))
+            goto bad_command;
+        fdc.test_mode = u_buf[2];
+        break;
+    }
+#endif
     default:
         goto bad_command;
     }
@@ -1748,6 +1871,10 @@ bad_command:
 
 static void floppy_configure(void)
 {
+#ifdef GW_FDC
+    fdc_reset();
+#endif
+    lg_cache_invalidate();
     watchdog_arm();
     floppy_flux_end();
     floppy_state = ST_command_wait;
@@ -1792,6 +1919,14 @@ void floppy_process(void)
         floppy_read();
         break;
 
+    case ST_read_logical:
+        lg_read_process();
+        break;
+
+    case ST_read_logical_send:
+        lg_read_send();
+        break;
+
     case ST_write_flux_wait_data:
         floppy_write_wait_data();
         break;
@@ -1829,6 +1964,20 @@ void floppy_process(void)
         testmode_process();
         break;
 
+#ifdef GW_FDC
+    case ST_fdc_wait_data:
+        fdc_wait_data();
+        break;
+
+    case ST_fdc_run:
+        fdc_run();
+        break;
+
+    case ST_fdc_send:
+        fdc_send();
+        break;
+#endif
+
     default:
         break;
 
@@ -1844,14 +1993,11 @@ const struct usb_class_ops usb_cdc_acm_ops = {
  * INTERRUPT HANDLERS
  */
 
-static void IRQ_INDEX_changed(void)
+/* An INDEX pulse, at RDATA sample-clock time @cnt. */
+static void index_changed(unsigned int cnt)
 {
-    unsigned int cnt = tim_rdata->cnt;
     time_t now = time_now();
     int32_t delta;
-
-    /* Clear INDEX-changed flag. */
-    exti->pr = m(pin_index);
 
     delta = time_diff(index.trigger_time, now);
     if (delta < time_us(delay_params.index_mask))
@@ -1878,6 +2024,18 @@ static void IRQ_INDEX_changed(void)
     index.count++;
     index.rdata_cnt = cnt;
 }
+
+#ifndef FLUX_HW_HOOKS
+static void IRQ_INDEX_changed(void)
+{
+    unsigned int cnt = tim_rdata->cnt;
+
+    /* Clear INDEX-changed flag. */
+    exti->pr = m(pin_index);
+
+    index_changed(cnt);
+}
+#endif
 
 static void index_timer(void *unused)
 {

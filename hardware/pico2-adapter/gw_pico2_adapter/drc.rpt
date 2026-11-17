@@ -1,0 +1,18 @@
+** Drc report for gw_pico2_adapter.kicad_pcb **
+** Created on 2026-11-12T18:04:41+0000 **
+
+** Found 2 DRC violations **
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; warning
+    @(200.0000 mm, 102.0000 mm): Segment on Edge.Cuts
+    @(197.0500 mm, 108.8900 mm): Segment of J1 on F.Silkscreen
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; warning
+    @(200.0000 mm, 102.0000 mm): Segment on Edge.Cuts
+    @(200.1100 mm, 119.1100 mm): Segment of J1 on F.Silkscreen
+
+** Found 0 unconnected pads **
+
+** Found 0 Footprint errors **
+
+** End of Report **

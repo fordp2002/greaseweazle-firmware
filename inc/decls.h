@@ -16,8 +16,12 @@
 #include <limits.h>
 
 #include "util.h"
+#if MCU == RP2350
+#include "mcu/rp2/rp2350.h"
+#else
 #include "mcu/stm32/common_regs.h"
 #include "mcu/stm32/common.h"
+#endif
 #if MCU == STM32F1
 #include "mcu/stm32/f1_regs.h"
 #include "mcu/stm32/f1.h"
@@ -35,6 +39,7 @@
 #include "timer.h"
 #include "usb.h"
 #include "cdc_acm_protocol.h"
+#include "sector_decode.h"
 
 /*
  * Local variables:

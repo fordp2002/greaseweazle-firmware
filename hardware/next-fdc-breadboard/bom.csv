@@ -1,0 +1,16 @@
+Item,Ref,Qty,Part,Description,Notes
+1,A1,1,Pimoroni PIM776,Pimoroni Pico LiPo 2 XL W (RP2350B A4; 16 MB flash; 8 MB PSRAM; RM2 wireless),Headers not included
+2,(A1),2,1x30 male header 2.54 mm,Header pins for A1 (or cut from 40-way breakaway strips),Solder pins down so the module plugs into the breadboard
+3,A2,1,Raspberry Pi Debug Probe,USB to SWD and UART; comes with three 3-pin JST-SH cables,JST-SH to JST-SH for SWD (D port); JST-SH to 0.1 in male for UART (U port)
+4,U1 U2,2,TI SN74LS07N,Hex buffer with open-collector outputs (30 V; 40 mA); DIP-14,SN7407N also works
+5,R1-R5,5,1 kOhm 1/4 W,Pull-ups to +3V3 on the drive outputs (INDEX; TRK00; WPT; RDATA; DSKCHG),Axial; 5% or better
+6,C1 C2,2,100 nF ceramic,Decoupling; one at each 74LS07 (pin 14 to pin 7),5.08 mm lead pitch; 50 V
+7,C3,1,10 uF electrolytic,Bulk on the breadboard +5V rail,16 V or more
+8,J1,1,2x17 IDC breakout,34-way IDC box header on a breadboard breakout (2x17 0.1 in),Any 34-pin IDC to breadboard adapter
+9,-,1,34-way floppy ribbon,PC floppy cable (with or without the twist),Drive after the twist = drive A (DRVSA; MOTEA)
+10,-,2,830-point breadboard,Solderless breadboards; one for A1 and one for the drive interface,A1 is 77 mm long
+11,-,1,Jumper wire kit,Male-to-male Dupont jumpers,About 40 wires
+12,-,1,USB-C cable,Power and USB data for A1,+5V for the 74LS07s comes from A1 VBUS
+13,-,1,Micro-USB cable,For the Debug Probe,
+14,-,1,Drive power supply,External +5 V (and +12 V for 5.25 in drives) with a drive power lead,Not on the breadboard; its ground meets the breadboard's through the ribbon
+15,-,1,Floppy drive,3.5 in or 5.25 in PC/Shugart drive,Set to the select line in use

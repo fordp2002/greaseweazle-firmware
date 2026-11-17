@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "next_fdc")(type "KiCad")(uri "${KIPRJMOD}/../lib/next_fdc.kicad_sym")(options "")(descr "Project symbols: ZX Next edge connector (Next pin naming)"))
+)

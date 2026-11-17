@@ -1,0 +1,8 @@
+"Reference","Value","Footprint","MPN","QUANTITY"
+"A1","Pico LiPo 2 XL W","","Pimoroni PIM776 (Pico LiPo 2 XL W)","1"
+"A2","Raspberry Pi Debug Probe","","Raspberry Pi Debug Probe","1"
+"C1,C2","100nF","Capacitor_THT:C_Disc_D5.0mm_W2.5mm_P5.00mm","100nF ceramic, 50V, 5.08 mm pitch","2"
+"C3","10uF","Capacitor_THT:CP_Radial_D5.0mm_P2.00mm","10uF electrolytic, 16V or more","1"
+"J1","Floppy 34-way","Connector_IDC:IDC-Header_2x17_P2.54mm_Vertical","2x17 IDC box header on a breadboard breakout","1"
+"R1-R5","1k","Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal","1k 1/4 W","5"
+"U1,U2","SN74LS07N","Package_DIP:DIP-14_W7.62mm","TI SN74LS07N","2"

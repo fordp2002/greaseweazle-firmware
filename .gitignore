@@ -3,3 +3,13 @@
 *.rej
 /out
 /ext
+/.venv
+tests/logical/test_sector_decode
+tests/logical/test_floppy_logical
+/build-rp2350
+/build-rp2350-debug
+__pycache__/
+/hardware/next-fdc/fdc_engine/tests/patterns/
+/hardware/next-fdc/fdc_engine/tests/bench/
+/hardware/next-fdc/fdc_engine/tests/build/
+/hardware/next-fdc/fdc_engine/tests/ctrl_host/build/
