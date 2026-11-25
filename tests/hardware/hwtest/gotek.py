@@ -9,7 +9,7 @@ inc/da.h, inc/floppy.h in_da_mode(); FF.CFG max-cyl must be 255):
 
 - Stepping to cylinder 254 gives an FM DA track (255 is the MFM one):
   side 0 only, sectors R 0-4 of 512 bytes, IDs C=254 H=0. A bench build of
-  FlashFloppy ("dans" in its version) also enters DA mode after
+  FlashFloppy (branch bench-da-negative-steps) also enters DA mode after
   `da-negative-steps` steps out past track 0; it then gives the MFM DA
   track (R 0-8, IDs C=255). See Gotek.choose_route.
 - Sector 0 read: the status block (struct da_status_sector): sig
@@ -137,9 +137,10 @@ STOCK = Route("stock", DA_CYL, gl.FM, DA_CYL, (16, 11, 16))
 
 
 def negative_route(n):
-    """FlashFloppy with da-negative-steps = n (bench build, "dans" in its
-    version): n steps out past track 0; the head stays on cylinder 0, so
-    FlashFloppy gives the MFM DA track (IDs C=255)."""
+    """FlashFloppy with da-negative-steps = n (bench build, fordp2002/
+    flashfloppy branch bench-da-negative-steps): n steps out past track 0;
+    the head stays on cylinder 0, so FlashFloppy gives the MFM DA track
+    (IDs C=255)."""
     return Route(f"negative steps ({n})", -n, gl.MFM, 255, (80, 22, 54))
 
 
@@ -199,15 +200,17 @@ class Gotek:
         self.unit.set_params(PARAMS_LOGICAL, struct.pack("<b", min_cyl))
 
     def choose_route(self, n):
-        """Use the negative-steps route if FF.CFG asks for it (n > 0), the
-        Gotek runs a FlashFloppy build that has it ("dans" in its version)
-        and the Greaseweazle can step below track 0 (Logical 2.03+).
-        Otherwise, or if it doesn't work, the stock route."""
+        """Try the negative-steps route if FF.CFG asks for it (n > 0) and
+        the Greaseweazle can step below track 0 (Logical 2.03+); keep it if
+        Direct Access answers there. Otherwise the stock route. (Stock
+        FlashFloppy ignores the steps below track 0, and the Greaseweazle
+        then re-finds track 0, so trying is safe. The version string can't
+        tell: DA mode reports only 11 characters, "FF-3.44-dan".)"""
         self.route = STOCK
         st = self.status()
         self.ff_version = st.fw_ver
         self.unit.seek(0, 0)
-        if not (n and "dans" in st.fw_ver and self.firmware >= (2, 3)):
+        if not (n and self.firmware >= (2, 3)):
             return
         self._set_min_cyl(-n)      # the next seek re-initialises from track 0
         self.unit.seek(0, 0)

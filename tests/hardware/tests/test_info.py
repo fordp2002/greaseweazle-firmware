@@ -26,6 +26,8 @@ def test_firmware(gotek):
 def test_flashfloppy_direct_access(gotek):
     st = gotek.status()
     gotek.leave()
-    print(st)
+    print(f"{st}; route {gotek.route}")
     assert st.fw_ver.startswith("FF-")
-    assert st.nr_sec == 4
+    # FM DA track (stock route, cylinder 254): 4 data sectors; MFM DA track
+    # (negative-steps route, from cylinder 0): 8.
+    assert st.nr_sec == (4 if gotek.route.encoding == gl.FM else 8)
