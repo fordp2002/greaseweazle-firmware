@@ -5,3 +5,5 @@
 /ext
 tests/logical/test_sector_decode
 tests/logical/test_floppy_logical
+tests/logical/test_floppy_logical_128k
+tests/logical/test_sector_encode

@@ -83,22 +83,28 @@
 
 /*
  * LOGICAL MODE COMMANDS (fordp2002 fork; not in upstream Greaseweazle).
- * Numbered well above CMD_MAX, which is unchanged so that stock host tools
- * see this firmware exactly as upstream firmware. Stock firmware answers
- * these with ACK_BAD_COMMAND. Discover support with GETINFO_LOGICAL.
+ * Protocol version 2. Numbered well above CMD_MAX, which is unchanged so
+ * that stock host tools see this firmware exactly as upstream firmware.
+ * Stock firmware answers these with ACK_BAD_COMMAND. Discover support, and
+ * which encodings are implemented, with GETINFO_LOGICAL.
+ * The encoding (LENC_*) is a parameter of every command. An encoding that
+ * is defined but not implemented by this firmware is answered with
+ * ACK_NOT_IMPLEMENTED, and nothing is done.
  */
-/* CMD_READ_FM_TRACK, length=9. Argument is gw_read_logical.
- * Decodes FM sectors on the current cylinder/head and, after the ACK,
- * returns a gw_logical_result reply block (see below). */
-#define CMD_READ_FM_TRACK  64
-/* CMD_READ_FM_SECTOR, length=9. Argument is gw_read_logical, nr_sectors=1.
- * As CMD_READ_FM_TRACK, for the single sector first_sector. */
-#define CMD_READ_FM_SECTOR 65
-/* CMD_READ_MFM_TRACK, length=9. As CMD_READ_FM_TRACK, but MFM (double
- * density, 250kbit/s, IBM System/34 style: e.g. Acorn ADFS). */
-#define CMD_READ_MFM_TRACK  66
-/* CMD_READ_MFM_SECTOR, length=9. As CMD_READ_FM_SECTOR, but MFM. */
-#define CMD_READ_MFM_SECTOR 67
+/* CMD_READ_TRACK, length=12. Argument is gw_logical_req. Decodes sectors
+ * on the current cylinder/head and, after the ACK, returns a
+ * gw_logical_result reply block (see below). */
+#define CMD_READ_TRACK     64
+/* CMD_READ_SECTOR, length=12. Argument is gw_logical_req, nr_sectors=1.
+ * As CMD_READ_TRACK, for the single sector first_sector. */
+#define CMD_READ_SECTOR    65
+/* CMD_WRITE_TRACK, length=14. Argument is gw_write_track. After the ACK
+ * the host sends nr_sectors x gw_write_sector then nr_sectors x (128<<N)
+ * data bytes. The track is then written from index to index, and a
+ * gw_write_result reply block is returned. */
+#define CMD_WRITE_TRACK    66
+/* CMD_WRITE_SECTOR, length=12. Reserved: always ACK_NOT_IMPLEMENTED. */
+#define CMD_WRITE_SECTOR   67
 
 
 /*
@@ -128,8 +134,12 @@
 #define ACK_OUT_OF_SRAM    12
 #define ACK_OUT_OF_FLASH   13
 /* Logical mode (fork): */
-#define ACK_BAD_SIZE_CODE  14 /* sector size code N not supported */
-#define ACK_BAD_LOGICAL_ARGS    15 /* bad nr_sectors, or reply too big */
+#define ACK_BAD_SIZE_CODE    14 /* sector size code N not supported */
+#define ACK_BAD_LOGICAL_ARGS 15 /* bad arguments, or data too big */
+#define ACK_NOT_IMPLEMENTED  16 /* encoding/command defined, not built */
+#define ACK_BAD_RATE         17 /* data rate outside the encoding's range */
+#define ACK_TRACK_TOO_LONG   18 /* write: index came before the last sector
+                                 * (gw_write_result.status only) */
 
 
 /*
@@ -244,6 +254,20 @@ struct packed gw_sink_source_bytes {
     uint32_t seed;
 };
 
+/* CMD_{GET,SET}_PARAMS, index 0x40 (Greaseweazle Logical 2.03 and up):
+ * session settings of this fork, cleared by CMD_RESET.
+ * min_cyl: lowest cylinder CMD_SEEK accepts, -16 to 0 (default 0). Below 0
+ * is for emulators (e.g. FlashFloppy's da-negative-steps) that keep count
+ * of steps taken past track 0. Never use it with a real drive: its head
+ * stops at track 0, so the firmware would lose track of the head. While
+ * set, seek initialisation (as for flippy drives) steps inwards from
+ * track 0 until TRK0 is released, so it finds cylinder 1 even if the
+ * emulator was left below track 0. */
+#define PARAMS_LOGICAL 0x40
+struct packed gw_params_logical {
+    int8_t min_cyl;
+};
+
 /* CMD_{GET,SET}_PARAMS, index 0 */
 #define PARAMS_DELAYS 0
 struct packed gw_delay {
@@ -260,43 +284,60 @@ struct packed gw_delay {
 /* CMD_GET_INFO, index 64 (fork): logical mode capabilities. */
 #define GETINFO_LOGICAL 64
 struct packed gw_logical_info {
-    uint8_t api_version;   /* 1 */
-    uint8_t commands;      /* LCMD_* bit mask */
-    uint8_t max_sectors;   /* largest nr_sectors accepted */
-    uint8_t max_size_code; /* largest N accepted */
-    uint8_t fork_major;
+    uint8_t api_version;   /* 2 */
+    uint8_t max_sectors;   /* largest nr_sectors accepted (256-byte sectors) */
+    uint8_t max_size_code; /* largest N accepted (128 << N bytes) */
+    uint8_t cache_sectors; /* sector cache capacity (0 = no cache) */
+    uint8_t fork_major;    /* firmware version: 2.00 and up */
     uint8_t fork_minor;
-    uint8_t cache_sectors; /* sector cache capacity (0 = no cache); a
-                            * command may use fewer, see below */
-};
-#define LCMD_READ_FM_TRACK   (1u<<0)
-#define LCMD_READ_FM_SECTOR  (1u<<1)
-#define LCMD_READ_MFM_TRACK  (1u<<2)
-#define LCMD_READ_MFM_SECTOR (1u<<3)
+    uint8_t upstream_major; /* upstream Greaseweazle version it is based on */
+    uint8_t upstream_minor;
+    uint32_t buf_bytes;    /* largest reply / write data, in bytes */
+    uint32_t read_encodings;   /* bit n: Read Track/Sector implements LENC n */
+    uint32_t write_encodings;  /* bit n: Write Track implements LENC n */
+    uint32_t write_sector_encodings; /* bit n: Write Sector (none yet) */
+};                         /* 24 bytes, zero-padded to 32 */
 
-/* CMD_READ_{FM,MFM}_{TRACK,SECTOR} (fork) */
-struct packed gw_read_logical {
+/* Encodings: the encoding parameter of every logical command. */
+#define LENC_FM         0 /* IBM 3740 FM, single density (Acorn DFS) */
+#define LENC_MFM        1 /* IBM System/34 MFM, double density (Acorn
+                           * ADFS, PC, CP/M, ...) */
+#define LENC_AMIGA      2 /* Amiga MFM (whole-track odd/even) */
+#define LENC_APPLE2_62  3 /* Apple II GCR 6-and-2 (DOS 3.3, ProDOS) */
+#define LENC_APPLE2_53  4 /* Apple II GCR 5-and-3 (DOS 3.1, 3.2) */
+#define LENC_MAC_GCR    5 /* Apple 400K/800K GCR (Macintosh, IIgs) */
+#define LENC_C64_GCR    6 /* Commodore 4-to-5 GCR (1541, 1571, 2031) */
+#define LENC_M2FM       7 /* Intel / HP M2FM */
+#define LENC_VICTOR_GCR 8 /* Victor 9000 / Sirius 1 GCR */
+#define LENC_MAX        8 /* higher values: ACK_BAD_LOGICAL_ARGS */
+
+/* CMD_READ_TRACK, CMD_READ_SECTOR, CMD_WRITE_SECTOR (fork) */
+struct packed gw_logical_req {
+    uint8_t encoding;     /* LENC_* */
+    uint8_t flags;        /* LFLAG_* */
+    uint16_t rate_kbps;   /* data rate (kbit/s); 0: the encoding's default
+                           * (FM 125, MFM 250) */
     uint8_t cyl_id;       /* expected C in ID fields (logical track) */
     uint8_t head_id;      /* expected H in ID fields (0 for Acorn DFS) */
     uint8_t first_sector; /* first R wanted (sector read: the R wanted) */
     uint8_t nr_sectors;   /* sectors wanted (sector read: must be 1) */
-    uint8_t size_code;    /* N: 0=128, 1=256 bytes */
+    uint8_t size_code;    /* N: 128 << N bytes per sector */
     uint8_t max_revs;     /* give up after this many revolutions (0 -> 3) */
-    uint8_t flags;        /* LFLAG_* */
-};
+};                        /* 10 bytes */
 #define LFLAG_ANY_CYL  (1u<<0) /* do not check C */
 #define LFLAG_ANY_HEAD (1u<<1) /* do not check H */
 #define LFLAG_NO_CACHE (1u<<2) /* ignore cached sectors: read from disc */
 
-/* Sector cache: every good sector decoded by a READ FM/MFM command is kept
- * (up to gw_logical_info.cache_sectors, in the part of the USB buffer not
- * needed for the reply). A later READ FM/MFM command for the same track is
+/* Sector cache: every good sector decoded by a Read Track/Sector command
+ * is kept (up to gw_logical_info.cache_sectors, in the part of the USB
+ * buffer not needed for the reply). A later read of the same track is
  * answered from the cache where possible; the disc is read only for
  * sectors not cached. The cache is discarded by any other command (seek,
- * head, select, motor, flux read/write, ...), by a change of encoding or
- * size code, by a watchdog reset, and 2 seconds after it was last filled. */
+ * head, select, motor, flux read/write, Write Track, ...), by a change of
+ * encoding or size code, by a watchdog reset, and 2 seconds after it was
+ * last filled. */
 
-/* Reply to CMD_READ_{FM,MFM}_{TRACK,SECTOR}, sent after a successful ACK:
+/* Reply to CMD_READ_TRACK / CMD_READ_SECTOR, sent after a successful ACK:
  *   gw_logical_result
  *   nr_sectors x gw_logical_sector     (in R order: first_sector upwards)
  *   nr_sectors x (128<<N) bytes   (in R order; zeroes if nothing read) */
@@ -305,28 +346,71 @@ struct packed gw_logical_result {
     uint8_t nr_sectors;
     uint8_t nr_good;      /* entries with LSEC_OK or LSEC_DELETED */
     uint8_t nr_cached;    /* of which served from the sector cache */
-    uint8_t revs_used;    /* index pulses seen (0: disc not read) */
+    uint8_t revs_used;    /* index pulses seen (0 if none: cached, or read in under a revolution) */
     uint8_t last_c;       /* C and H of the last good ID field seen on */
     uint8_t last_h;       /* the track, wanted or not (diagnostic) */
-    uint8_t _rsvd0;
+    uint8_t encoding;     /* LENC_* of the request */
     uint32_t index_us;    /* last index-to-index time (0 if unknown) */
     uint32_t elapsed_us;  /* command start to finish */
-    uint16_t cell_ns;     /* final PLL half-cell period (0 if not read) */
+    uint16_t cell_ns;     /* final PLL raw cell period (0 if not read) */
     uint16_t _rsvd1;
-};
+};                        /* 20 bytes */
 struct packed gw_logical_sector {
     uint8_t status;       /* LSEC_* */
     uint8_t c, h, r, n;   /* ID field as read (r always set) */
     uint8_t attempts;     /* data fields decoded for this sector by this
                            * command (0 if served from the cache) */
     uint16_t data_crc;    /* data CRC as recorded on disc */
-};
+};                        /* 8 bytes */
 #define LSEC_OK         0
 #define LSEC_NOT_FOUND  1 /* no matching ID field seen */
 #define LSEC_ID_CRC     2 /* matching ID field seen, always bad CRC */
 #define LSEC_NO_DATA    3 /* good ID field seen, no data field followed */
 #define LSEC_DATA_CRC   4 /* data field always had a bad CRC (data sent) */
 #define LSEC_DELETED    5 /* good data under a deleted data mark */
+
+/* CMD_WRITE_TRACK (fork). The whole track is written in one revolution,
+ * from index pulse to index pulse:
+ *   gap4a x gap_byte
+ *   [WFLAG_IAM: sync, index address mark, gap1 x gap_byte]
+ *   for each sector, in the order sent:
+ *     sync, ID address mark, C H R N, CRC, gap2 x gap_byte,
+ *     sync, data (or deleted data) mark, 128<<N data bytes, CRC,
+ *     gap3 x gap_byte
+ *   gap_byte until the index pulse.
+ * Sync is 6 x 0x00 (FM) or 12 x 0x00 (MFM; marks are preceded by 3 x A1,
+ * or 3 x C2 for the IAM, with missing clocks). Sectors are written in the
+ * order they are sent, so the host chooses interleave and skew. */
+struct packed gw_write_track {
+    uint8_t encoding;     /* LENC_* */
+    uint8_t flags;        /* WFLAG_* */
+    uint16_t rate_kbps;   /* 0: the encoding's default */
+    uint8_t nr_sectors;
+    uint8_t size_code;    /* N: data bytes per sector = 128 << N */
+    uint8_t gap4a;        /* gap bytes from the index pulse */
+    uint8_t gap1;         /* gap bytes after the IAM (WFLAG_IAM only) */
+    uint8_t gap2;         /* gap bytes between ID and data fields */
+    uint8_t gap3;         /* gap bytes after each data field */
+    uint8_t gap_byte;     /* gap value: normally FM 0xFF, MFM 0x4E */
+    uint8_t _rsvd;
+};                        /* 12 bytes */
+#define WFLAG_IAM      (1u<<0) /* write an index address mark */
+struct packed gw_write_sector {
+    uint8_t c, h, r, n;   /* ID field to write */
+    uint8_t flags;        /* WSEC_* */
+    uint8_t _rsvd[3];
+};                        /* 8 bytes */
+#define WSEC_DELETED   (1u<<0) /* deleted data mark (0xF8) */
+/* Reply to CMD_WRITE_TRACK, sent once the track has been written. */
+struct packed gw_write_result {
+    uint8_t status;       /* ACK_OKAY, ACK_NO_INDEX, ACK_FLUX_UNDERFLOW,
+                           * ACK_TRACK_TOO_LONG */
+    uint8_t nr_sectors;
+    uint16_t track_bytes; /* encoded bytes from the index to the last CRC */
+    uint32_t index_us;    /* revolution time measured while writing */
+    uint32_t elapsed_us;  /* command start to finish */
+    uint32_t _rsvd;
+};                        /* 16 bytes */
 
 /* CMD_SWITCH_FW_MODE */
 #define FW_MODE_BOOTLOADER 0

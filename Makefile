@@ -1,6 +1,13 @@
 
-export FW_MAJOR := 1
-export FW_MINOR := 8
+# Greaseweazle Logical builds are numbered 2.00 and up (2.00: FM, 2.01:
+# FM and MFM, 2.02: MFM high density at up to 500 kbit/s, 2.03: index
+# time-outs mid-command, opt-in negative cylinders), so they are
+# never mistaken for Greaseweazle Classic
+# firmware (upstream 1.x). The upstream base is UPSTREAM_MAJOR.MINOR.
+export FW_MAJOR := 2
+export FW_MINOR := 3
+export UPSTREAM_MAJOR := 1
+export UPSTREAM_MINOR := 8
 
 PROJ = greaseweazle-firmware
 VER := $(FW_MAJOR).$(FW_MINOR)

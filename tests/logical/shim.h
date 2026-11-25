@@ -22,3 +22,4 @@ typedef char bool_t;
 uint16_t crc16_ccitt(const void *buf, size_t len, uint16_t crc);
 
 #include "sector_decode.h"
+#include "sector_encode.h"

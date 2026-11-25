@@ -49,13 +49,16 @@ static void run(const struct track *t, const struct flux_opts *f,
                 struct result *res)
 {
     struct sector_decoder d;
+    static uint8_t dbuf[1024 + 2];
     unsigned int n, total = f->revs * t->nr_raw, idx;
     double cell = t->cell_ticks * f->speed;
     double last_t = 0, ideal;
     int jit = (int)(t->cell_ticks * f->jitter_pct / 100);
 
     memset(res, 0, sizeof(*res));
-    sd_init(&d, t->enc, f->cell_ticks ? f->cell_ticks : t->cell_ticks);
+    sd_init(&d, t->enc,
+            (f->cell_ticks ? f->cell_ticks : t->cell_ticks) << 4);
+    sd_set_buffer(&d, dbuf, sizeof(dbuf));
 
     for (n = 0; n < total; n++) {
         idx = (f->start + n) % t->nr_raw;

@@ -36,6 +36,7 @@
 #include "usb.h"
 #include "cdc_acm_protocol.h"
 #include "sector_decode.h"
+#include "sector_encode.h"
 
 /*
  * Local variables:

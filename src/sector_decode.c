@@ -54,15 +54,21 @@ static uint8_t raw_to_data(uint32_t raw)
     return (uint8_t)x;
 }
 
-void sd_init(struct sector_decoder *d, unsigned int enc, uint32_t cell_ticks)
+void sd_init(struct sector_decoder *d, unsigned int enc, uint32_t cell_q4)
 {
     memset(d, 0, sizeof(*d));
     d->enc = enc;
     d->max_cells = (enc == SD_MFM) ? MFM_MAX_CELLS : FM_MAX_CELLS;
-    d->nominal_q4 = d->period_q4 = cell_ticks << 4;
+    d->nominal_q4 = d->period_q4 = cell_q4;
     d->min_q4 = (d->nominal_q4 * (100 - PLL_LIMIT_PCT)) / 100;
     d->max_q4 = (d->nominal_q4 * (100 + PLL_LIMIT_PCT)) / 100;
     d->state = ST_HUNT;
+}
+
+void sd_set_buffer(struct sector_decoder *d, uint8_t *buf, uint32_t cap)
+{
+    d->dbuf = buf;
+    d->dcap = cap;
 }
 
 void sd_resync(struct sector_decoder *d)
@@ -74,9 +80,10 @@ void sd_resync(struct sector_decoder *d)
 }
 
 static void start_field(struct sector_decoder *d, uint8_t mark,
-                        uint16_t need)
+                        uint32_t need)
 {
     d->state = ST_FIELD;
+    d->buf = (mark == 0xfe) ? d->idbuf : d->dbuf;
     d->mark = mark;
     d->bits = 0;
     d->pos = 0;
@@ -90,8 +97,10 @@ static void mark_found(struct sector_decoder *d, uint8_t mark)
     if (mark == 0xfe) {
         start_field(d, 0xfe, 6); /* C H R N CRC1 CRC2 */
     } else if ((mark == 0xfb) || (mark == 0xf8)) {
-        if (d->id_valid && (d->last_id.n <= SD_MAX_SIZE_CODE))
-            start_field(d, mark, (128 << d->last_id.n) + 2);
+        if (d->id_valid && (d->last_id.n <= SD_MAX_SIZE_CODE)
+            && (d->dbuf != NULL)
+            && (((128u << d->last_id.n) + 2) <= d->dcap))
+            start_field(d, mark, (128u << d->last_id.n) + 2);
         else
             d->state = ST_HUNT;
     } else {

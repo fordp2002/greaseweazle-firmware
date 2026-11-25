@@ -23,6 +23,7 @@ else
 OBJS += main.o
 OBJS += floppy.o
 OBJS += sector_decode.o
+OBJS += sector_encode.o
 OBJS += testmode.o
 
 endif
@@ -31,6 +32,8 @@ SUBDIRS += mcu usb
 
 .PHONY: $(SRCDIR)/build_info.c
 build_info.o: CFLAGS += -DFW_MAJOR=$(FW_MAJOR) -DFW_MINOR=$(FW_MINOR)
+floppy.o: CFLAGS += -DFW_MAJOR=$(FW_MAJOR) -DFW_MINOR=$(FW_MINOR) \
+    -DUPSTREAM_MAJOR=$(UPSTREAM_MAJOR) -DUPSTREAM_MINOR=$(UPSTREAM_MINOR)
 
 # Avoid infinite loops due to GCC noticing code that can be replaced by a call
 # to a standard library function... within our implementation of that function.

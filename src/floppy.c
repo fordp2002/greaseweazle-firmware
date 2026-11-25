@@ -46,6 +46,9 @@ static struct unit {
 } unit[4];
 
 static struct gw_delay delay_params;
+/* PARAMS_LOGICAL: session settings of the fork (cleared by CMD_RESET). */
+static struct gw_params_logical logical_params;
+
 static const struct gw_delay factory_delay_params = {
     .select_delay = 10,
     .step_delay = 10000,
@@ -127,7 +130,10 @@ static enum {
     ST_read_flux,
     ST_read_flux_drain,
     ST_read_logical,
-    ST_read_logical_send,
+    ST_logical_send,
+    ST_write_logical_data,
+    ST_write_logical_index,
+    ST_write_logical,
     ST_write_flux_wait_data,
     ST_write_flux_wait_index,
     ST_write_flux,
@@ -423,13 +429,14 @@ found_cyl0:
     u->cyl = 0;
     u->is_flippy = flippy_detect();
 
-    if (u->is_flippy) {
+    if (u->is_flippy || (logical_params.min_cyl < 0)) {
 
-        /* Trk0 sensor can be asserted at negative cylinder offsets. Seek
-         * inwards until the sensor is deasserted. */
+        /* Trk0 sensor can be asserted at negative cylinder offsets (a
+         * flippy drive, or an emulator keeping count of steps past track
+         * 0). Seek inwards until the sensor is deasserted. */
         delay_ms(delay_params.seek_settle); /* change of direction */
         step_dir_in();
-        for (nr = 0; nr < 10; nr++) {
+        for (nr = 0; nr < 20; nr++) {
             step_once();
             if (get_trk0() == HIGH) {
                 /* We are now at real cylinder 1. */
@@ -471,14 +478,14 @@ static uint8_t floppy_seek(int cyl)
             return rc;
     }
 
-    if (cyl < (u->is_flippy ? -8 : 0))
+    if (cyl < min_t(int, u->is_flippy ? -8 : 0, logical_params.min_cyl))
         return ACK_BAD_CYLINDER;
 
     if (u->cyl < cyl) {
         nr = cyl - u->cyl;
         step_dir_in();
     } else if (u->cyl > cyl) {
-        if (cyl < 0)
+        if ((cyl < 0) && u->is_flippy)
             flippy_trk0_sensor_disable();
         nr = u->cyl - cyl;
         step_dir_out();
@@ -916,8 +923,6 @@ static void floppy_read(void)
     }
 }
 
-#include "floppy_logical.c"
-
 
 /*
  * WRITE PATH
@@ -1296,6 +1301,8 @@ static void floppy_write_drain(void)
 }
 
 
+#include "floppy_logical.c"
+
 /*
  * ERASE PATH
  */
@@ -1528,8 +1535,7 @@ static void process_command(void)
 
     /* Logical mode sector cache: anything that may move the head, change
      * the drive or disc state, or use u_buf discards it. */
-    if ((cmd != CMD_READ_FM_TRACK) && (cmd != CMD_READ_FM_SECTOR)
-        && (cmd != CMD_READ_MFM_TRACK) && (cmd != CMD_READ_MFM_SECTOR)
+    if ((cmd != CMD_READ_TRACK) && (cmd != CMD_READ_SECTOR)
         && (cmd != CMD_GET_INFO) && (cmd != CMD_GET_FLUX_STATUS))
         lg_cache_invalidate();
 
@@ -1607,6 +1613,18 @@ static void process_command(void)
     }
     case CMD_SET_PARAMS: {
         uint8_t idx = u_buf[2];
+        if ((len == (3 + sizeof(logical_params))) && (idx == PARAMS_LOGICAL)) {
+            struct gw_params_logical lp;
+            unsigned int i;
+            memcpy(&lp, &u_buf[3], sizeof(lp));
+            if ((lp.min_cyl < -16) || (lp.min_cyl > 0))
+                goto bad_command;
+            logical_params = lp;
+            /* Re-initialise on the next seek, with the new rules. */
+            for (i = 0; i < ARRAY_SIZE(unit); i++)
+                unit[i].initialised = FALSE;
+            break;
+        }
         if ((len < 3) || (idx != PARAMS_DELAYS)
             || (len > (3 + sizeof(delay_params))))
             goto bad_command;
@@ -1616,6 +1634,12 @@ static void process_command(void)
     case CMD_GET_PARAMS: {
         uint8_t idx = u_buf[2];
         uint8_t nr = u_buf[3];
+        if ((len == 4) && (idx == PARAMS_LOGICAL)
+            && (nr <= sizeof(logical_params))) {
+            memcpy(&u_buf[2], &logical_params, nr);
+            resp_sz += nr;
+            break;
+        }
         if ((len != 4) || (idx != PARAMS_DELAYS)
             || (nr > sizeof(delay_params)))
             goto bad_command;
@@ -1641,19 +1665,29 @@ static void process_command(void)
         u_buf[1] = floppy_read_prep(&rf);
         goto out;
     }
-    case CMD_READ_FM_TRACK:
-    case CMD_READ_FM_SECTOR:
-    case CMD_READ_MFM_TRACK:
-    case CMD_READ_MFM_SECTOR: {
-        struct gw_read_logical rq;
+    case CMD_READ_TRACK:
+    case CMD_READ_SECTOR: {
+        struct gw_logical_req rq;
         if (len != (2 + sizeof(rq)))
             goto bad_command;
         memcpy(&rq, &u_buf[2], sizeof(rq));
-        u_buf[1] = lg_read_prep(
-            &rq,
-            ((cmd == CMD_READ_MFM_TRACK) || (cmd == CMD_READ_MFM_SECTOR))
-            ? SD_MFM : SD_FM,
-            (cmd == CMD_READ_FM_SECTOR) || (cmd == CMD_READ_MFM_SECTOR));
+        u_buf[1] = lg_read_prep(&rq, cmd == CMD_READ_SECTOR);
+        goto out;
+    }
+    case CMD_WRITE_TRACK: {
+        struct gw_write_track wt;
+        if (len != (2 + sizeof(wt)))
+            goto bad_command;
+        memcpy(&wt, &u_buf[2], sizeof(wt));
+        u_buf[1] = lg_write_prep(&wt);
+        goto out;
+    }
+    case CMD_WRITE_SECTOR: {
+        struct gw_logical_req rq;
+        if (len != (2 + sizeof(rq)))
+            goto bad_command;
+        memcpy(&rq, &u_buf[2], sizeof(rq));
+        u_buf[1] = lg_write_sector_prep(&rq);
         goto out;
     }
     case CMD_WRITE_FLUX: {
@@ -1711,6 +1745,7 @@ static void process_command(void)
         if (len != 2)
             goto bad_command;
         delay_params = factory_delay_params;
+        memset(&logical_params, 0, sizeof(logical_params));
         _set_bus_type(BUS_NONE);
         reset_user_pins();
         break;
@@ -1829,8 +1864,14 @@ void floppy_process(void)
         lg_read_process();
         break;
 
-    case ST_read_logical_send:
-        lg_read_send();
+    case ST_logical_send:
+        lg_send();
+        break;
+
+    case ST_write_logical_data:
+    case ST_write_logical_index:
+    case ST_write_logical:
+        lg_write_process();
         break;
 
     case ST_write_flux_wait_data:

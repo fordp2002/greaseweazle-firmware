@@ -12,20 +12,24 @@ releases. Find the tools repository [here][tools].
 ### This fork: logical mode
 
 This fork (`fordp2002/greaseweazle-firmware`) adds **logical mode** to the
-firmware for every board (F1, F7, V4/V4.1). New commands decode sectors on
-the Greaseweazle itself and return only the sector data over USB:
+firmware for every board (F1, F7, V4/V4.1). Four commands work with sectors
+on the Greaseweazle itself, with the encoding as a parameter:
 
-* **READ FM Track** and **READ FM Sector**: FM single density, e.g. Acorn
-  DFS (branch `logical-mode`)
-* **READ MFM Track** and **READ MFM Sector**: MFM double density, e.g.
-  Acorn ADFS (branch `logical-mfm`)
+* **Read Track** and **Read Sector**: decode sectors and return only their
+  data over USB
+* **Write Track**: write a whole formatted track from a list of sectors
+* **Write Sector**: reserved (answers "not implemented")
 
-A sector cache answers repeated requests on the same track without waiting
-for the disc. All existing commands are unchanged, and stock host tools
-work as normal. See [docs/LOGICAL_MODE.md](docs/LOGICAL_MODE.md) for the
-protocol, building and flashing, and the tests
-(`make -C tests/logical test`). [py8dis](https://github.com/fordp2002/py8dis)
-uses logical mode from its DFS GUI.
+FM (e.g. Acorn DFS) is implemented on branch `logical-v2-fm`, and MFM (e.g.
+Acorn ADFS, PC 360K) as well on `logical-v2-mfm`. Further encodings (Apple
+II, Commodore, Amiga and others) are defined in the protocol and answered
+"not implemented". Any sector size the USB buffer allows can be used. A
+sector cache answers repeated reads of the same track without waiting for
+the disc. All existing commands are unchanged, and stock host tools work as
+normal. See [docs/LOGICAL_MODE.md](docs/LOGICAL_MODE.md) for the protocol,
+building and flashing, and the tests (`make -C tests/logical test`).
+[py8dis](https://github.com/fordp2002/py8dis) uses logical mode from its DFS
+GUI.
 
 ### [Purchase a Greaseweazle][rmb]
 ### [Download the Greaseweazle software][Downloads]
