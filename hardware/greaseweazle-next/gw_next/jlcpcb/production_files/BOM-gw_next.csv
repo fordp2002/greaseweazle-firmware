@@ -1,0 +1,20 @@
+Comment,Designator,Footprint,LCSC,Quantity
+0R,R8,R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal,C2903309,1
+100k,R10,R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal,C2903382,1
+100nF,"C10,C4,C5,C6,C7,C8,C9",C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,C49678,7
+10uF,C1,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,C15850,1
+1k,"R1,R2,R3,R4,R5,R6",R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal,C2903331,6
+1uF,"C2,C3",C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,C28323,2
+330R,"R7,R9",R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal,C2903349,2
+3in drive 26-way,J8,IDC-Header_2x13_P2.54mm_Vertical,C48687629,1
+5V from module,J10,PinHeader_1x02_P2.54mm_Vertical,C53055672,1
+DEBUG / RS232 link,J9,PinHeader_1x05_P2.54mm_Vertical,C53055675,1
+Floppy 34-way,J7,IDC-Header_2x17_P2.54mm_Vertical,C48687631,1
+Green 3 mm,D1,LED_D3.0mm,C85161,1
+MAX3232,U3,DIP-16_W7.62mm,C7432160,1
+MCP1700-3302E/TO,U4,TO-92_Inline_Wide,C511277,1
+MODE,SW1,SW_Alps_SKHHLMA010_Angled,C139762,1
+RS232 3.5 mm,J11,Jack_3.5mm_HOOYA_PJ-320E_Horizontal,C2939183,1
+SN74LS07N,"U1,U2",DIP-14_W7.62mm,C5197,2
+One ROM Fire 40 rev B,A1,DIP-40_W15.24mm_Socket,,1
+ZX Next edge socket,J6,EDAC_395-056-520_Vertical_Key5,,1

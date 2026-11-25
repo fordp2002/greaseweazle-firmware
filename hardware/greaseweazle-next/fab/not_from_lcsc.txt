@@ -1,0 +1,4 @@
+Parts not supplied by LCSC (25 boards):
+
+A1 (One ROM Fire 40 rev B): One ROM Fire 40 rev B module (RP2354B), plugs into the DIP-40 socket, 1 per board. Not an LCSC part: build or buy from github.com/piersfinlayson/one-rom (CERN-OHL-W-2.0). Rev C (upright USB-C) also fits
+J6 (ZX Next edge socket): Card edge socket 2 x 28, 0.1 in, vertical, key at position 5, 1 per board. Not on LCSC (no 2 x 28 0.1 in edge socket there). Buy from Mouser/Digi-Key; the real ZX socket is open-ended, see ../next-fdc

@@ -38,30 +38,24 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-if [ -z "${PICO_SDK_PATH:-}" ]; then
-    if [ -d "$HOME/pico/pico-sdk" ]; then
-        export PICO_SDK_PATH="$HOME/pico/pico-sdk"
-    elif [ -d "$HOME/.pico-sdk/sdk/2.1.1" ]; then
-        export PICO_SDK_PATH="$HOME/.pico-sdk/sdk/2.1.1"
-    else
-        echo "PICO_SDK_PATH is not set: run scripts/rp2350/setup-ubuntu.sh"
-        exit 1
-    fi
+# Find the SDK and tools: the Pico VS Code extension's ~/.pico-sdk, or
+# setup-ubuntu.sh's ~/pico/pico-sdk and system packages.
+GW_ROOT=$ROOT
+. "$ROOT/scripts/rp2350/pico-env.sh"
+if [ -n "$_gw_missing" ]; then
+    echo "Not found:$_gw_missing"
+    echo "Install the Raspberry Pi Pico VS Code extension (it fills ~/.pico-sdk)"
+    echo "or run scripts/rp2350/setup-ubuntu.sh. GW_PICO_VERBOSE=1 shows the search."
+    exit 1
 fi
-
-if ! command -v arm-none-eabi-gcc >/dev/null &&
-   [ -x "$HOME/.pico-sdk/toolchain/14_2_Rel1/bin/arm-none-eabi-gcc" ]; then
-    export PATH="$HOME/.pico-sdk/toolchain/14_2_Rel1/bin:$PATH"
-fi
-
-# Pico SDK 2.1.1's host-side pioasm needs this with newer C++ compilers.
-export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }-include cstdint"
 
 cd "$ROOT"
 [ "$CLEAN" = 1 ] && rm -rf "$DIR"
 
 ARGS=(-G Ninja -DCMAKE_BUILD_TYPE="$TYPE" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON)
 [ -n "$SYSCLK" ] && ARGS+=(-DRP2_SYSCLK_MHZ="$SYSCLK")
+[ -n "${picotool_DIR:-}" ] && ARGS+=(-Dpicotool_DIR="$picotool_DIR")
+[ -n "${PICO_TOOLCHAIN_PATH:-}" ] && ARGS+=(-DPICO_TOOLCHAIN_PATH="$PICO_TOOLCHAIN_PATH")
 
 if [ ! -f "$DIR/build.ninja" ] || [ -n "$SYSCLK" ]; then
     cmake -S . -B "$DIR" "${ARGS[@]}"

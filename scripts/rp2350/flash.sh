@@ -20,6 +20,8 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+GW_ROOT=$ROOT
+. "$ROOT/scripts/rp2350/pico-env.sh"   # tools from ~/.pico-sdk or the system
 UF2=${1:-$ROOT/build-rp2350/greaseweazle-rp2350.uf2}
 
 [ -f "$UF2" ] || { echo "No $UF2: build first (scripts/rp2350/build.sh)"; exit 1; }

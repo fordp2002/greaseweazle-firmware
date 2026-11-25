@@ -128,7 +128,7 @@ struct packed gw_logical_result {   /* 20 bytes */
     uint8_t nr_sectors;
     uint8_t nr_good;      /* entries with LSEC_OK or LSEC_DELETED */
     uint8_t nr_cached;    /* of which served from the sector cache */
-    uint8_t revs_used;    /* index pulses seen (0: disc not read) */
+    uint8_t revs_used;    /* index pulses seen (0 if none: cached, or read in under a revolution) */
     uint8_t last_c;       /* C and H of the last good ID field seen on */
     uint8_t last_h;       /* the track, wanted or not (diagnostic) */
     uint8_t _rsvd0;
@@ -270,7 +270,7 @@ make dist
 Then flash the resulting `.upd` with the stock tools:
 
 ```sh
-gw update out/greaseweazle-firmware-1.8/greaseweazle-firmware-1.8.upd
+gw update --file out/greaseweazle-firmware-1.8/greaseweazle-firmware-1.8.upd
 ```
 
 To go back to stock firmware, run `gw update` with an upstream release.

@@ -1,0 +1,34 @@
+Designator,Val,Package,Mid X,Mid Y,Rotation,Layer
+A1,One ROM Fire 40 rev B,DIP-40_W15.24mm_Socket,51.2529,41.6978,90.0,top
+C1,10uF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,51.9929,27.6978,180.0,bottom
+C10,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,4.3779,39.1128,180.0,bottom
+C2,1uF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,60.2279,26.0378,180.0,bottom
+C3,1uF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,62.7679,31.2378,180.0,bottom
+C4,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,24.4479,58.3128,180.0,bottom
+C5,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,4.0479,58.3128,180.0,bottom
+C6,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,5.6479,35.6928,180.0,bottom
+C7,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,11.9979,35.6928,180.0,bottom
+C8,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,9.4579,39.1128,180.0,bottom
+C9,100nF,C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,17.0779,35.6928,180.0,bottom
+D1,Green 3 mm,LED_D3.0mm,62.4979,77.9978,0.0,bottom
+J10,5V from module,PinHeader_1x02_P2.54mm_Vertical,51.9929,30.5978,90.0,top
+J11,RS232 3.5 mm,Jack_3.5mm_HOOYA_PJ-320E_Horizontal,6.3979,47.4478,0.0,top
+J6,ZX Next edge socket,EDAC_395-056-520_Vertical_Key5,39.0029,4.9978,0.0,bottom
+J7,Floppy 34-way,IDC-Header_2x17_P2.54mm_Vertical,26.9979,76.6978,-90.0,top
+J8,3in drive 26-way,IDC-Header_2x13_P2.54mm_Vertical,24.4579,66.7078,-90.0,top
+J9,DEBUG / RS232 link,PinHeader_1x05_P2.54mm_Vertical,67.4779,69.9978,90.0,top
+R1,1k,R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal,52.8979,56.5978,90.0,top
+R10,100k,R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal,70.9979,55.3978,0.0,top
+R2,1k,R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal,50.3579,56.5978,90.0,top
+R3,1k,R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal,47.8179,56.5978,90.0,top
+R4,1k,R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal,45.2779,56.5978,90.0,top
+R5,1k,R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal,42.7379,56.5978,90.0,top
+R6,1k,R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal,70.9979,59.5978,0.0,top
+R7,330R,R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal,59.9979,59.5978,0.0,top
+R8,0R,R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal,59.9979,55.3978,0.0,top
+R9,330R,R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal,56.7979,76.9978,90.0,top
+SW1,MODE,SW_Alps_SKHHLMA010_Angled,71.9979,78.0728,0.0,top
+U1,SN74LS07N,DIP-14_W7.62mm,30.7979,56.6028,90.0,top
+U2,SN74LS07N,DIP-14_W7.62mm,10.3979,56.6028,90.0,top
+U3,MAX3232,DIP-16_W7.62mm,11.9979,37.4028,90.0,top
+U4,MCP1700-3302E/TO,TO-92_Inline_Wide,61.4979,28.6378,0.0,top

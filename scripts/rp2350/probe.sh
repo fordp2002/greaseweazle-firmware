@@ -20,6 +20,8 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+GW_ROOT=$ROOT
+. "$ROOT/scripts/rp2350/pico-env.sh"   # tools from ~/.pico-sdk or the system
 SPEED=${PROBE_KHZ:-5000}
 OCD=(openocd -f interface/cmsis-dap.cfg -f target/rp2350.cfg
      -c "adapter speed $SPEED")

@@ -6,7 +6,7 @@
             "includePath": ["${workspaceFolder}/inc"],
             "forcedInclude": ["${workspaceFolder}/inc/decls.h"],
             "defines": ["AT32F4=4", "MCU=4", "NDEBUG"],
-            "compilerPath": "${env:HOME}/.pico-sdk/toolchain/14_2_Rel1/bin/arm-none-eabi-gcc",
+            "compilerPath": "${workspaceFolder}/.pico/bin/arm-none-eabi-gcc",
             "compilerArgs": ["-mcpu=cortex-m4", "-mthumb"],
             "cStandard": "gnu99",
             "intelliSenseMode": "gcc-arm"
@@ -16,7 +16,7 @@
             "includePath": ["${workspaceFolder}/inc"],
             "forcedInclude": ["${workspaceFolder}/inc/decls.h"],
             "defines": ["STM32F7=7", "MCU=7", "NDEBUG"],
-            "compilerPath": "${env:HOME}/.pico-sdk/toolchain/14_2_Rel1/bin/arm-none-eabi-gcc",
+            "compilerPath": "${workspaceFolder}/.pico/bin/arm-none-eabi-gcc",
             "compilerArgs": ["-mcpu=cortex-m7", "-mthumb"],
             "cStandard": "gnu99",
             "intelliSenseMode": "gcc-arm"
@@ -26,7 +26,7 @@
             "includePath": ["${workspaceFolder}/inc"],
             "forcedInclude": ["${workspaceFolder}/inc/decls.h"],
             "defines": ["STM32F1=1", "MCU=1", "NDEBUG"],
-            "compilerPath": "${env:HOME}/.pico-sdk/toolchain/14_2_Rel1/bin/arm-none-eabi-gcc",
+            "compilerPath": "${workspaceFolder}/.pico/bin/arm-none-eabi-gcc",
             "compilerArgs": ["-mcpu=cortex-m3", "-mthumb"],
             "cStandard": "gnu99",
             "intelliSenseMode": "gcc-arm"
@@ -37,7 +37,7 @@
             "includePath": ["${workspaceFolder}/inc"],
             "forcedInclude": ["${workspaceFolder}/inc/decls.h"],
             "defines": ["RP2350=0x23", "MCU=0x23", "NDEBUG"],
-            "compilerPath": "${env:HOME}/.pico-sdk/toolchain/14_2_Rel1/bin/arm-none-eabi-gcc",
+            "compilerPath": "${workspaceFolder}/.pico/bin/arm-none-eabi-gcc",
             "compilerArgs": ["-mcpu=cortex-m33", "-mthumb"],
             "cStandard": "gnu99",
             "intelliSenseMode": "gcc-arm"

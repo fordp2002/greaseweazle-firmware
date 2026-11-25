@@ -3,13 +3,25 @@
 *.rej
 /out
 /ext
-/.venv
 tests/logical/test_sector_decode
 tests/logical/test_floppy_logical
 /build-rp2350
 /build-rp2350-debug
 __pycache__/
+/.pico
+/.venv
 /hardware/next-fdc/fdc_engine/tests/patterns/
 /hardware/next-fdc/fdc_engine/tests/bench/
 /hardware/next-fdc/fdc_engine/tests/build/
 /hardware/next-fdc/fdc_engine/tests/ctrl_host/build/
+# Handover packages
+/greaseweazle-handover*.zip
+# Generated: demo build, routing logs, 3D assemblies (tools/make_3d.sh)
+/hardware/next-fdc/demo/build/
+/hardware/*/logs/
+/hardware/*/3d/*.glb
+/hardware/*/3d/*.step
+# KiCad lock, autosave and backup files
+*.lck
+_autosave-*
+*-backups/

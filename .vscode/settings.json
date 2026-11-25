@@ -21,8 +21,8 @@
     "cmake.buildDirectory": "${workspaceFolder}/build-rp2350",
     "cmake.configureOnOpen": false,
     "cmake.environment": {
-        "PICO_SDK_PATH": "${env:HOME}/.pico-sdk/sdk/2.1.1",
-        "PATH": "${env:HOME}/.pico-sdk/toolchain/14_2_Rel1/bin:${env:PATH}",
+        "PICO_SDK_PATH": "${workspaceFolder}/.pico/sdk",
+        // Pico SDK 2.1.1's pioasm needs this with GCC 13 and later.
         "CXXFLAGS": "-include cstdint"
     },
     "cmake.configureSettings": {
@@ -30,10 +30,13 @@
         "RP2_SYSCLK_MHZ": "150"
     },
 
-    // Cortex-Debug: Ubuntu's multi-architecture GDB, and OpenOCD from
-    // /usr/local (Raspberry Pi's build, which knows the RP2350).
-    "cortex-debug.gdbPath.linux": "gdb-multiarch",
-    "cortex-debug.openocdPath.linux": "/usr/local/bin/openocd",
+    // Tools are reached through .pico/ (git-ignored), which
+    // scripts/rp2350/pico-env.sh points at whichever install it finds: the
+    // Raspberry Pi Pico extension's ~/.pico-sdk, or setup-ubuntu.sh's
+    // ~/pico/pico-sdk with system packages. Run any RP2350 build task once
+    // to create it.
+    "cortex-debug.gdbPath.linux": "${workspaceFolder}/.pico/bin/gdb",
+    "cortex-debug.openocdPath.linux": "${workspaceFolder}/.pico/bin/openocd",
     "cortex-debug.variableUseNaturalFormat": true,
 
     "search.exclude": {

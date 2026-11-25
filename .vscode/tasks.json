@@ -3,12 +3,6 @@
 // CMake). The RP2350 tasks call the scripts in scripts/rp2350.
 {
     "version": "2.0.0",
-    "options": {
-        "env": {
-            "PICO_SDK_PATH": "${env:HOME}/.pico-sdk/sdk/2.1.1",
-            "PATH": "${env:HOME}/.pico-sdk/toolchain/14_2_Rel1/bin:${env:PATH}"
-        }
-    },
     "tasks": [
         {
             "label": "Build all boards (make dist)",
@@ -171,6 +165,21 @@
             "command": "make -C ${workspaceFolder}/tests/rp2350 test",
             "dependsOn": "RP2350: Build",
             "group": "test",
+            "problemMatcher": []
+        },
+        {
+            "label": "Greaseweazle Next: Export order files (JLCPCB Gerbers + LCSC BOM)",
+            "type": "shell",
+            "command": "${workspaceFolder}/hardware/greaseweazle-next/tools/export_fab.sh",
+            "problemMatcher": []
+        },
+        {
+            // Starts KiCad detached (setsid), so the task ends at once and
+            // KiCad stays open when the terminal closes.
+            "label": "Greaseweazle Next: Open PCB project in KiCad",
+            "type": "shell",
+            "command": "setsid -f kicad ${workspaceFolder}/hardware/greaseweazle-next/gw_next/gw_next.kicad_pro",
+            "presentation": { "reveal": "silent" },
             "problemMatcher": []
         }
     ],

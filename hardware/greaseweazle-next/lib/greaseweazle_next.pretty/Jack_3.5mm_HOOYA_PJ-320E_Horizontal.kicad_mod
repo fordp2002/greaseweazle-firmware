@@ -1,0 +1,343 @@
+(footprint "Jack_3.5mm_HOOYA_PJ-320E_Horizontal"
+	(version 20241229)
+	(generator "pcbnew")
+	(generator_version "9.0")
+	(layer "F.Cu")
+	(descr "3.5 mm jack, right angle, through-hole, HOOYA PJ-320E (LCSC C2939183). Pads from LCSC's EasyEDA footprint. Tip = T, rings R1/R2, sleeve S, pad 6 mechanical. Opening at -x.")
+	(tags "3.5mm jack TRS TRRS PJ-320E HOOYA")
+	(property "Reference" "REF**"
+		(at 2.5 3 0)
+		(layer "F.SilkS")
+		(uuid "62e1329f-6dff-5ed6-a3eb-b18e79569a75")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "Jack_3.5mm_HOOYA_PJ-320E_Horizontal"
+		(at 2.5 -7.3 0)
+		(layer "F.Fab")
+		(uuid "c101cc1d-5ba7-5ed5-ad15-f6ea5473681e")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Footprint" ""
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "7a28e9b0-4c65-5cc2-a153-1c5f4e201e5a")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "4c36a162-9742-521f-bdeb-f26a54d4b6d5")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Description" ""
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "7ef94c89-4d2e-5995-b6b0-a65ffef01e21")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr through_hole)
+	(fp_line
+		(start -2.1 -6.2)
+		(end 9.1 -6.2)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "07ca4447-0d70-5021-b7db-f1a384fdebc1")
+	)
+	(fp_line
+		(start 9.1 -6.2)
+		(end 9.1 0.8)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "bf25f728-1e81-5f02-b79f-d3f4d0481755")
+	)
+	(fp_line
+		(start 9.1 0.8)
+		(end -2.1 0.8)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "27eaa800-d75d-523f-b863-43813b1ff505")
+	)
+	(fp_line
+		(start -2.1 0.8)
+		(end -2.1 -6.2)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "45941b18-c53a-5480-9fa3-14b7e3ae6853")
+	)
+	(fp_line
+		(start -4.9 -4.8)
+		(end -2.1 -4.8)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "a48a5fd0-3879-5983-910f-7597f972f98c")
+	)
+	(fp_line
+		(start -2.1 -4.8)
+		(end -2.1 0.2)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "d26e3cea-192f-52e2-b515-01092c0cc38d")
+	)
+	(fp_line
+		(start -2.1 0.2)
+		(end -4.9 0.2)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "64af8269-652f-548c-afdb-30b002a62023")
+	)
+	(fp_line
+		(start -4.9 0.2)
+		(end -4.9 -4.8)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "1d958b49-afe3-55bb-a9d9-13635217c404")
+	)
+	(fp_line
+		(start -4.9 -2.3)
+		(end 9.1 -2.3)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "10190583-8be1-51b3-810d-7d2f3c7e3359")
+	)
+	(fp_line
+		(start -2.22 -6.32)
+		(end 9.22 -6.32)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "326287e0-1b9b-52eb-9c60-ea4b3efbc103")
+	)
+	(fp_line
+		(start 9.22 -6.32)
+		(end 9.22 0.92)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "607c9736-c569-5ea4-bfd6-f1fafcbad8b0")
+	)
+	(fp_line
+		(start 9.22 0.92)
+		(end -2.22 0.92)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "61a4b304-9ae7-54a4-9e24-d3567125479a")
+	)
+	(fp_line
+		(start -2.22 0.92)
+		(end -2.22 -6.32)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "833c1cdc-a14a-5d8a-81e2-c37d9afead15")
+	)
+	(fp_line
+		(start -5.02 -4.92)
+		(end -2.22 -4.92)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "b1889b32-aa23-58de-9b91-1f7b2760e9f8")
+	)
+	(fp_line
+		(start -2.22 -4.92)
+		(end -2.22 0.32)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "e1bd5717-f523-5197-b735-f57c6a19b758")
+	)
+	(fp_line
+		(start -2.22 0.32)
+		(end -5.02 0.32)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "cd15a93f-3ad7-5c0a-b4d4-57aa1f9f049e")
+	)
+	(fp_line
+		(start -5.02 0.32)
+		(end -5.02 -4.92)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "cdafa678-ff47-5317-8cbb-494b0602a9d4")
+	)
+	(fp_line
+		(start -5.3 -6.6)
+		(end 9.85 -6.6)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "3a7e4e15-2561-59cc-b6ca-4659efbecb63")
+	)
+	(fp_line
+		(start 9.85 -6.6)
+		(end 9.85 1.2)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "e39aac33-85d9-57b8-bf7d-b07d14b0c1b1")
+	)
+	(fp_line
+		(start 9.85 1.2)
+		(end -5.3 1.2)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "3e451839-7fda-5834-8364-d8d2d3fd6a9e")
+	)
+	(fp_line
+		(start -5.3 1.2)
+		(end -5.3 -6.6)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "8870a572-5cb9-5daa-a4c4-ad69741797f5")
+	)
+	(pad "R2" thru_hole rect
+		(at 0 0)
+		(size 2.0 1.3)
+		(drill oval 1.3 0.6)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "2ea06731-ab5b-5853-9006-fed32c6d7147")
+	)
+	(pad "R1" thru_hole oval
+		(at 3 0)
+		(size 2.0 1.3)
+		(drill oval 1.3 0.6)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "ebb007c0-f2f6-5565-8255-1d9c2c42d49f")
+	)
+	(pad "T" thru_hole oval
+		(at 7 0)
+		(size 2.0 1.3)
+		(drill oval 1.3 0.6)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "d7102232-3e76-5bdc-9819-b9893ded0244")
+	)
+	(pad "S" thru_hole oval
+		(at 8.6 -4.6)
+		(size 2.0 1.3)
+		(drill oval 1.3 0.6)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "64a48980-8994-5ad4-a113-72fc0fbf4b1b")
+	)
+	(pad "" thru_hole oval
+		(at 0 -5.5)
+		(size 2.0 1.3)
+		(drill oval 1.3 0.6)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "40bcc5db-f573-5627-b5a4-7f4402d798d9")
+	)
+	(pad "" np_thru_hole circle
+		(at 1.7 -2.3)
+		(size 1.0 1.0)
+		(drill 1.0)
+		(layers "*.Cu" "*.Mask")
+		(uuid "8bdeb0db-8c44-5647-a052-4489d307390b")
+	)
+	(pad "" np_thru_hole circle
+		(at 8.5 -2.3)
+		(size 1.0 1.0)
+		(drill 1.0)
+		(layers "*.Cu" "*.Mask")
+		(uuid "11512823-41cb-583d-9ae5-b5f2230ec052")
+	)
+	(embedded_fonts no)
+	(model "${KIPRJMOD}/../3dmodels/Jack_3.5mm_HOOYA_PJ-320E.step"
+		(offset
+			(xyz -2.1 2.3 2.8)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 90)
+		)
+	)
+)

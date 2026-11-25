@@ -1,0 +1,6 @@
+build/
+tests/build/
+tests/patterns/
+__pycache__/
+tests/bench/
+build-bench/

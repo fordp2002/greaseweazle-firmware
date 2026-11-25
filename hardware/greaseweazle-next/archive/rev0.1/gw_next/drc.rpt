@@ -1,0 +1,31 @@
+** Drc report for gw_next.kicad_pcb **
+** Created on 2026-11-18T05:36:00+0000 **
+
+** Found 7 DRC violations **
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(155.0000 mm, 132.5000 mm): PCB text 'All other parts are on the back' on F.Silkscreen
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(155.0000 mm, 130.0000 mm): PCB text 'Greaseweazle Next (One ROM) rev 0.1' on F.Silkscreen
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(155.0000 mm, 163.0000 mm): PCB text 'NEXT EXPANSION' on F.Silkscreen
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(115.0000 mm, 103.2000 mm): PCB text 'MODE' on F.Silkscreen
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(188.0000 mm, 134.0000 mm): PCB text 'JP1: fit for RS232, remove for debug' on B.Silkscreen
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(140.0000 mm, 132.5000 mm): Reference field of C4
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(164.0000 mm, 132.5000 mm): Reference field of C5
+
+** Found 0 unconnected pads **
+
+** Found 0 Footprint errors **
+
+** End of Report **

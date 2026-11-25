@@ -1,0 +1,14 @@
+# Generated while rebuilding (tools/make_all.sh)
+netlist.net
+uuid_map.json
+*.kicad_prl
+*-backups/
+*.dsn
+*.ses
+_autosave-*
+~*.lck
+fp-info-cache
+gw_pico2_adapter/erc.rpt
+gw_pico2_adapter/drc.rpt
+__pycache__/
+freerouting.json

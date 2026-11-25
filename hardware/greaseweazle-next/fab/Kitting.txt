@@ -1,0 +1,10 @@
+
+Combine an LCSC Order with Your JLCPCB Order
+
+You can ship LCSC components together with a JLCPCB order (such as bare PCBs or stencils):
+• Match account & currency: Use the same customer ID and currency on both LCSC and JLCPCB.
+• Set the required JLCPCB address: When placing your JLCPCB order, set the shipping address details as specified in LCSC's order combination guide (First Name: Sean or your first name, Last Name: Chan or your last name, Phone: (+852) 36112905), as it cannot be changed after checkout.
+• Combine during checkout or via support:
+	• If you haven't placed the LCSC order yet: Select your JLCPCB order to combine during checkout on LCSC.
+	• If you already placed the LCSC order: Email support@lcsc.com before it ships with both your LCSC and JLCPCB order numbers to combine them.
+• Important limits: Combined orders cannot ship to Mainland China, cannot be split once combined, and will have shipping recalculated.
