@@ -1610,9 +1610,21 @@ static void process_command(void)
             goto bad_command;
         memset(&u_buf[2], 0, 32);
         switch(idx) {
-        case GETINFO_FIRMWARE: /* gw_info */
-            memcpy(&u_buf[2], &gw_info, sizeof(gw_info));
+        case GETINFO_FIRMWARE: /* gw_info */ {
+            struct gw_info gi = gw_info;
+            gi.fork_tag[0] = GW_FORK_TAG0;
+            gi.fork_tag[1] = GW_FORK_TAG1;
+            gi.fork_major = LOGICAL_FORK_MAJOR;
+            gi.fork_minor = LOGICAL_FORK_MINOR;
+            gi.fork_features = GW_FEAT_LOGICAL
+                | (ps_nr_presets() ? GW_FEAT_PRESETS : 0);
+#ifdef GW_FDC
+            if (fdc_job.engine_ok)
+                gi.fork_features |= GW_FEAT_FDC;
+#endif
+            memcpy(&u_buf[2], &gi, sizeof(gi));
             break;
+        }
 #ifdef GW_FDC
         case GETINFO_FDC: /* fdc_info */ {
             struct fdc_info fi;

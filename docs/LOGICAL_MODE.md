@@ -56,6 +56,26 @@ The encoding is a parameter of every logical command. The protocol defines encod
 
 **Sector size.** Any size code N from 0 (128 bytes) up to the board's `max_size_code` (128 << N bytes). The limit comes only from the USB buffer: N = 4 (2048 bytes) on the smallest F1 board, and N = 7 (16384 bytes) on the others.
 
+## Identifying the firmware at start-up (2.05 and later)
+
+The start-up query, `CMD_GET_INFO` index `GETINFO_FIRMWARE` (0), the one `gw info` uses for the version, also says whether this is Greaseweazle Logical and which features it has. Request `00 03 00`; reply `00 00` and 32 bytes:
+
+| Bytes | Field | Value |
+|---|---|---|
+| 0–17 | Upstream's `gw_info` | Unchanged: version, `max_cmd` (22), sample clock, model, USB, MCU, buffer |
+| 18–19 | Reserved | 0 |
+| 20–21 | `fork_tag` | `"GL"` (47 4C). **0, 0 means stock firmware**, the bootloader, or Greaseweazle Logical before 2.05 |
+| 22–23 | `fork_major`, `fork_minor` | As `GETINFO_LOGICAL`'s, e.g. 2, 5 |
+| 24–27 | `fork_features` | Bit 0: logical mode, protocol 2 (commands 64–67). Bit 1: preset commands (74, 75). Bit 2: the FDC engine is running (82, 83). Bit 3: Probe Drive (78), from 2.04. Other bits 0 |
+| 28–31 | Padding | 0 |
+
+- **Why it's safe:** stock firmware sends bytes 18–31 as zeros, and stock host tools read only the first 18, so `gw` behaves exactly as before.
+- **The detailed queries stay:** `GETINFO_LOGICAL` (below) for encodings and limits, and `GETINFO_FDC` (65) for the FDC forms' encodings.
+- **Firmware before 2.05:** the tag is 0, 0, so ask `GETINFO_LOGICAL` as well.
+- **The risk:** these bytes are spare in upstream's structure. If upstream ever uses them, the tag makes the clash detectable. Worth asking upstream to reserve them.
+
+Seen on the bench, 6 Dec 2026: plain image `GL`, 2.05, features 0x3; FDC image 0x7; a V4.1 on 2.03 sends zeros.
+
 ## Discovering logical mode
 
 `CMD_GET_INFO` with index `GETINFO_LOGICAL` (64). Request: `00 03 40`. Reply: `00 00` followed by 32 bytes.

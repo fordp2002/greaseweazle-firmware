@@ -229,8 +229,23 @@ struct packed gw_info {
     uint16_t mcu_mhz;
     uint16_t mcu_sram_kb;
     uint16_t usb_buf_kb;
-};
+    /* Fork (Greaseweazle Logical) identification. Upstream's fields end
+     * at byte 18; stock firmware sends the rest of the 32-byte reply as
+     * zeros, and stock host tools read only the first 18. Filled in when
+     * the reply is made. */
+    uint8_t _fork_rsvd[2];   /* 0 */
+    uint8_t fork_tag[2];     /* bytes 20-21: "GL"; 0, 0 = stock (or the
+                              * bootloader) */
+    uint8_t fork_major, fork_minor; /* as GETINFO_LOGICAL's */
+    uint32_t fork_features;  /* GW_FEAT_* */
+};                           /* 28 bytes, zero-padded to 32 */
 extern struct gw_info gw_info;
+#define GW_FORK_TAG0 'G'
+#define GW_FORK_TAG1 'L'
+#define GW_FEAT_LOGICAL     (1u<<0) /* logical mode, protocol 2 (64-67) */
+#define GW_FEAT_PRESETS     (1u<<1) /* preset commands (74, 75) */
+#define GW_FEAT_FDC         (1u<<2) /* FDC engine running (82, 83) */
+#define GW_FEAT_PROBE_DRIVE (1u<<3) /* Probe Drive (78), from 2.04 */
 
 /* CMD_GET_INFO, index 1 */
 #define GETINFO_BW_STATS 1

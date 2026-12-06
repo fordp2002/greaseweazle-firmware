@@ -716,6 +716,9 @@ static void test_info(void)
     CHECK(sizeof(struct gw_logical_result) == 20, "result size");
     CHECK(sizeof(struct gw_logical_info) == 26, "info size");
     CHECK(sizeof(struct gw_preset_req) == 9, "preset request size");
+    CHECK(sizeof(struct gw_info) == 28, "gw_info size");
+    CHECK(offsetof(struct gw_info, fork_tag) == 20, "fork tag offset");
+    CHECK(offsetof(struct gw_info, fork_features) == 24, "features offset");
     CHECK(li.cache_sectors == LG_CACHE_SECTORS, "cache sectors %u",
           li.cache_sectors);
     CHECK(sizeof(struct gw_logical_sector) == 8, "entry size");
