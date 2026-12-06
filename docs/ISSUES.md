@@ -6,6 +6,7 @@
 |---|---|---|---|
 | 1 | A disc (image) change goes unnoticed, and writes go to the wrong disc | 25 Nov 2026, Greaseweazle Logical 2.01 on the V4.1 with FlashFloppy | **Open**: to be revisited |
 | 2 | A logical read or write never finishes if the index pulses stop part-way: the firmware stops answering USB until power-cycled | 25 Nov 2026, Greaseweazle Logical 2.02 on the V4.1 with FlashFloppy | **Fixing** in 2.03 |
+| 4 | Write Sectors FDC gave up after a few sectors on the Gotek: FlashFloppy gives an index pulse after each sector write, and the engine counted every index pulse as a revolution | 6 Dec 2026, Greaseweazle Next, FDC image 2.05, FlashFloppy 3.44-dan | **Fixed** in the engine (6 Dec 2026) |
 
 ## 1. A disc change goes unnoticed, and writes go to the wrong disc
 
@@ -110,3 +111,28 @@ If **one or more** pulses arrive and then the pulses stop, with sectors still mi
 - **PC tests:** index pulses stopped part-way through a read and part-way through a write; both must end with `ACK_NO_INDEX`, and the write with WGATE released.
 - **Hardware test suite:** a serial timeout on the Greaseweazle connection, so a silent firmware fails the test instead of hanging it. Also `faulthandler_timeout` in pytest, which prints where a stuck test is waiting.
 - **Still open:** stock (upstream) Greaseweazle flux reads and writes may have similar waits. Check, and report upstream if so.
+
+## 4. Write Sectors FDC gave up after a few sectors on the Gotek
+
+### 4.1 What happened
+
+On the Greaseweazle Next with the FDC image, Write Sectors FDC (83) of four consecutive DFS sectors (3–6, cylinder 40) wrote 3 and 5 and reported 4 and 6 `LSEC_NOT_FOUND`. Single sectors were fine.
+
+### 4.2 Cause
+
+- **After each sector write, FlashFloppy gives an index pulse** of full length (not a short glitch: a 100 µs minimum, added first, caught none). The pulses all began after WGATE went off, at no fixed delay, mostly within 5 ms. FlashFloppy apparently restarts its rotation once it has stored the write. A real drive wouldn't do this ⚠ (not yet seen on one).
+- **FlashFloppy also misses the very next sector after a write:** consecutive sectors take two revolutions on the Gotek (3 and 5, then 4 and 6).
+- **The engine counted every index pulse as a revolution** across the whole job, so `max_revs` (3) ran out after a few writes.
+
+### 4.3 Fix (engine, `fdc_ctrl.c`)
+
+- **Write Sector gives up after `max_revs` revolutions *without progress*,** as a WD1770 counts per sector: each written sector restarts the count. Reads are unchanged (FlashFloppy adds no pulses there).
+- **An index pulse counts only once INDEX has been asserted for 100 µs,** against crosstalk glitches (none seen, but cheap).
+- **Diagnostics in `GETINFO_FDC`:** `index_glitches` (too short to count), `index_in_write`, `index_after_write` (began within 5 ms of WGATE off).
+- **Tests:** two model cases in `fdc_engine/tests/ctrl_host` (glitches at each gate change; a full pulse 1 ms after each write), which failed before the fix; on the Gotek, `test_fdc_write_sectors` and `test_fdc_crossed`.
+
+### 4.4 Still open
+
+- Check a real drive (after the Gotek work): no extra index pulses expected.
+- With verify, FlashFloppy's sector images don't keep deleted data marks, so Write Sectors FDC with both Deleted and Verify would fail on the Gotek: test that on an HFE slot.
+

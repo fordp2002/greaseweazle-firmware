@@ -10,16 +10,16 @@ There are three commands, each in two forms:
 
 | Command | Logical form | FDC form | What it does |
 |---|---|---|---|
-| **Format Track** | 73 (&49) | 70 (&46) | Formats a whole track, with your data or a fill byte |
-| **Read Sectors** | 74 (&4A) | 68 (&44) | Reads a number of sectors, from a sector you choose, up to the end of the track |
-| **Write Sectors** | 75 (&4B) | 71 (&47) | Writes a number of sectors, from a sector you choose, up to the end of the track |
+| **Format Track** (deferred) | 73 (&49) | 81 (&51) | Formats a whole track, with your data or a fill byte |
+| **Read Sectors** | 74 (&4A) | 82 (&52) | Reads a number of sectors, from a sector you choose, up to the end of the track |
+| **Write Sectors** | 75 (&4B) | 83 (&53) | Writes a number of sectors, from a sector you choose, up to the end of the track |
 
 Two helpers tell you about the formats:
 
 | Command | Number | What it does |
 |---|---|---|
-| **Get Preset** | 76 (&4C) | What a format number means, and the size of a track |
-| **Find Preset** | 77 (&4D) | The number of a format, given its name |
+| **Get Preset** (deferred) | 76 (&4C) | What a format number means, and the size of a track |
+| **Find Preset** (deferred) | 77 (&4D) | The number of a format, given its name |
 
 **The two forms take identical messages.** Changing the command byte is all it takes to switch between them. They differ in how the work is done:
 
@@ -110,19 +110,22 @@ All six disc commands use the same 11-byte request:
 | 2–3 | `preset` | Format number, low byte first |
 | 4 | `cyl` | Logical cylinder (as written in the sector IDs) |
 | 5 | `head` | Logical head |
-| 6 | `first` | The first sector's number (R). Format Track: the track's first sector |
+| 6 | `first` | The first sector's **position** on the track, counting from 0 like a C array: 0 is the track's first sector whatever its number (DFS: sector 0; PC: sector 1). Format Track and logical Write Sectors: 0 |
 | 7 | `count` | How many sectors (1 or more, not past the end of the track). Format Track: sectors per track |
 | 8 | `flags` | Options (§6) |
-| 9 | `max_revs` | Revolutions to try before giving up. 0 = the default ⚠ (§11) |
+| 9 | `max_revs` | Revolutions to try before giving up: 0 = 3, maximum 10 |
 | 10 | `fill` | Format Track with the fill flag: the byte to fill each sector with. Otherwise 0 |
 
 ## 5. The commands
 
-### 5.1 Format Track (logical 73, FDC 70)
+### 5.1 Format Track (logical 73, FDC 81): deferred
+
+**Not in the firmware yet (deferred 6 Dec 2026).** Until it is, format discs with `gw write --format=…` or logical Write Track (66). The description below is the design.
+
 
 **Formats one whole track** in the format's layout: index mark (if the format has one), every sector ID and data field, and the gaps, from index pulse to index pulse. Everything on the track before is replaced.
 
-**Request:** `first` = the track's first sector and `count` = sectors per track (DFS: 0 and 10); anything else is refused with `ACK_NOT_SUPPORTED`. Options: Fill, Deleted, and (FDC form) Verify.
+**Request:** `first` = 0 and `count` = sectors per track (DFS: 10); anything else is refused with `ACK_NOT_SUPPORTED`. Options: Fill, Deleted, and (FDC form) Verify.
 
 **Data to send:** every sector of the track, in logical order. For DFS, 10 × 256 = 2,560 bytes. **With the Fill flag, send nothing:** every sector is filled with the `fill` byte.
 
@@ -134,13 +137,13 @@ All six disc commands use the same 11-byte request:
 | `ACK_NO_INDEX` (2) | No index pulse within 2 seconds: is a disc in, the motor on? Nothing written |
 | `ACK_TRACK_TOO_LONG` (18) | The layout doesn't fit one revolution at this drive's speed |
 | `ACK_FLUX_UNDERFLOW` (5) | Internal: writing fell behind. Should never happen |
-| `ACK_VERIFY_FAIL` ⚠ | FDC form with Verify: the track didn't read back correctly |
+| `ACK_VERIFY_FAIL` (26) | FDC form with Verify: the track didn't read back correctly |
 
 **Example: blank-format DFS cylinder 0, as `*FORM` does** (FDC form, fill &E5):
 
 ```
-send     46 0B 05 00 00 00 00 0A 40 00 E5
-receive  46 00                        accepted; no data to send
+send     51 0B 05 00 00 00 00 0A 40 00 E5
+receive  51 00                        accepted; no data to send
 receive  16-byte write result, status 00
 ```
 
@@ -153,9 +156,9 @@ send     2560 bytes: bytes 30720-33279 of the .ssd
 receive  16-byte write result
 ```
 
-### 5.2 Read Sectors (logical 74, FDC 68)
+### 5.2 Read Sectors (logical 74, FDC 82)
 
-**Reads `count` sectors from `first`.** To read the whole track, set `first` to the track's first sector and `count` to the sectors per track.
+**Reads `count` sectors from `first`.** To read the whole track, set `first` to 0 and `count` to the sectors per track.
 
 **Request:** `first` = the starting sector, `count` = how many. Options: Any Cylinder, Any Head, No Cache.
 
@@ -171,21 +174,21 @@ receive  16-byte write result
 2. one 8-byte sector status (§7.2) for each sector, in logical order;
 3. each sector's data, in logical order, each its own size (128 << N bytes).
 
-A sector that couldn't be read still has its data block sent: the last copy read for a bad data CRC, otherwise zeros ⚠. So the reply length depends only on the format, `first` and `count`.
+A sector that couldn't be read still has its data block sent: the last copy read for a bad data CRC; otherwise the text `MISSING SECTOR:` repeated, cut at the sector's length, so a missing sector shows clearly in a hex dump. Always go by the sector status, though: real data could contain that text. So the reply length depends only on the format, `first` and `count`.
 
 **Example: DFS cylinder 0, sectors 3–9** (FDC form):
 
 ```
-send     44 0B 05 00 00 00 03 07 00 00 00
-receive  44 00
+send     52 0B 05 00 00 00 03 07 00 00 00
+receive  52 00
 receive  20 + 7 × 8 + 7 × 256 = 1,868 bytes
 ```
 
-**Example: just sector 3** (FDC form): `44 0B 05 00 00 00 03 01 00 00 00`; reply 20 + 8 + 256 = 284 bytes.
+**Example: just sector 3** (FDC form): `52 0B 05 00 00 00 03 01 00 00 00`; reply 20 + 8 + 256 = 284 bytes.
 
 **Example: a whole DFS track** (logical form): reply 20 + 80 + 2,560 = 2,660 bytes.
 
-### 5.3 Write Sectors (logical 75, FDC 71)
+### 5.3 Write Sectors (logical 75, FDC 83)
 
 **Writes `count` sectors from `first`.**
 
@@ -196,7 +199,7 @@ receive  20 + 7 × 8 + 7 × 256 = 1,868 bytes
 1. the 20-byte read result (§7.1), used here for the overall status and timings;
 2. one 8-byte sector status for each sector written, **with no data**.
 
-#### FDC form (71): any sectors
+#### FDC form (83): any sectors
 
 - **The disc must already be formatted.** Each sector is found by its ID, as a real controller does, and only its data field is replaced. Everything else on the track (other sectors, gaps, even a different interleave) is left exactly as it was.
 - **All the sectors usually go in one revolution,** written in the order they pass the head.
@@ -214,19 +217,19 @@ receive  20 + 7 × 8 + 7 × 256 = 1,868 bytes
 **Example: rewrite DFS cylinder 0, sectors 3–9, with verify:**
 
 ```
-send     47 0B 05 00 00 00 03 07 20 00 00
-receive  47 00
+send     53 0B 05 00 00 00 03 07 20 00 00
+receive  53 00
 send     1,792 bytes
 receive  20 + 7 × 8 = 76 bytes
 ```
 
-**Example: just sector 3**, as an emulated controller's single-sector write: `47 0B 05 00 00 00 03 01 00 00 00`, then 256 bytes; reply 20 + 8 = 28 bytes.
+**Example: just sector 3**, as an emulated controller's single-sector write: `53 0B 05 00 00 00 03 01 00 00 00`, then 256 bytes; reply 20 + 8 = 28 bytes.
 
 #### Logical form (75): whole tracks only
 
 Logical mode is built on the standard Greaseweazle code, which **cannot write single sectors**: it can only write a whole track. So the logical form accepts **only a request for the whole track**:
 
-- `first` must be the track's first sector (0 for DFS, 1 for a PC format) and `count` the sectors per track (10 for DFS), and you send the data for every sector;
+- `first` must be 0 and `count` the sectors per track (10 for DFS), and you send the data for every sector;
 - the track is rewritten completely in the format's layout: IDs, gaps and interleave all become the format's own, whatever was there before. The disc needn't be formatted first;
 - the Deleted option is accepted; nothing else is.
 
@@ -234,7 +237,7 @@ Anything else is refused at once with **`ACK_NOT_SUPPORTED` (25)**, and nothing 
 
 | Request | Why it isn't possible |
 |---|---|
-| `first` later than the track's first sector, or `count` less than the sectors per track | Would need a single-sector write |
+| `first` above 0, or `count` less than the sectors per track | Would need a single-sector write |
 | Verify | Read it back yourself with Read Sectors |
 | Any Cylinder, Any Head | Every ID is rewritten, so there's nothing to match |
 
@@ -252,7 +255,7 @@ send     4B 0B 05 00 0C 00 03 07 00 00 00   sectors 3-9 only
 receive  4B 19                              ACK_NOT_SUPPORTED: nothing written
 ```
 
-### 5.4 Get Preset (76 ⚠)
+### 5.4 Get Preset (76): deferred
 
 Tells you what a format number means, and what a particular track holds.
 
@@ -263,7 +266,7 @@ Tells you what a format number means, and what a particular track holds.
 
 **Use it to find a track's sectors per track and how many bytes it needs** before Format Track or Write Sectors, especially for formats whose tracks differ (some have FM on track 0 and MFM elsewhere, or different sector sizes).
 
-### 5.5 Find Preset (77 ⚠)
+### 5.5 Find Preset (77): deferred
 
 - **Request:** a format name, as used by `gw --format=`, e.g. `acorn.dfs.ss`.
 - **Reply:** its number, or `ACK_BAD_PRESET`.
@@ -293,10 +296,10 @@ Other bits are reserved: send 0.
 | Any Head | NS | NS | ✓ | ✓ | NS | ✓ |
 | No Cache | NS | NS | ✓ | ✓ (always true) | NS | NS |
 | Deleted | ✓ | ✓ | NS | NS | ✓ | ✓ |
-| Verify | NS ⚠ (§11) | ✓ | NS | NS | NS | ✓ |
+| Verify | NS | ✓ | NS | NS | NS | ✓ |
 | Fill | ✓ | ✓ | NS | NS | NS | NS |
 
-**Also refused with `ACK_NOT_SUPPORTED`:** Format Track and logical Write Sectors for anything but the whole track (`first` = the track's first sector, `count` = sectors per track).
+**Also refused with `ACK_NOT_SUPPORTED`:** Format Track and logical Write Sectors for anything but the whole track (`first` = 0, `count` = sectors per track).
 
 **Refused with `ACK_BAD_LOGICAL_ARGS` (15), by every command:** `count` of 0, or `first` + `count` running past the end of the track.
 
@@ -378,12 +381,12 @@ Codes sent straight after the request. Nothing has been done when you get one of
 |---|---|---|---|
 | 1 | `ACK_BAD_COMMAND` | Command not known | The board doesn't have this form (FDC form on a non-RP2350 board) |
 | 6 | `ACK_WRPROT` | Disc is write protected | Format Track and Write Sectors only |
-| 15 | `ACK_BAD_LOGICAL_ARGS` | `count` is 0, or runs past the end of the track | Check the count against the format's sectors per track (Get Preset) |
+| 15 | `ACK_BAD_LOGICAL_ARGS` | `count` is 0, or `first` + `count` is more than the sectors on the track | Check the count against the format's sectors per track (Get Preset) |
 | 16 | `ACK_NOT_IMPLEMENTED` | Possible, but **not written yet** | e.g. MFM in the FDC form; formats with mixed sector sizes. A later firmware may do it |
-| 20 ⚠ | `ACK_BAD_PRESET` | No such format number, or retired | Check the number with Find Preset |
-| 21 ⚠ | `ACK_PRESET_NO_TRACK` | The format has nothing on this cylinder or head | e.g. head 1 of a single-sided format |
-| 22 ⚠ | `ACK_BAD_SECTOR` | `first` isn't a sector of this track | e.g. 0 for a PC format, whose sectors start at 1 |
-| 25 ⚠ | `ACK_NOT_SUPPORTED` | Understood, but **not possible by design** in this command or form | See §6 and §5.3. Use the other form, or change the request; a later firmware won't change this |
+| 20 | `ACK_BAD_PRESET` | No such format number, or retired | Check the number with Find Preset |
+| 21 | `ACK_PRESET_NO_TRACK` | The format has nothing on this cylinder or head | e.g. head 1 of a single-sided format |
+| 22 | `ACK_BAD_SECTOR` | Reserved | Not sent: with `first` a position, an off-track sector is `ACK_BAD_LOGICAL_ARGS` |
+| 25 | `ACK_NOT_SUPPORTED` | Understood, but **not possible by design** in this command or form | See §6 and §5.3. Use the other form, or change the request; a later firmware won't change this |
 
 The difference between the last three kinds matters to software:
 
@@ -448,14 +451,13 @@ When it writes sectors: Write Sectors FDC from R, with the same count.
 | Check the FDC engine against logical mode | Send the same request to both forms and compare the replies |
 | A format not in the table, or copy-protected discs | Not these commands: logical Read Track (64) and Write Track (66), or flux |
 
-## 11. Points found while writing this manual ⚠
+## 11. Points found while writing this manual: decided 6 December 2026
 
-These need a decision or a fix in the specifications:
-
-1. **Verify on logical Format Track.** `FORMAT_PRESETS.md` §5.1 lists Verify as an option for both forms, but logical Write Sectors refuses Verify because logical mode can only write a whole track and the host reads it back. For consistency this manual shows logical Format Track refusing Verify (`ACK_NOT_SUPPORTED`). Which is right?
-2. **Default `max_revs`.** The new specification says 0 means 5; logical mode's existing commands say 0 means 3 (maximum 10). One rule for all?
-3. **`ACK_VERIFY_FAIL`** has no number yet.
-4. **Get Preset's reply layout** is not yet fixed byte by byte.
-5. **Missing sectors in Read Sectors:** zeros in the data (fixed length, as written here) is still a proposal.
-6. ~~Format Track's `first`.~~ Settled with the count: Format Track needs `first` = the track's first sector and `count` = sectors per track, like logical Write Sectors.
-7. ~~Single-sector writes.~~ Settled: every command takes a sector count (25 Nov 2026).
+1. **Verify on logical Format Track:** refused (`ACK_NOT_SUPPORTED`), as logical Write Sectors. Format Track as a whole is deferred.
+2. **Default `max_revs`:** 0 means 3 (maximum 10) for every command.
+3. **`ACK_VERIFY_FAIL`:** 26.
+4. **Get Preset's reply layout:** deferred with Get Preset.
+5. **Missing sectors in Read Sectors:** `MISSING SECTOR:` repeated (§5.2).
+6. Format Track's `first`: 0, with `count` = sectors per track.
+7. Single-sector writes: every command takes a sector count (25 Nov 2026).
+8. **New:** `first` is a 0-based position on the track, not the sector's number. **FDC numbers = logical + 8.** Test-only numbers come from the top (255 down).
