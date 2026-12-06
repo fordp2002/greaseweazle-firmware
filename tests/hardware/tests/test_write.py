@@ -40,12 +40,11 @@ WRITTEN = [pytest.param(*p.values, id=p.id,
 def test_write_track(gotek, load, image):
     """Write a new pattern to four tracks of the scratch slot; read each
     back from the disc (logical, then stock flux), and check the slot."""
-    from greaseweazle.codec import codec
     load(image)
     fmt = image.format
     seed = os.urandom(4).hex()
     expected = bytearray(state.expected(image))
-    diskdef = codec.get_diskdef(fmt.gw_diskdef)
+    diskdef = fmt.flux_diskdef()
     last = fmt.heads - 1
     tracks = sorted({(0, 0), (0, last), (fmt.cyls // 2, last), (fmt.cyls - 1, last)})
     for cyl, head in tracks:

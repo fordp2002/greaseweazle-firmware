@@ -40,8 +40,7 @@ def _full_logical(gotek, fmt):
 
 
 def _full_flux(gotek, fmt):
-    from greaseweazle.codec import codec
-    diskdef = codec.get_diskdef(fmt.gw_diskdef)
+    diskdef = fmt.flux_diskdef()
     data = bytearray(fmt.size)
     missing = 0
     for cyl in range(fmt.cyls):

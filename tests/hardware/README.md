@@ -49,6 +49,8 @@ Slot numbers must run on with no gaps. New images take the next free slots.
 | `ibm-1200` | MFM 500 kbit/s, 360 rpm | 80 × 2 × 15 × 512 | 2.02 and up |
 | `ibm-1440` | MFM 500 kbit/s | 80 × 2 × 18 × 512 | 2.02 and up |
 
+**FlashFloppy makes its own sector IDs.** For a `.dsd` image it puts head 1 in the IDs on side 1, whatever a Write Track sent. Real Acorn DFS discs, and Greaseweazle's `acorn.dfs.ds80`, have head 0 on both sides. So the tests write head 0 (`id_head = 0` in `catalogue.toml`), but decode flux from the Gotek with `dfs.ds80.flashfloppy` from `gotek_diskdefs.cfg` (`gotek_diskdef`). Found on 6 Dec 2026, when the quick level first ran the double-sided DFS write test.
+
 FlashFloppy picks a `.img` file's geometry from its exact size (its generic PC table; `host = acorn` has no table of its own for IMG). `.adl` is matched against its ADFS sizes, and `.ssd`/`.dsd` are always presented as 80 cylinders.
 
 ## Running the tests
@@ -83,6 +85,7 @@ Each test, or each image of a parametrized test, is tagged with the lowest level
 | `test_cache.py` | Cache hits, 2 s expiry, kept by GET_INFO, discarded by seek, size code and flux reads, never another cylinder |
 | `test_write.py` | Write Track in every format on its scratch slot, read back with logical and stock flux |
 | `test_soak.py` | **Full:** random reads per format for a set time, every sector checked |
+| `test_presets.py` | Preset commands (Greaseweazle Logical 2.05+): Read Sectors (74) whole track and partial ranges, refusal codes, DFS DS side-1 head IDs, single-sector reads and the cache, whole-track Write Sectors (75) on scratch slots. With the FDC image, also Read Sectors FDC (82) against logical mode, and Write Sectors FDC (83) of single sectors, runs and whole tracks. Each format's `preset` number is in `catalogue.toml`. See `docs/FDC_TEST_PLAN.md` |
 
 Each hardware test asks for the image it needs; the suite selects it through Direct Access and checks it before use, so no one touches the Gotek. If an image changes mid-test (the Gotek restarting, say), the next check fails the test.
 

@@ -50,6 +50,21 @@ class Format:
     write_gap3: int
     write_iam: bool
     write_skew: int      # sector shift per cylinder (DFS: 3)
+    id_head: int = -1    # head number in the sector IDs: -1 = the physical
+                         # head; DFS double-sided writes 0 on both sides
+    gotek_diskdef: str = ""  # diskdef in gotek_diskdefs.cfg for decoding
+                             # flux from the Gotek; "" = gw_diskdef
+    preset: int = -1     # preset number (tools/presets/registry.txt), -1 = none
+
+    def flux_diskdef(self):
+        """The Greaseweazle diskdef that decodes this format's flux as the
+        Gotek presents it."""
+        from greaseweazle.codec import codec
+        if self.gotek_diskdef:
+            cfg = os.path.join(os.path.dirname(os.path.dirname(
+                os.path.abspath(__file__))), "gotek_diskdefs.cfg")
+            return codec.get_diskdef(self.gotek_diskdef, cfg)
+        return codec.get_diskdef(self.gw_diskdef)
 
     @property
     def track_size(self):

@@ -101,10 +101,11 @@ def write_track(unit, fmt, cyl, head, track_data):
     Track, in the format's own layout (gaps, index mark, skew).
     `track_data` is the track's bytes in sector order."""
     ss = fmt.sector_size
+    id_head = head if fmt.id_head < 0 else fmt.id_head
     sectors = []
     for r in fmt.physical_order(cyl):
         i = r - fmt.first_sector
-        sectors.append(gl.WriteSector(cyl, head, r, bytes(track_data[i * ss:(i + 1) * ss])))
+        sectors.append(gl.WriteSector(cyl, id_head, r, bytes(track_data[i * ss:(i + 1) * ss])))
     return gl.write_track(unit, fmt.encoding, sectors, gap4a=fmt.write_gap4a,
                           gap2=fmt.write_gap2, gap3=fmt.write_gap3, gap1=fmt.write_gap1,
                           iam=fmt.write_iam, rate=fmt.rate_kbps)
