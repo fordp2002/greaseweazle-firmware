@@ -24,6 +24,7 @@ OBJS += main.o
 OBJS += floppy.o
 OBJS += sector_decode.o
 OBJS += sector_encode.o
+OBJS += presets_table.o
 OBJS += testmode.o
 
 endif

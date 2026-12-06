@@ -22,6 +22,7 @@ CFLAGS := -O2 -g -std=gnu99 $(WARN) -iquote $(ROOT)/inc -include shim.h
 
 DECODER := $(ROOT)/src/sector_decode.c $(ROOT)/src/crc.c
 ENCODER := $(ROOT)/src/sector_encode.c
+PRESETS := $(ROOT)/src/presets_table.c
 HDRS := shim.h test_track.h $(ROOT)/inc/sector_decode.h \
 	$(ROOT)/inc/sector_encode.h \
 	$(ROOT)/inc/cdc_acm_protocol.h Makefile
@@ -36,14 +37,14 @@ test_sector_encode: test_sector_encode.c $(DECODER) $(ENCODER) $(HDRS)
 	$(CC) $(CFLAGS) -o $@ test_sector_encode.c $(DECODER) $(ENCODER)
 
 test_floppy_logical: test_floppy_logical.c $(ROOT)/src/floppy_logical.c \
-		$(DECODER) $(ENCODER) $(HDRS)
+		$(ROOT)/src/floppy_presets.c $(PRESETS) $(DECODER) $(ENCODER) $(HDRS)
 	$(CC) $(CFLAGS) -Wno-unused-function -o $@ test_floppy_logical.c \
-		$(DECODER) $(ENCODER)
+		$(DECODER) $(ENCODER) $(PRESETS)
 
 test_floppy_logical_128k: test_floppy_logical.c $(ROOT)/src/floppy_logical.c \
-		$(DECODER) $(ENCODER) $(HDRS)
+		$(ROOT)/src/floppy_presets.c $(PRESETS) $(DECODER) $(ENCODER) $(HDRS)
 	$(CC) $(CFLAGS) -DU_BUF_SZ=131072 -Wno-unused-function -o $@ \
-		test_floppy_logical.c $(DECODER) $(ENCODER)
+		test_floppy_logical.c $(DECODER) $(ENCODER) $(PRESETS)
 
 test: all
 	./test_sector_decode

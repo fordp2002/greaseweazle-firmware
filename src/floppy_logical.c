@@ -35,7 +35,7 @@
  * (FW_MAJOR.FW_MINOR in the Makefile), and the upstream version it is
  * based on. */
 #define LOGICAL_FORK_MAJOR  2
-#define LOGICAL_FORK_MINOR  3
+#define LOGICAL_FORK_MINOR  5
 #define LOGICAL_UPSTREAM_MAJOR 1
 #define LOGICAL_UPSTREAM_MINOR 8
 #if defined(FW_MAJOR) && (FW_MAJOR != LOGICAL_FORK_MAJOR || FW_MINOR != LOGICAL_FORK_MINOR)
@@ -104,6 +104,7 @@ static struct {
     bool_t use_cache;     /* this command may read and fill the cache */
     bool_t cache_only;    /* every wanted sector is cached: no disc read */
     unsigned int nr_cached;
+    bool_t fill_missing;  /* preset Read Sectors: "MISSING SECTOR:" fill */
 } lg;
 
 static struct {
@@ -115,10 +116,17 @@ static struct {
     uint32_t done_at;     /* ... when the last data CRC had been produced */
     bool_t done_seen;
     time_t write_start;
+    bool_t preset;        /* preset Write Sectors (floppy_presets.c) */
 } lw;
 
 static struct sector_decoder lg_dec;
 static struct sector_encoder lg_enc;
+
+/* Preset commands (floppy_presets.c, included after this file). */
+static void ps_fill_missing(void);
+static void ps_write_arrange(const uint8_t **hdrs, const uint8_t **data);
+static void ps_write_finish(uint8_t status);
+static unsigned int ps_nr_presets(void);
 
 /* Is @enc a protocol encoding (LENC_*) this build implements? Returns
  * ACK_OKAY, ACK_NOT_IMPLEMENTED or ACK_BAD_LOGICAL_ARGS. */
@@ -200,6 +208,7 @@ static void lg_get_info(struct gw_logical_info *li)
     li->read_encodings = LG_READ_ENCODINGS;
     li->write_encodings = LG_WRITE_ENCODINGS;
     li->write_sector_encodings = 0;
+    li->nr_presets = ps_nr_presets();
 }
 
 /* Discard the sector cache. Called for every command other than the read
@@ -348,12 +357,11 @@ static uint8_t lg_read_prep(const struct gw_logical_req *rq, bool_t is_sector)
     flux_op.start = time_now();
 
     /* Prepare Timer & DMA, exactly as for a flux read. */
-    dma_rdata.mar = (uint32_t)(unsigned long)dma.buf;
-    dma_rdata.ndtr = ARRAY_SIZE(dma.buf);
+    rdata_dma_setup(dma.buf, ARRAY_SIZE(dma.buf));
     rdata_prep();
     dma.cons = 0;
-    dma.prev_sample = tim_rdata->cnt;
-    tim_rdata->cr1 = TIM_CR1_CEN;
+    dma.prev_sample = rdata_timer_count();
+    rdata_timer_start();
 
     index.count = 0;
 
@@ -512,6 +520,8 @@ static void lg_finish(void)
         : (sd_period_q4(&lg_dec) * 1000u) / (16u * SAMPLE_MHZ);
     res->cell_ns = min_t(uint32_t, cell_ns, 0xffff);
     res->_rsvd1 = 0;
+    if (lg.fill_missing)
+        ps_fill_missing();
 
     flux_op.status = lg.status;
     lg_send_reply(lg.reply_len);
@@ -527,7 +537,7 @@ static void lg_decode_ring(void)
     int ev;
 
     IRQ_global_disable();
-    prod = (ARRAY_SIZE(dma.buf) - dma_rdata.ndtr) & buf_mask;
+    prod = (ARRAY_SIZE(dma.buf) - rdata_dma_ndtr()) & buf_mask;
     nr_index = index.count;
     IRQ_global_enable();
 
@@ -553,7 +563,7 @@ static void lg_decode_ring(void)
 
     /* Long gap with no flux: keep @prev close to the counter (16-bit
      * timers wrap after ~910us) and drop sync. */
-    curr = tim_rdata->cnt - prev;
+    curr = rdata_timer_count() - prev;
     if (unlikely(curr > sample_us(400))) {
         prev += sample_us(200);
         sd_resync(&lg_dec);
@@ -674,7 +684,7 @@ static void lg_write_fill(void)
     const uint16_t buf_mask = ARRAY_SIZE(dma.buf) - 1;
     uint16_t dmacons, nr;
 
-    dmacons = (ARRAY_SIZE(dma.buf) - dma_wdata.ndtr) & buf_mask;
+    dmacons = (ARRAY_SIZE(dma.buf) - wdata_dma_ndtr()) & buf_mask;
     nr = (dmacons - dma.prod - 1) & buf_mask;
     while (nr--) {
         dma.buf[dma.prod] = se_next_interval(&lg_enc) - 1;
@@ -691,7 +701,7 @@ static void lg_write_fill(void)
 static uint32_t lg_write_consumed(void)
 {
     const uint16_t buf_mask = ARRAY_SIZE(dma.buf) - 1;
-    uint16_t dmacons = (ARRAY_SIZE(dma.buf) - dma_wdata.ndtr) & buf_mask;
+    uint16_t dmacons = (ARRAY_SIZE(dma.buf) - wdata_dma_ndtr()) & buf_mask;
     return lw.produced - ((dma.prod - dmacons) & buf_mask);
 }
 
@@ -699,6 +709,11 @@ static uint32_t lg_write_consumed(void)
 static void lg_write_start(void)
 {
     struct se_layout l;
+    const uint8_t *hdrs = u_buf;
+    const uint8_t *data = &u_buf[lw.p.nr_sectors * LW_HDR_SZ];
+
+    if (lw.preset)
+        ps_write_arrange(&hdrs, &data);
 
     l.nr_sectors = lw.p.nr_sectors;
     l.iam = !!(lw.p.flags & WFLAG_IAM);
@@ -708,15 +723,11 @@ static void lg_write_start(void)
     l.gap3 = lw.p.gap3;
     l.gap_byte = lw.p.gap_byte;
     l.sec_sz = lw.sec_sz;
-    se_init(&lg_enc, lw.enc, &l, u_buf,
-            &u_buf[lw.p.nr_sectors * LW_HDR_SZ],
-            lg_cell_q16(lw.p.rate_kbps));
+    se_init(&lg_enc, lw.enc, &l, hdrs, data, lg_cell_q16(lw.p.rate_kbps));
 
     /* As floppy_write_prep(): from a ring buffer into the timer's ARR. */
     wdata_prep();
-    dma_wdata.par = (uint32_t)(unsigned long)&tim_wdata->arr;
-    dma_wdata.mar = (uint32_t)(unsigned long)dma.buf;
-    dma_wdata.ndtr = ARRAY_SIZE(dma.buf);
+    wdata_dma_setup(dma.buf, ARRAY_SIZE(dma.buf));
     dma.prod = 0;
     lg_write_fill();
 
@@ -726,8 +737,7 @@ static void lg_write_start(void)
     dma_wdata_start();
 
     /* Preload timer with first flux value. */
-    tim_wdata->egr = TIM_EGR_UG;
-    tim_wdata->sr = 0; /* dummy write, gives h/w time to process EGR.UG=1 */
+    wdata_timer_preload();
 
     barrier(); /* Trigger timer update /then/ wait for next index pulse */
     index.count = 0;
@@ -738,6 +748,11 @@ static void lg_write_start(void)
 static void lg_write_finish(uint8_t status)
 {
     struct gw_write_result *res = (struct gw_write_result *)u_buf;
+
+    if (lw.preset) {
+        ps_write_finish(status);
+        return;
+    }
 
     floppy_flux_end();
     memset(res, 0, sizeof(*res));
@@ -769,7 +784,7 @@ static void lg_write_process(void)
             break;
         }
         /* Index: start the timer and enable the write. */
-        tim_wdata->cr1 = TIM_CR1_CEN;
+        wdata_timer_start();
         configure_pin(wdata, AFO_bus);
         write_pin(wgate, TRUE);
         index.count = 0;
@@ -799,7 +814,7 @@ static void lg_write_process(void)
             lg_write_finish(ok ? ACK_OKAY : ACK_TRACK_TOO_LONG);
             break;
         }
-        dmacons = (ARRAY_SIZE(dma.buf) - dma_wdata.ndtr) & buf_mask;
+        dmacons = (ARRAY_SIZE(dma.buf) - wdata_dma_ndtr()) & buf_mask;
         if (dmacons == dma.prod) {
             /* The timer has caught up with us. */
             lg_write_finish(ACK_FLUX_UNDERFLOW);

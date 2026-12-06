@@ -92,6 +92,29 @@ static int flux_ended, watchdog_kicks;
 static uint8_t usb_out[16384];
 static unsigned int usb_out_len, usb_writes;
 
+/* The flux hardware hooks, as src/floppy.c defines them for STM32. */
+#define rdata_timer_count() ((timcnt_t)tim_rdata->cnt)
+#define rdata_dma_ndtr() (dma_rdata.ndtr)
+#define wdata_dma_ndtr() (dma_wdata.ndtr)
+static void rdata_dma_setup(timcnt_t *buf, unsigned int nr)
+{
+    dma_rdata.mar = (uint32_t)(uintptr_t)buf;
+    dma_rdata.ndtr = nr;
+}
+static void rdata_timer_start(void) { tim_rdata->cr1 = TIM_CR1_CEN; }
+static void wdata_dma_setup(timcnt_t *buf, unsigned int nr)
+{
+    dma_wdata.par = (uint32_t)(uintptr_t)&tim_wdata->arr;
+    dma_wdata.mar = (uint32_t)(uintptr_t)buf;
+    dma_wdata.ndtr = nr;
+}
+static void wdata_timer_preload(void)
+{
+    tim_wdata->egr = TIM_EGR_UG;
+    tim_wdata->sr = 0;
+}
+static void wdata_timer_start(void) { tim_wdata->cr1 = TIM_CR1_CEN; }
+
 static void op_delay_wait(unsigned int mask) { }
 static void rdata_prep(void) { }
 static void IRQ_global_disable(void) { }
@@ -139,6 +162,7 @@ static void make_read_packet(unsigned int n)
 }
 
 #include "../../src/floppy_logical.c"
+#include "../../src/floppy_presets.c"
 
 /* ---- Simulated drive ------------------------------------------------------ */
 
@@ -683,14 +707,15 @@ static void test_info(void)
     CHECK(li.max_size_code == 4 && li.max_sectors == 29, "limits");
 #endif
     CHECK(li.buf_bytes == U_BUF_SZ, "buf bytes");
-    CHECK(li.fork_major == 2 && li.fork_minor == 3, "fork version");
+    CHECK(li.fork_major == 2 && li.fork_minor == 5, "fork version");
     CHECK(li.upstream_major == 1 && li.upstream_minor == 8, "upstream version");
     CHECK(sizeof(struct gw_logical_req) == 10, "request size");
     CHECK(sizeof(struct gw_write_track) == 12, "write track size");
     CHECK(sizeof(struct gw_write_sector) == 8, "write sector hdr size");
     CHECK(sizeof(struct gw_write_result) == 16, "write result size");
     CHECK(sizeof(struct gw_logical_result) == 20, "result size");
-    CHECK(sizeof(struct gw_logical_info) == 24, "info size");
+    CHECK(sizeof(struct gw_logical_info) == 26, "info size");
+    CHECK(sizeof(struct gw_preset_req) == 9, "preset request size");
     CHECK(li.cache_sectors == LG_CACHE_SECTORS, "cache sectors %u",
           li.cache_sectors);
     CHECK(sizeof(struct gw_logical_sector) == 8, "entry size");
@@ -1150,6 +1175,322 @@ static void test_not_implemented(void)
     printf("  %-44s ok\n", "unimplemented encodings, Write Sector");
 }
 
+/* ---- Preset commands (floppy_presets.c) ------------------------------------ */
+
+#define P_DFS_SS80  6
+#define P_DFS_DS80  8
+#define P_IBM_720   51
+#define P_MIRAGE    39   /* mixed sector sizes: not built yet */
+
+static struct gw_preset_req PRQ(uint16_t preset, uint8_t cyl, uint8_t head,
+                                uint8_t first, uint8_t count, uint8_t flags)
+{
+    struct gw_preset_req r;
+    memset(&r, 0, sizeof(r));
+    r.preset = preset;
+    r.cyl = cyl;
+    r.head = head;
+    r.first = first;
+    r.count = count;
+    r.flags = flags;
+    return r;
+}
+
+static uint8_t ps_cmd(uint8_t cmd, const struct gw_preset_req *r)
+{
+    return ps_command(cmd, (const uint8_t *)r, sizeof(*r));
+}
+
+/* Issue a preset command and run it to the end of its reply. For Write
+ * Sectors, @data/@len are what the host sends after the ACK. */
+static uint8_t do_preset(struct drive *dr, uint8_t cmd,
+                         const struct gw_preset_req *r,
+                         const uint8_t *data, unsigned int len)
+{
+    uint8_t ack;
+    unsigned int guard = 0;
+
+    usb_out_len = usb_writes = 0;
+    flux_ended = 0;
+    dma.cons = 0;
+    dr->ring_prod = 0;
+    dma_rdata.ndtr = ARRAY_SIZE(dma.buf);
+    tim_rdata->cnt = (timcnt_t)sim_ticks;
+    if (cmd != CMD_READ_SECTORS)
+        lg_cache_invalidate(); /* process_command() does this */
+    ack = ps_cmd(cmd, r);
+    if (ack != ACK_OKAY)
+        return ack;
+    u_cons = u_prod = 0;
+    host_data = data;
+    host_len = len;
+    host_pos = 0;
+    while (((floppy_state == ST_read_logical)
+            || (floppy_state >= ST_write_logical_data))
+           && (guard++ < 1000000)) {
+        drive_run(dr, 50);
+        if (floppy_state == ST_read_logical)
+            lg_read_process();
+        else
+            lg_write_process();
+    }
+    while (floppy_state == ST_logical_send && guard++ < 1000000)
+        lg_send();
+    return ACK_OKAY;
+}
+
+static void test_preset_args(void)
+{
+    struct gw_preset_req r;
+
+    r = PRQ(9999, 0, 0, 0, 10, 0);
+    CHECK(ps_cmd(CMD_READ_SECTORS, &r) == ACK_BAD_PRESET, "pa: preset");
+    r = PRQ(P_DFS_SS80, 0, 1, 0, 10, 0);
+    CHECK(ps_cmd(CMD_READ_SECTORS, &r) == ACK_PRESET_NO_TRACK, "pa: head");
+    r = PRQ(P_DFS_SS80, 80, 0, 0, 10, 0);
+    CHECK(ps_cmd(CMD_READ_SECTORS, &r) == ACK_PRESET_NO_TRACK, "pa: cyl");
+    r = PRQ(P_DFS_SS80, 0, 0, 0, 0, 0);
+    CHECK(ps_cmd(CMD_READ_SECTORS, &r) == ACK_BAD_LOGICAL_ARGS, "pa: count 0");
+    r = PRQ(P_DFS_SS80, 0, 0, 9, 2, 0);
+    CHECK(ps_cmd(CMD_READ_SECTORS, &r) == ACK_BAD_LOGICAL_ARGS, "pa: past end");
+    r = PRQ(P_DFS_SS80, 0, 0, 10, 1, 0);
+    CHECK(ps_cmd(CMD_READ_SECTORS, &r) == ACK_BAD_LOGICAL_ARGS, "pa: off track");
+    r = PRQ(P_DFS_SS80, 0, 0, 0, 10, 1u << 3);
+    CHECK(ps_cmd(CMD_READ_SECTORS, &r) == ACK_BAD_LOGICAL_ARGS, "pa: bit 3");
+    r = PRQ(P_DFS_SS80, 0, 0, 0, 10, 1u << 7);
+    CHECK(ps_cmd(CMD_READ_SECTORS, &r) == ACK_BAD_LOGICAL_ARGS, "pa: bit 7");
+    r = PRQ(P_DFS_SS80, 0, 0, 0, 10, PFLAG_DELETED);
+    CHECK(ps_cmd(CMD_READ_SECTORS, &r) == ACK_NOT_SUPPORTED, "pa: rd deleted");
+    r = PRQ(P_DFS_SS80, 0, 0, 0, 10, PFLAG_VERIFY);
+    CHECK(ps_cmd(CMD_READ_SECTORS, &r) == ACK_NOT_SUPPORTED, "pa: rd verify");
+    r = PRQ(P_DFS_SS80, 0, 0, 0, 10, PFLAG_FILL);
+    CHECK(ps_cmd(CMD_READ_SECTORS, &r) == ACK_NOT_SUPPORTED, "pa: rd fill");
+    r = PRQ(P_DFS_SS80, 0, 0, 1, 9, 0);
+    CHECK(ps_cmd(CMD_WRITE_SECTORS, &r) == ACK_NOT_SUPPORTED, "pa: wr part1");
+    r = PRQ(P_DFS_SS80, 0, 0, 0, 9, 0);
+    CHECK(ps_cmd(CMD_WRITE_SECTORS, &r) == ACK_NOT_SUPPORTED, "pa: wr part2");
+    r = PRQ(P_DFS_SS80, 0, 0, 0, 10, PFLAG_VERIFY);
+    CHECK(ps_cmd(CMD_WRITE_SECTORS, &r) == ACK_NOT_SUPPORTED, "pa: wr verify");
+    r = PRQ(P_DFS_SS80, 0, 0, 0, 10, PFLAG_ANY_CYL);
+    CHECK(ps_cmd(CMD_WRITE_SECTORS, &r) == ACK_NOT_SUPPORTED, "pa: wr anycyl");
+    r = PRQ(P_DFS_SS80, 0, 0, 0, 10, PFLAG_ANY_HEAD);
+    CHECK(ps_cmd(CMD_WRITE_SECTORS, &r) == ACK_NOT_SUPPORTED, "pa: wr anyhead");
+    r = PRQ(P_DFS_SS80, 0, 0, 0, 10, PFLAG_NO_CACHE);
+    CHECK(ps_cmd(CMD_WRITE_SECTORS, &r) == ACK_NOT_SUPPORTED, "pa: wr nocache");
+    r = PRQ(P_DFS_SS80, 0, 0, 0, 0, 0);
+    CHECK(ps_cmd(CMD_WRITE_SECTORS, &r) == ACK_BAD_LOGICAL_ARGS, "pa: wr count 0");
+    r = PRQ(P_DFS_SS80, 0, 0, 0, 10, 0);
+    CHECK(ps_cmd(CMD_FORMAT_TRACK, &r) == ACK_NOT_IMPLEMENTED, "pa: format");
+    r = PRQ(P_MIRAGE, 0, 0, 0, 6, 0);
+    CHECK(ps_cmd(CMD_READ_SECTORS, &r) == ACK_NOT_IMPLEMENTED, "pa: size list");
+    CHECK(ps_command(CMD_READ_SECTORS, (const uint8_t *)&r, 8)
+          == ACK_BAD_COMMAND, "pa: length");
+    pins.wrprot_low = 1;
+    r = PRQ(P_DFS_SS80, 0, 0, 0, 10, 0);
+    CHECK(ps_cmd(CMD_WRITE_SECTORS, &r) == ACK_WRPROT, "pa: wrprot");
+    pins.wrprot_low = 0;
+    floppy_state = ST_command_wait;
+    printf("  %-44s ok\n", "Preset commands: argument checks");
+}
+
+/* Read Sectors from a position equals Read Track of those sector IDs. */
+static void test_preset_read(void)
+{
+    static struct track t;
+    static uint8_t want[2048];
+    struct drive dr;
+    struct gw_logical_req rq = RQ(22, 0, 3, 7, 1, 0, LFLAG_NO_CACHE);
+    struct gw_preset_req r = PRQ(P_DFS_SS80, 22, 0, 3, 7, PFLAG_NO_CACHE);
+    unsigned int len;
+
+    fill_track(&t, 22, 0);
+    encode_track(&t, &clean);
+    drive_init(&dr, &t, 1234);
+    CHECK(do_command(&dr, 0, &rq) == ACK_OKAY, "pr: ref ack");
+    len = usb_out_len;
+    memcpy(want, usb_out, len);
+    CHECK(do_preset(&dr, CMD_READ_SECTORS, &r, NULL, 0) == ACK_OKAY,
+          "pr: ack");
+    CHECK(usb_out_len == len, "pr: length %u, want %u", usb_out_len, len);
+    CHECK(reply_hdr()->nr_good == 7, "pr: good %u", reply_hdr()->nr_good);
+    CHECK(reply_ent(0)->r == 3 && reply_ent(6)->r == 9, "pr: R");
+    /* Same statuses, IDs and data; only the timings may differ. */
+    CHECK(memcmp(&usb_out[LG_HDR_SZ], &want[LG_HDR_SZ],
+                 len - LG_HDR_SZ) == 0, "pr: entries and data differ");
+    CHECK(reply_hdr()->encoding == LENC_FM, "pr: encoding");
+    printf("  %-44s ok\n", "Read Sectors (DFS 3..9) = Read Track");
+}
+
+/* A sector whose ID is bad: its data block says "MISSING SECTOR:". */
+static void test_preset_missing(void)
+{
+    static struct track t;
+    struct drive dr;
+    struct track_opts o = { -1, 4, -1 };
+    struct gw_preset_req r = PRQ(P_DFS_SS80, 5, 0, 0, 10, 0);
+    const uint8_t *d;
+    unsigned int i, ok = 1;
+
+    fill_track(&t, 5, 0);
+    encode_track(&t, &o);
+    drive_init(&dr, &t, 0);
+    r.max_revs = 2;
+    CHECK(do_preset(&dr, CMD_READ_SECTORS, &r, NULL, 0) == ACK_OKAY,
+          "pm: ack");
+    CHECK(reply_hdr()->nr_good == 9, "pm: good %u", reply_hdr()->nr_good);
+    CHECK(reply_ent(4)->status == LSEC_ID_CRC, "pm: status %u",
+          reply_ent(4)->status);
+    d = reply_data(10, 4);
+    for (i = 0; i < 256; i++)
+        ok &= (d[i] == (uint8_t)"MISSING SECTOR:"[i % 15]);
+    CHECK(ok, "pm: fill text");
+    CHECK(d[255] == 'M', "pm: fill end");
+    CHECK(memcmp(reply_data(10, 5), t.data[5], 256) == 0, "pm: sector 5");
+    printf("  %-44s ok\n", "Read Sectors: \"MISSING SECTOR:\" fill");
+}
+
+/* Data for preset writes: sector i of the track, logical order. */
+static uint8_t pw_byte(unsigned int i, unsigned int j, unsigned int c)
+{
+    return (uint8_t)(j * 3 + i * 17 + c * 5 + 0x21);
+}
+
+static unsigned int pw_fill(unsigned int nsec, unsigned int sz, unsigned int c)
+{
+    unsigned int i, j;
+    for (i = 0; i < nsec; i++)
+        for (j = 0; j < sz; j++)
+            wbuf[i * sz + j] = pw_byte(i, j, c);
+    return nsec * sz;
+}
+
+static int pw_ok(const uint8_t *p, unsigned int i, unsigned int sz,
+                 unsigned int c)
+{
+    unsigned int j;
+    for (j = 0; j < sz; j++)
+        if (p[j] != pw_byte(i, j, c))
+            return 0;
+    return 1;
+}
+
+/* Whole-track Write Sectors, DFS: reply, skew, and read back. */
+static void test_preset_write_dfs(void)
+{
+    static struct track t;
+    struct drive dr;
+    struct gw_preset_req w = PRQ(P_DFS_SS80, 21, 0, 0, 10, 0);
+    struct gw_preset_req r = PRQ(P_DFS_SS80, 21, 0, 0, 10, PFLAG_NO_CACHE);
+    /* sec_map(10, 1, 3, 0, 21, 0): slot -> logical sector. */
+    static const uint8_t order[10] = { 7, 8, 9, 0, 1, 2, 3, 4, 5, 6 };
+    const struct gw_write_sector *h;
+    unsigned int i, len, ok = 1;
+
+    fill_track(&t, 0, 0);               /* old contents: track 0 */
+    encode_track(&t, &clean);
+    drive_init(&dr, &t, 777);
+    len = pw_fill(10, 256, 21);
+    CHECK(do_preset(&dr, CMD_WRITE_SECTORS, &w, wbuf, len) == ACK_OKAY,
+          "pw: ack");
+    CHECK(usb_out_len == LG_HDR_SZ + 10 * LG_ENT_SZ, "pw: reply %u",
+          usb_out_len);
+    CHECK(reply_hdr()->status == ACK_OKAY, "pw: status %u",
+          reply_hdr()->status);
+    CHECK(reply_hdr()->nr_sectors == 10 && reply_hdr()->nr_good == 10,
+          "pw: counts");
+    CHECK(reply_hdr()->index_us > 199000 && reply_hdr()->index_us < 201000,
+          "pw: index %u", reply_hdr()->index_us);
+    for (i = 0; i < 10; i++)
+        ok &= (reply_ent(i)->status == LSEC_OK) && (reply_ent(i)->r == i)
+            && (reply_ent(i)->c == 21) && (reply_ent(i)->h == 0)
+            && (reply_ent(i)->n == 1);
+    CHECK(ok, "pw: entries");
+    /* The headers the encoder used: in sec_map() order. */
+    h = (const struct gw_write_sector *)&u_buf[len];
+    for (i = 0; i < 10; i++)
+        CHECK(h[i].r == order[i] && h[i].c == 21 && h[i].flags == 0,
+              "pw: slot %u R %u", i, h[i].r);
+    CHECK(flux_ended == 1 && !pins.wgate, "pw: write stopped");
+    /* Read back with Read Sectors. */
+    CHECK(do_preset(&dr, CMD_READ_SECTORS, &r, NULL, 0) == ACK_OKAY,
+          "pw: read ack");
+    CHECK(reply_hdr()->nr_good == 10, "pw: read good %u",
+          reply_hdr()->nr_good);
+    for (i = 0; i < 10; i++)
+        CHECK(pw_ok(reply_data(10, i), i, 256, 21), "pw: data %u", i);
+    printf("  %-44s ok\n", "Write Sectors (DFS, whole track), skew");
+}
+
+/* DFS double-sided, side 1: H = 0 in the IDs; deleted data marks. */
+static void test_preset_write_ds_deleted(void)
+{
+    static struct track t;
+    struct drive dr;
+    struct gw_preset_req w = PRQ(P_DFS_DS80, 40, 1, 0, 10, PFLAG_DELETED);
+    struct gw_logical_req rq = RQ(40, 0, 0, 10, 1, 0, LFLAG_NO_CACHE);
+    unsigned int i, len, ok = 1;
+
+    fill_track(&t, 0, 0);
+    encode_track(&t, &clean);
+    drive_init(&dr, &t, 4242);
+    len = pw_fill(10, 256, 40);
+    CHECK(do_preset(&dr, CMD_WRITE_SECTORS, &w, wbuf, len) == ACK_OKAY,
+          "pd: ack");
+    CHECK(reply_hdr()->status == ACK_OKAY, "pd: status");
+    CHECK(reply_ent(0)->h == 0, "pd: H in reply %u", reply_ent(0)->h);
+    /* Read Track expecting H = 0 (Acorn DFS): every sector deleted. */
+    CHECK(do_command(&dr, 0, &rq) == ACK_OKAY, "pd: read ack");
+    for (i = 0; i < 10; i++)
+        ok &= (reply_ent(i)->status == LSEC_DELETED) && (reply_ent(i)->h == 0)
+            && pw_ok(reply_data(10, i), i, 256, 40);
+    CHECK(ok, "pd: deleted sectors, H 0");
+    printf("  %-44s ok\n", "Write Sectors (DFS DS side 1, deleted)");
+}
+
+/* PC 720K: MFM, IAM, R from 1, 512-byte sectors. */
+static void test_preset_write_pc720(void)
+{
+    static struct track t;
+    struct drive dr;
+    struct gw_preset_req w = PRQ(P_IBM_720, 39, 1, 0, 9, 0);
+    struct gw_preset_req r = PRQ(P_IBM_720, 39, 1, 2, 7, PFLAG_NO_CACHE);
+    unsigned int i, len;
+
+    blank_track(&t, SD_MFM, 250, 300);
+    drive_init(&dr, &t, 100);
+    len = pw_fill(9, 512, 39);
+    if (9 * (2 * 512 + 8) > U_BUF_SZ) {
+        CHECK(ps_cmd(CMD_WRITE_SECTORS, &w) == ACK_BAD_LOGICAL_ARGS,
+              "p7: small buffer");
+        floppy_state = ST_command_wait;
+        printf("  %-44s ok (refused: buffer)\n", "Write Sectors (PC 720K)");
+        return;
+    }
+    CHECK(do_preset(&dr, CMD_WRITE_SECTORS, &w, wbuf, len) == ACK_OKAY,
+          "p7: ack");
+    CHECK(reply_hdr()->status == ACK_OKAY, "p7: status %u",
+          reply_hdr()->status);
+    CHECK(reply_ent(0)->r == 1 && reply_ent(8)->r == 9, "p7: R");
+    /* Positions 2..8 are R 3..9. */
+    CHECK(do_preset(&dr, CMD_READ_SECTORS, &r, NULL, 0) == ACK_OKAY,
+          "p7: read ack");
+    CHECK(reply_hdr()->nr_good == 7, "p7: good %u", reply_hdr()->nr_good);
+    CHECK(reply_ent(0)->r == 3, "p7: first R %u", reply_ent(0)->r);
+    for (i = 0; i < 7; i++)
+        CHECK(pw_ok(&usb_out[LG_HDR_SZ + 7 * LG_ENT_SZ + i * 512], i + 2,
+                    512, 39), "p7: data %u", i);
+    printf("  %-44s ok\n", "Write/Read Sectors (PC 720K, positions 2..8)");
+}
+
+static void test_preset_info(void)
+{
+    struct gw_logical_info li;
+    lg_get_info(&li);
+    CHECK(li.nr_presets == preset_count && preset_count >= 121,
+          "pi: presets %u", li.nr_presets);
+    CHECK(li.fork_minor == 5, "pi: version");
+}
+
 int main(void)
 {
     printf("floppy_logical command tests (protocol v2: FM and MFM), "
@@ -1182,6 +1523,15 @@ int main(void)
     test_write_errors();
     test_not_implemented();
 #endif
+    test_preset_info();
+#if U_BUF_SZ == 8192
+    test_preset_args();
+    test_preset_read();
+    test_preset_missing();
+    test_preset_write_dfs();
+    test_preset_write_ds_deleted();
+#endif
+    test_preset_write_pc720();
     test_write_hd("Write/Read Track, PC 1.2M (15 x 512, 360rpm)", 15, 360);
     test_write_hd("Write/Read Track, PC 1.44M (18 x 512)", 18, 300);
     printf("%d checks, %d failures\n", checks, failures);

@@ -106,6 +106,32 @@
 /* CMD_WRITE_SECTOR, length=12. Reserved: always ACK_NOT_IMPLEMENTED. */
 #define CMD_WRITE_SECTOR   67
 
+/*
+ * PRESET COMMANDS (fordp2002 fork, docs/FORMAT_PRESETS.md). Each names a
+ * disc format by preset number. Argument: gw_preset_req, length=11.
+ * The FDC forms (RP2350 with the FDC engine) are always the logical
+ * number + CMD_FDC_OFFSET; without the engine they are unknown commands.
+ * Test-only numbers, if ever needed, are allocated from 255 downwards.
+ */
+/* CMD_FORMAT_TRACK: deferred, always ACK_NOT_IMPLEMENTED. */
+#define CMD_FORMAT_TRACK   73
+/* CMD_READ_SECTORS: count sectors from position first. After the ACK, a
+ * gw_logical_result reply block as CMD_READ_TRACK's (missing sectors'
+ * data: "MISSING SECTOR:" repeated). */
+#define CMD_READ_SECTORS   74
+/* CMD_WRITE_SECTORS: logical form, whole track only (first 0, count =
+ * sectors per track). After the ACK the host sends the sector data in
+ * logical order; the track is written from index to index, and a
+ * gw_logical_result + count x gw_logical_sector reply (no data) follows. */
+#define CMD_WRITE_SECTORS  75
+/* CMD_GET_PRESET, CMD_FIND_PRESET: deferred, always ACK_NOT_IMPLEMENTED. */
+#define CMD_GET_PRESET     76
+#define CMD_FIND_PRESET    77
+#define CMD_FDC_OFFSET      8
+#define CMD_FORMAT_TRACK_FDC  (CMD_FORMAT_TRACK + CMD_FDC_OFFSET)  /* 81 */
+#define CMD_READ_SECTORS_FDC  (CMD_READ_SECTORS + CMD_FDC_OFFSET)  /* 82 */
+#define CMD_WRITE_SECTORS_FDC (CMD_WRITE_SECTORS + CMD_FDC_OFFSET) /* 83 */
+
 
 /*
  * CMD_SET_BUS CODES
@@ -140,6 +166,12 @@
 #define ACK_BAD_RATE         17 /* data rate outside the encoding's range */
 #define ACK_TRACK_TOO_LONG   18 /* write: index came before the last sector
                                  * (gw_write_result.status only) */
+/* 19: retired (FDC test mode), not reused. 23-24: user formats. */
+#define ACK_BAD_PRESET       20 /* unknown or retired preset */
+#define ACK_PRESET_NO_TRACK  21 /* preset has no such cylinder/head */
+#define ACK_BAD_SECTOR       22 /* reserved */
+#define ACK_NOT_SUPPORTED    25 /* understood, not possible by design here */
+#define ACK_VERIFY_FAIL      26 /* write/format with verify read back bad */
 
 
 /*
@@ -296,7 +328,9 @@ struct packed gw_logical_info {
     uint32_t read_encodings;   /* bit n: Read Track/Sector implements LENC n */
     uint32_t write_encodings;  /* bit n: Write Track implements LENC n */
     uint32_t write_sector_encodings; /* bit n: Write Sector (none yet) */
-};                         /* 24 bytes, zero-padded to 32 */
+    uint16_t nr_presets;   /* preset commands: entries in the preset
+                            * table (0: no preset commands) */
+};                         /* 26 bytes, zero-padded to 32 */
 
 /* Encodings: the encoding parameter of every logical command. */
 #define LENC_FM         0 /* IBM 3740 FM, single density (Acorn DFS) */
@@ -368,6 +402,27 @@ struct packed gw_logical_sector {
 #define LSEC_NO_DATA    3 /* good ID field seen, no data field followed */
 #define LSEC_DATA_CRC   4 /* data field always had a bad CRC (data sent) */
 #define LSEC_DELETED    5 /* good data under a deleted data mark */
+#define LSEC_VERIFY_FAIL 6 /* preset writes: read back bad */
+#define LSEC_NOT_WRITTEN 7 /* preset writes: not written */
+
+/* CMD_FORMAT_TRACK .. CMD_WRITE_SECTORS, and their FDC forms. */
+struct packed gw_preset_req {
+    uint16_t preset;      /* preset number (tools/presets/registry.txt) */
+    uint8_t cyl;          /* logical cylinder: C in the IDs, rule lookup */
+    uint8_t head;         /* logical head */
+    uint8_t first;        /* position of the first sector: 0 = the track's
+                           * first sector, whatever its ID */
+    uint8_t count;        /* sectors, 1 .. sectors per track - first */
+    uint8_t flags;        /* PFLAG_* */
+    uint8_t max_revs;     /* 0 -> 3, max 10 */
+    uint8_t fill;         /* Format Track with PFLAG_FILL */
+};                        /* 9 bytes */
+#define PFLAG_ANY_CYL  (1u<<0) /* reads: do not check C */
+#define PFLAG_ANY_HEAD (1u<<1) /* reads: do not check H */
+#define PFLAG_NO_CACHE (1u<<2) /* logical reads: ignore the cache */
+#define PFLAG_DELETED  (1u<<4) /* writes: deleted data marks */
+#define PFLAG_VERIFY   (1u<<5) /* writes: read back and compare */
+#define PFLAG_FILL     (1u<<6) /* format: fill every sector */
 
 /* CMD_WRITE_TRACK (fork). The whole track is written in one revolution,
  * from index pulse to index pulse:
