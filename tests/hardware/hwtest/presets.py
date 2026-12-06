@@ -150,3 +150,22 @@ def fdc_info(unit):
             "unlocks", "overruns", "index_in_write", "index_after_write")
     return dict(zip(keys, _FDC_INFO.unpack_from(raw, 0)))
 
+
+FEAT_LOGICAL = 1 << 0
+FEAT_PRESETS = 1 << 1
+FEAT_FDC = 1 << 2
+FEAT_PROBE_DRIVE = 1 << 3
+
+
+def firmware_identity(unit):
+    """GETINFO_FIRMWARE (the start-up query): (fork tag, fork version,
+    feature bits) from bytes 20-27 of its reply. Stock firmware: (b"\\0\\0",
+    (0, 0), 0)."""
+    old = gl._command(unit.ser, gl.CMD_GET_INFO, bytes([0]), 2.0)
+    try:
+        raw = gl._read_exact(unit.ser, 32)
+    finally:
+        unit.ser.timeout = old
+    tag, major, minor, features = struct.unpack_from("<2sBBI", raw, 20)
+    return tag, (major, minor), features, raw
+

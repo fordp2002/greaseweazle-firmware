@@ -31,3 +31,26 @@ def test_flashfloppy_direct_access(gotek):
     # FM DA track (stock route, cylinder 254): 4 data sectors; MFM DA track
     # (negative-steps route, from cylinder 0): 8.
     assert st.nr_sec == (4 if gotek.route.encoding == gl.FM else 8)
+
+
+def test_startup_identity(gotek):
+    """One query at start-up (GETINFO_FIRMWARE, as gw info) identifies the
+    fork and its features (2.05 and later); each bit agrees with the
+    detailed queries. Older firmware sends zeros there."""
+    from hwtest import presets as ps
+    tag, version, features, raw = ps.firmware_identity(gotek.unit)
+    assert raw[18:20] == b"\0\0" and raw[28:] == b"\0" * 4
+    if gotek.firmware < (2, 5):
+        assert (tag, features) == (b"\0\0", 0)
+        return
+    print(f"tag {tag!r}, fork {version[0]}.{version[1]:02d}, features {features:#x}")
+    assert tag == b"GL"
+    assert version == gotek.firmware
+    assert features & ps.FEAT_LOGICAL
+    assert bool(features & ps.FEAT_PRESETS) == (ps.nr_presets(gotek.unit) > 0)
+    info = ps.fdc_info(gotek.unit)
+    engine = info is not None and bool(info["flags"] & 2)
+    assert bool(features & ps.FEAT_FDC) == engine
+    assert not features & ~(ps.FEAT_LOGICAL | ps.FEAT_PRESETS | ps.FEAT_FDC
+                            | ps.FEAT_PROBE_DRIVE), "unknown feature bits"
+
