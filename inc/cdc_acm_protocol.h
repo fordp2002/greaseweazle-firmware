@@ -127,6 +127,12 @@
 /* CMD_GET_PRESET, CMD_FIND_PRESET: deferred, always ACK_NOT_IMPLEMENTED. */
 #define CMD_GET_PRESET     76
 #define CMD_FIND_PRESET    77
+/* CMD_DETECT_GOTEK, length=3, drive# (Greaseweazle Logical 2.06 and up).
+ * Is the drive certainly a Gotek? Turns every motor off, and leaves them
+ * off; never steps, starts a motor or writes. After the ACK, returns a
+ * gw_gotek_result. The previous drive selection is restored. 78 is Probe
+ * Drive (2.04) and 79 is held for user formats. */
+#define CMD_DETECT_GOTEK   80
 #define CMD_FDC_OFFSET      8
 #define CMD_FORMAT_TRACK_FDC  (CMD_FORMAT_TRACK + CMD_FDC_OFFSET)  /* 81 */
 #define CMD_READ_SECTORS_FDC  (CMD_READ_SECTORS + CMD_FDC_OFFSET)  /* 82 */
@@ -246,6 +252,7 @@ extern struct gw_info gw_info;
 #define GW_FEAT_PRESETS     (1u<<1) /* preset commands (74, 75) */
 #define GW_FEAT_FDC         (1u<<2) /* FDC engine running (82, 83) */
 #define GW_FEAT_PROBE_DRIVE (1u<<3) /* Probe Drive (78), from 2.04 */
+#define GW_FEAT_DETECT_GOTEK (1u<<4) /* Detect Gotek (80), from 2.06 */
 
 /* CMD_GET_INFO, index 1 */
 #define GETINFO_BW_STATS 1
@@ -376,6 +383,23 @@ struct packed gw_logical_req {
 #define LFLAG_ANY_CYL  (1u<<0) /* do not check C */
 #define LFLAG_ANY_HEAD (1u<<1) /* do not check H */
 #define LFLAG_NO_CACHE (1u<<2) /* ignore cached sectors: read from disc */
+
+/* CMD_DETECT_GOTEK (fork, 2.06) */
+struct packed gw_gotek_result {   /* 20 bytes */
+    uint8_t status;       /* ACK_OKAY */
+    uint8_t is_gotek;     /* 1: certainly a Gotek. 0: treat as a real drive */
+    uint8_t doubts;       /* GOTEK_D_*: why not (0 if is_gotek) */
+    uint8_t nr_index;     /* index pulses seen with the motors off */
+    uint32_t rev_us;      /* last revolution (0: fewer than 2 pulses) */
+    uint32_t rev_spread_ns; /* longest revolution less the shortest */
+    uint32_t pulses;      /* flux intervals measured */
+    uint16_t pulse_error_ns; /* their mean distance from a whole us */
+    uint16_t _rsvd;       /* 0 */
+};
+#define GOTEK_D_NO_INDEX   (1u<<0) /* no index, or it stopped */
+#define GOTEK_D_UNSTEADY   (1u<<1) /* revolutions differ, as a motor's do */
+#define GOTEK_D_FEW_PULSES (1u<<2) /* too little flux to judge by */
+#define GOTEK_D_RAGGED     (1u<<3) /* flux off the grid, as a real disc's */
 
 /* Sector cache: every good sector decoded by a Read Track/Sector command
  * is kept (up to gw_logical_info.cache_sectors, in the part of the USB

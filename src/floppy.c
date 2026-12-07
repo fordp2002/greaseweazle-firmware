@@ -205,6 +205,7 @@ static enum {
     ST_write_logical_data,
     ST_write_logical_index,
     ST_write_logical,
+    ST_detect_gotek,
     ST_write_flux_wait_data,
     ST_write_flux_wait_index,
     ST_write_flux,
@@ -1360,6 +1361,7 @@ static void floppy_write_drain(void)
 
 #include "floppy_logical.c"
 #include "floppy_presets.c"
+#include "floppy_gotek.c"
 #ifdef GW_FDC
 #include "floppy_fdc.c"
 #endif
@@ -1616,7 +1618,7 @@ static void process_command(void)
             gi.fork_tag[1] = GW_FORK_TAG1;
             gi.fork_major = LOGICAL_FORK_MAJOR;
             gi.fork_minor = LOGICAL_FORK_MINOR;
-            gi.fork_features = GW_FEAT_LOGICAL
+            gi.fork_features = GW_FEAT_LOGICAL | GW_FEAT_DETECT_GOTEK
                 | (ps_nr_presets() ? GW_FEAT_PRESETS : 0);
 #ifdef GW_FDC
             if (fdc_job.engine_ok)
@@ -1778,6 +1780,11 @@ static void process_command(void)
         u_buf[1] = fdc_prep(cmd, &u_buf[2], len - 2);
         goto out;
 #endif
+    case CMD_DETECT_GOTEK:
+        if (len != 3)
+            goto bad_command;
+        u_buf[1] = gk_prep(u_buf[2]);
+        goto out;
     case CMD_GET_PRESET:
     case CMD_FIND_PRESET:
         u_buf[1] = ACK_NOT_IMPLEMENTED; /* deferred */
@@ -1992,6 +1999,10 @@ void floppy_process(void)
     case ST_write_logical_index:
     case ST_write_logical:
         lg_write_process();
+        break;
+
+    case ST_detect_gotek:
+        gk_process();
         break;
 
     case ST_write_flux_wait_data:

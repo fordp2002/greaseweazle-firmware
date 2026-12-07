@@ -811,6 +811,10 @@ void fdc_ctrl_init(fdc_hal_t *rd_hal, fdc_hal_t *wr_hal, uint32_t hz)
 	hal_rd = rd_hal;
 	hal_wr = wr_hal;
 	tick_hz = hz;
+	/* Both build a table on first use, which takes about 110 us: too long
+	 * once an ID has passed, when the data field is due. */
+	fdc_wr_init(&wr, FDC_FM);
+	(void)fdc_crc16(0xffff, NULL, 0);
 	fdc_job.engine_ok = 1;
 }
 

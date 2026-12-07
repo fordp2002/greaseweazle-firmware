@@ -18,6 +18,8 @@ This fork of the Greaseweazle firmware (`fordp2002/greaseweazle-firmware`) adds 
 | 2.01 | `logical-v2-mfm` | 2 | FM and MFM: Read Track, Read Sector, Write Track |
 | 2.02 | `logical-v2-mfm` | 2 | As 2.01, with MFM up to 500 kbit/s: high density (PC 1.2M, 1.44M). Protocol unchanged |
 | 2.03 | `logical-v2-mfm` | 2 | As 2.02. Reads and writes end with `ACK_NO_INDEX` if the index pulses stop part-way (2.02 and earlier could hang); `CMD_SET_PARAMS` index `0x40` allows seeks below cylinder 0, for emulators only |
+| 2.05 | `gw-next` | 2 | As 2.03, with the RP2350 port, the preset and FDC commands, and the `GL` tag at start-up |
+| 2.06 | `gw-next` | 2 | As 2.05, with Detect Gotek (80) |
 
 Protocol 2 replaces the four encoding-specific READ FM/MFM commands of the earlier fork versions (0.1, 0.2). Commands 64–67 now mean Read Track, Read Sector, Write Track and Write Sector, with the encoding as a parameter.
 
@@ -66,7 +68,7 @@ The start-up query, `CMD_GET_INFO` index `GETINFO_FIRMWARE` (0), the one `gw inf
 | 18–19 | Reserved | 0 |
 | 20–21 | `fork_tag` | `"GL"` (47 4C). **0, 0 means stock firmware**, the bootloader, or Greaseweazle Logical before 2.05 |
 | 22–23 | `fork_major`, `fork_minor` | As `GETINFO_LOGICAL`'s, e.g. 2, 5 |
-| 24–27 | `fork_features` | Bit 0: logical mode, protocol 2 (commands 64–67). Bit 1: preset commands (74, 75). Bit 2: the FDC engine is running (82, 83). Bit 3: Probe Drive (78), from 2.04. Other bits 0 |
+| 24–27 | `fork_features` | Bit 0: logical mode, protocol 2 (commands 64–67). Bit 1: preset commands (74, 75). Bit 2: the FDC engine is running (82, 83). Bit 3: Probe Drive (78), from 2.04. Bit 4: Detect Gotek (80), from 2.06. Other bits 0 |
 | 28–31 | Padding | 0 |
 
 - **Why it's safe:** stock firmware sends bytes 18–31 as zeros, and stock host tools read only the first 18, so `gw` behaves exactly as before.
@@ -107,6 +109,7 @@ struct packed gw_logical_info {
 | 65 | `CMD_READ_SECTOR` (Read Sector) | 12 | Read one sector, `first_sector` (`nr_sectors` must be 1) |
 | 66 | `CMD_WRITE_TRACK` (Write Track) | 14, then data | Write a whole formatted track from index to index |
 | 67 | `CMD_WRITE_SECTOR` (Write Sector) | 12 | Reserved: `ACK_NOT_IMPLEMENTED` for every encoding |
+| 80 | `CMD_DETECT_GOTEK` (Detect Gotek) | 3 | 2.06: is this drive certainly a Gotek? Never moves the head |
 
 Before issuing any of these, the host selects the bus and drive, starts the motor, and seeks, using the normal commands (`CMD_SET_BUS_TYPE`, `CMD_SELECT`, `CMD_MOTOR`, `CMD_SEEK`, `CMD_HEAD`). Logical mode does not move the head. Double stepping is done by the host, which seeks to cylinder 2 × *t* and asks for `cyl_id` = *t*.
 
@@ -256,6 +259,44 @@ Layouts used by py8dis:
 
 Reserved for a later version. Takes a `gw_logical_req` (length 12) and is answered with `ACK_NOT_IMPLEMENTED` for every defined encoding (`ACK_BAD_LOGICAL_ARGS` for an undefined one).
 
+### Detect Gotek (2.06)
+
+Some things are safe only on a Gotek: stepping to cylinder 254 for FlashFloppy's Direct Access (which image selectors use), stepping below track 0, or stepping faster than a real drive can. On a real drive they can drive the head against its end stop. **A host must send Detect Gotek before doing any of them, and must not do them unless `is_gotek` is 1.**
+
+Request: `50 03` and the drive number, as `CMD_SELECT`. The bus type must be set first. After the ACK (`ACK_NO_BUS` and `ACK_BAD_UNIT` are the refusals), about 1.7 seconds later for a Gotek and 2.5 for a drive that isn't turning, comes:
+
+```c
+struct packed gw_gotek_result {   /* 20 bytes */
+    uint8_t status;       /* ACK_OKAY */
+    uint8_t is_gotek;     /* 1: certainly a Gotek. 0: treat as a real drive */
+    uint8_t doubts;       /* GOTEK_D_*: why not (0 if is_gotek) */
+    uint8_t nr_index;     /* index pulses seen with the motors off */
+    uint32_t rev_us;      /* last revolution (0: fewer than 2 pulses) */
+    uint32_t rev_spread_ns; /* longest revolution less the shortest */
+    uint32_t pulses;      /* flux intervals measured */
+    uint16_t pulse_error_ns; /* their mean distance from a whole us */
+    uint16_t _rsvd;       /* 0 */
+};
+```
+
+The command turns every motor off, waits half a second, and measures five revolutions with the head where it is. It never steps, starts a motor or writes. All of these must hold for `is_gotek`:
+
+| Sign | Limit | Gotek, measured | If not (`doubts`) |
+|---|---|---|---|
+| Index pulses with the motors off | All six | Yes | Bit 0, `GOTEK_D_NO_INDEX`: a real drive that has stopped, no drive, or no image loaded |
+| Revolutions the same length | 5 µs | 0.04 µs | Bit 1, `GOTEK_D_UNSTEADY`: a motor, or a disc slowing down |
+| Enough flux to judge by | 10,000 intervals | 200,000 | Bit 2, `GOTEK_D_FEW_PULSES`: a blank track, or nothing there |
+| Flux a whole number of µs apart | 25 ns on average | 0.6 ns | Bit 3, `GOTEK_D_RAGGED`: a real disc |
+
+The measured figures are from stock flux reads on an RP2350 board, 7 Dec 2026. The command itself, there, gives a spread of 0 or 1 µs (its clock counts whole µs) and an error of 0 to 3 ns, over nine disc formats. ⚠ Not yet tried on a real drive, or on the STM32 and AT32 boards.
+
+What a host needs to know:
+
+- **0 does not mean a real drive, only that it might be one.** A Gotek is also refused with no image loaded, with FlashFloppy's `motor-delay` set to anything but `ignore` (the default), on a blank track, or with an image whose cells aren't a whole number of µs (an HFE at an odd data rate).
+- **The motors are left off.** Send `CMD_MOTOR` before reading or writing. On a Shugart cable one line serves every drive. The drive selection is put back as it was.
+- **Ask again whenever the drive might have changed:** on connecting, and after the bus type or drive number changes. The firmware doesn't remember the answer, and doesn't stop a host that ignores it: `CMD_SEEK` works as in stock firmware.
+- **Firmware without it:** see bit 4 of `fork_features`. Without the command, treat every drive as real.
+
 ### Negative cylinders (2.03, emulators only)
 
 `CMD_SET_PARAMS` index `0x40` (`PARAMS_LOGICAL`) sets session options of this fork; `CMD_GET_PARAMS` reads them back; `CMD_RESET` clears them.
@@ -324,6 +365,7 @@ make -C tests/logical test
 | `test_sector_decode` | FM and MFM decoding of synthetic DFS and ADFS tracks: clean, mid-track starts, ±3% and 8% speed, bit-shift, a nominal 2% off, noise, CRC errors, deleted data, FM and MFM not confused |
 | `test_sector_encode` | The Write Track encoder: DFS (FM) and ADFS (MFM) tracks identical bit for bit to the reference track builder; round trips through the decoder for DFS, deleted data, 8" FM with an index mark at 250 kbit/s, ADFS, PC 360K (512-byte sectors, index mark) at 250 and 300 kbit/s, PC 1.2M and 1.44M at 500 kbit/s (72 and 50 MHz clocks), 1024-byte sectors, and a 50 MHz sample clock |
 | `test_floppy_logical` | `floppy_logical.c` unchanged, in a simulated firmware (DMA ring, 16-bit timers, index IRQ, USB, 8 KB buffer, write protect) with a simulated drive that records what is written. Reads: reply layout, early finish, `max_revs`, index timing, wrong cylinder, flags, no index, argument and rate checks, ZLP, the cache rules. Writes: DFS and ADFS tracks and a 360K track with 512-byte sectors written then read back; PC 1.2M (360 rpm) and 1.44M at 500 kbit/s written then read back, and the 8 KB limits for them; deleted data; track too long; write protect; no index; argument checks. Every unimplemented encoding answered `ACK_NOT_IMPLEMENTED` for every command, and Write Sector for every encoding |
+| `test_floppy_gotek` | `floppy_gotek.c` unchanged, with simulated drives: a Gotek (FM, and high density at 360 rpm), no drive, a real drive stopped, turning when selected and slowing down, each sign on its own, the index stopping part-way, motors and selection, refusals. Run with the STM32/AT32 clocks and again with the RP2350's. The harness has no step or write pins, so the command can't come to use them |
 | `test_floppy_logical_128k` | The same harness with a 128 KB buffer (V4, V4.1, F7): the buffer-independent tests, including whole-track PC 1.2M and 1.44M round trips |
 
 CI runs them on every push.
