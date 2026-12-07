@@ -20,7 +20,7 @@ def test_catalogue_and_library():
 
 @pytest.mark.parametrize("image", images())
 def test_image_fits_its_format(image):
-    size = os.path.getsize(image.path)
+    size = os.path.getsize(image.contents_path)
     assert 0 < size <= image.format.size, \
         f"{image.file}: {size} bytes, format {image.format.name} holds {image.format.size}"
     if image.role == "scratch":

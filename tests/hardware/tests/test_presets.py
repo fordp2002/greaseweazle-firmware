@@ -38,7 +38,7 @@ def fw(gotek):
 
 def _flags(fmt, head, flags=0):
     """PFLAG_ANY_HEAD where FlashFloppy's head ID differs from the preset's."""
-    if fmt.id_head >= 0 and head != fmt.id_head:
+    if fmt.extension == "DSD" and head != fmt.id_head:
         flags |= ps.PFLAG_ANY_HEAD
     return flags
 
@@ -280,7 +280,9 @@ def test_fdc_refusals(fdc):
 
 FM_READ = levelled(images(role="test", fmt="dfs-ss80") + images(role="test", fmt="dfs-ds80")
                    + images(role="scratch", fmt="dfs-ss80")
-                   + images(role="scratch", fmt="dfs-ds80"), first="confidence")
+                   + images(role="scratch", fmt="dfs-ds80")
+                   + images(role="scratch", fmt="dfs-ss80-hfe")
+                   + images(role="scratch", fmt="dfs-ds80-hfe"), first="confidence")
 
 
 @pytest.mark.parametrize("image", FM_READ)
@@ -322,7 +324,9 @@ FDC_WRITTEN = [pytest.param(*p.values, id=p.id,
                             marks=(pytest.mark.confidence if p.id == "scratch-dfs-ss80"
                                    else pytest.mark.quick))
                for p in images(role="scratch", fmt="dfs-ss80")
-               + images(role="scratch", fmt="dfs-ds80")]
+               + images(role="scratch", fmt="dfs-ds80")
+               + images(role="scratch", fmt="dfs-ss80-hfe")
+               + images(role="scratch", fmt="dfs-ds80-hfe")]
 
 
 @pytest.mark.writes

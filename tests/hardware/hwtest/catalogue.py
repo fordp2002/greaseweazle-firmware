@@ -41,7 +41,7 @@ class Format:
     sectors: int
     sector_size: int
     first_sector: int
-    extension: str       # on the stick: SSD, DSD, ADL, IMG
+    extension: str       # on the stick: SSD, DSD, ADL, IMG, HFE
     file_layout: str     # "sequential" (one side) or "interleaved" (side 0, side 1)
     min_firmware: str    # first Greaseweazle Logical version that reads it
     write_gap4a: int     # Write Track layout
@@ -49,7 +49,7 @@ class Format:
     write_gap2: int
     write_gap3: int
     write_iam: bool
-    write_skew: int      # sector shift per cylinder (DFS: 3)
+    write_skew: int      # slots later that sector 0 starts, per cylinder (DFS: 3)
     id_head: int = -1    # head number in the sector IDs: -1 = the physical
                          # head; DFS double-sided writes 0 on both sides
     gotek_diskdef: str = ""  # diskdef in gotek_diskdefs.cfg for decoding
@@ -77,7 +77,7 @@ class Format:
     def physical_order(self, cyl):
         """R values in the order the formatter writes them on cylinder cyl."""
         n = self.sectors
-        return [self.first_sector + (s + self.write_skew * cyl) % n for s in range(n)]
+        return [self.first_sector + (s - self.write_skew * cyl) % n for s in range(n)]
 
     def track_offset(self, cyl, head):
         """Offset of a track in the image file."""
@@ -96,10 +96,16 @@ class Image:
     role: str
     title: str = ""
     notes: str = ""
+    contents: str = ""   # for an HFE: the sector image it was made from
 
     @property
     def path(self):
         return os.path.join(master_dir(), "images", self.file)
+
+    @property
+    def contents_path(self):
+        """The library file holding the sectors' data."""
+        return os.path.join(master_dir(), "images", self.contents or self.file)
 
     @property
     def stick_name(self):
@@ -108,7 +114,7 @@ class Image:
     def read(self):
         """The image, padded with zeros (or cut) to its format's full size:
         what FlashFloppy presents for a short file."""
-        data = open(self.path, "rb").read()
+        data = open(self.contents_path, "rb").read()
         return data[:self.format.size].ljust(self.format.size, b"\x00")
 
 

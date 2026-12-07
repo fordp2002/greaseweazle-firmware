@@ -29,6 +29,7 @@ Tests of Greaseweazle firmware on real hardware: a Greaseweazle (today the V4.1 
 | 437–442 | scratch | Blank, full-size images for write tests: DFS SS, DFS DS, ADFS L, PC 720K, 1.2M, 1.44M |
 | 443–452 | test | Bikes: 5 DFS SSD, 2 DFS DSD, 3 ADFS L (ADL) |
 | 453–479 | test | FreeDOS 1.4: 12 × 720K, 8 × 1.2M, 7 × 1.44M |
+| 480–482 | scratch | DFS SS, DFS DS and ADFS L as HFE: blank, built by `tools/make_hfe.py` |
 
 Slot numbers must run on with no gaps. New images take the next free slots.
 
@@ -50,6 +51,10 @@ Slot numbers must run on with no gaps. New images take the next free slots.
 | `ibm-1440` | MFM 500 kbit/s | 80 × 2 × 18 × 512 | 2.02 and up |
 
 **FlashFloppy makes its own sector IDs.** For a `.dsd` image it puts head 1 in the IDs on side 1, whatever a Write Track sent. Real Acorn DFS discs, and Greaseweazle's `acorn.dfs.ds80`, have head 0 on both sides. So the tests write head 0 (`id_head = 0` in `catalogue.toml`), but decode flux from the Gotek with `dfs.ds80.flashfloppy` from `gotek_diskdefs.cfg` (`gotek_diskdef`). Found on 6 Dec 2026, when the quick level first ran the double-sided DFS write test.
+
+**HFE slots keep the track itself** (bit cells), so they show where a write landed, the gaps, the sector order and the IDs. The sector images above keep only each sector's data: FlashFloppy accepts a DFS write up to 64 bytes out of place, stores data with a bad CRC, and drops sectors with a deleted data mark. FlashFloppy starts a write to an HFE on a multiple of 8 cells (16 µs in these images: a quarter of an FM byte, half an MFM one). It stores whole cells, so pulse timing and precompensation can only be seen on a real drive.
+
+**Rotation.** `write-drain = realtime` and `track-change = realtime` keep the disc turning steadily through writes and steps, as a real one does. Until 6 Dec 2026 both were `instant`, which with `index-suppression = no` added an index pulse after each write and step (`docs/ISSUES.md` no. 4). With `realtime` FlashFloppy can't be read for the time the stick takes plus 10 ms after a write, so it misses the next sector. From 7 Dec 2026 the bench stick has `write-drain = background` (`docs/FLASHFLOPPY_CHANGES.md` section 9), which reads on at once.
 
 FlashFloppy picks a `.img` file's geometry from its exact size (its generic PC table; `host = acorn` has no table of its own for IMG). `.adl` is matched against its ADFS sizes, and `.ssd`/`.dsd` are always presented as 80 cylinders.
 

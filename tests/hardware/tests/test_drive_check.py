@@ -74,7 +74,7 @@ def test_a_real_drive_is_never_moved(monkeypatch, result):
             pass
     names = {c[0] for c in unit.calls}
     assert names == {"set_bus_type", "drive_select", "drive_motor", "read_track",
-                     "drive_deselect", "reset"}
+                     "drive_deselect", "power_on_reset"}
     assert all(c[2] is False for c in unit.calls if c[0] == "drive_motor")
 
 

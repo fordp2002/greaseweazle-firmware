@@ -114,11 +114,12 @@ def test_slicing(gotek, load, image):
                             flags=gl.LFLAG_NO_CACHE | gl.LFLAG_ANY_HEAD, rate=fmt.rate_kbps)
         assert res.nr_good == 0, f"{where}: found sectors with C={cyl + 1}"
 
-        # Side 1 carries H = 1 (Acorn DFS double-sided is only reported).
+        # Side 1 carries H = 1, or the format's own head ID on an HFE (DFS: 0).
+        # FlashFloppy's IDs for a DSD are only reported.
         if head == 1:
             res = t.read(first, nsec)
             heads = {s.h for s in res.sectors}
             print(f"{image.id} {where}: ID fields H = {sorted(heads)}")
-            if fmt.name != "dfs-ds80":
-                assert heads == {1}
+            if fmt.extension != "DSD":
+                assert heads == {1 if fmt.id_head < 0 else fmt.id_head}
     print(f"{image.id}: {revs} index pulses in the partition sweeps")

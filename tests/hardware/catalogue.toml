@@ -17,6 +17,10 @@
 ff_cfg = """
 interface = shugart
 host = acorn
+# Turn steadily, as a real disc does, through writes and steps. The default
+# (instant), with index-suppression = no, adds an index pulse after each.
+write-drain = realtime
+track-change = realtime
 index-suppression = no
 head-settle-ms = 4
 image-on-startup = static
@@ -171,6 +175,82 @@ write_gap1 = 50
 write_gap2 = 22
 write_gap3 = 108
 write_iam = true
+write_skew = 0
+
+[formats.dfs-ss80-hfe]
+description = "Acorn DFS, single-sided, 80 tracks (FM), as an HFE (bit cells)"
+representative = "scratch-dfs-ss80-hfe"   # used by the confidence check
+gw_diskdef = "acorn.dfs.ss80"
+preset = 6
+encoding = "fm"
+rate_kbps = 125
+rpm = 300
+cyls = 80
+heads = 1
+sectors = 10
+sector_size = 256
+first_sector = 0
+extension = "HFE"
+file_layout = "sequential"
+min_firmware = "2.00"
+gotek_diskdef = "dfs.ss80.hfe"
+# Write Track layout (as py8dis and the PC tests write it)
+write_gap4a = 16
+write_gap1 = 0
+write_gap2 = 11
+write_gap3 = 16
+write_iam = false
+write_skew = 3
+
+[formats.dfs-ds80-hfe]
+description = "Acorn DFS, double-sided, 80 tracks (FM), sides interleaved, as an HFE (bit cells)"
+representative = "scratch-dfs-ds80-hfe"   # used by the confidence check
+gw_diskdef = "acorn.dfs.ds80"
+preset = 8
+encoding = "fm"
+rate_kbps = 125
+rpm = 300
+cyls = 80
+heads = 2
+sectors = 10
+sector_size = 256
+first_sector = 0
+extension = "HFE"
+file_layout = "interleaved"
+min_firmware = "2.00"
+gotek_diskdef = "dfs.ds80.hfe"
+id_head = 0              # Acorn DFS: head 0 in the IDs on both sides (gw's h = 0)
+# Write Track layout (as py8dis and the PC tests write it)
+write_gap4a = 16
+write_gap1 = 0
+write_gap2 = 11
+write_gap3 = 16
+write_iam = false
+write_skew = 3
+
+[formats.adfs-l-hfe]
+description = "Acorn ADFS L 640K (MFM DD), as an HFE (bit cells)"
+representative = "scratch-adfs-l-hfe"   # used by the confidence check
+gw_diskdef = "acorn.adfs.640"
+preset = 2
+encoding = "mfm"
+rate_kbps = 250
+rpm = 300
+cyls = 80
+heads = 2
+sectors = 16
+sector_size = 256
+first_sector = 0
+extension = "HFE"
+file_layout = "interleaved"
+min_firmware = "2.01"
+gotek_diskdef = "adfs.l.hfe"
+# Write Track layout (as py8dis and the PC tests write it)
+write_gap4a = 60
+write_gap1 = 0
+write_gap2 = 22
+write_gap3 = 57
+write_iam = false
 write_skew = 0
 
 [[image]]
@@ -4924,3 +5004,33 @@ format = "ibm-1440"
 role = "test"
 sha256 = "7a93d1d4e47f5edd5d0a9f17d57c3417ae135052db9449a67aa374a3b4316d80"
 notes = "FreeDOS 1.4 floppy set."
+
+[[image]]
+slot = 480
+id = "scratch-dfs-ss80-hfe"
+file = "scratch/dfs-ss80.hfe"
+contents = "scratch/dfs-ss80.ssd"
+format = "dfs-ss80-hfe"
+role = "scratch"
+sha256 = "5203d2fda7181aa900836d816998aa107e946aa43a31a10f24a1e4b4f4709944"
+notes = "dfs-ss80.ssd as an HFE, built by tools/make_hfe.py. Write tests use and change it."
+
+[[image]]
+slot = 481
+id = "scratch-dfs-ds80-hfe"
+file = "scratch/dfs-ds80.hfe"
+contents = "scratch/dfs-ds80.dsd"
+format = "dfs-ds80-hfe"
+role = "scratch"
+sha256 = "1ae91f2089bc75e0c0b28ded930b0ecef610afedb8c92c850be814e66282c975"
+notes = "dfs-ds80.dsd as an HFE, built by tools/make_hfe.py. Write tests use and change it."
+
+[[image]]
+slot = 482
+id = "scratch-adfs-l-hfe"
+file = "scratch/adfs-l.hfe"
+contents = "scratch/adfs-l-640k.adl"
+format = "adfs-l-hfe"
+role = "scratch"
+sha256 = "68d9af984ba8625de1b9960eaedc43038b2a143bb06105581a20ec1a59f3ab46"
+notes = "adfs-l-640k.adl as an HFE, built by tools/make_hfe.py. Write tests use and change it."

@@ -254,7 +254,7 @@ class Gotek:
             try:
                 unit.drive_motor(d.unit_id, False)
                 unit.drive_deselect()
-                unit.reset()   # factory delays, and no negative cylinders
+                unit.power_on_reset()   # factory delays, and no negative cylinders
             finally:
                 unit.ser.close()
 
