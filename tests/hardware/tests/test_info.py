@@ -52,5 +52,6 @@ def test_startup_identity(gotek):
     engine = info is not None and bool(info["flags"] & 2)
     assert bool(features & ps.FEAT_FDC) == engine
     assert not features & ~(ps.FEAT_LOGICAL | ps.FEAT_PRESETS | ps.FEAT_FDC
-                            | ps.FEAT_PROBE_DRIVE), "unknown feature bits"
+                            | ps.FEAT_PROBE_DRIVE
+                            | ps.FEAT_DETECT_GOTEK), "unknown feature bits"
 

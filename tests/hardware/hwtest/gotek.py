@@ -41,6 +41,7 @@ except ImportError:
         os.environ.get("GW_LOGICAL_PATH", "~/fordp2002/py8dis-p2/py8dis")))
     import gw_logical as gl
 
+from greaseweazle import usb
 from greaseweazle.tools import util
 
 DA_CYL = 254
@@ -56,6 +57,76 @@ class GotekError(Exception):
 
 class WrongImage(GotekError):
     """The loaded image is not what the catalogue says it should be."""
+
+
+class NotAGotek(GotekError):
+    """The drive may be a real one, which must not be stepped as a Gotek is."""
+
+
+# Telling a Gotek from a real drive, with the motor off and the head still. A
+# Gotek (FF.CFG motor-delay = ignore, the default) turns whatever the motor
+# line says, timed by a crystal, with its pulses on an exact grid. Measured on
+# 7 Dec 2026: revolutions within 0.04 us of each other, pulses 0.0006 us from
+# the grid on average.
+CHECK_REVS = 5
+MOTOR_OFF_S = 0.5
+MAX_REV_SPREAD_US = 5.0
+MAX_OFF_GRID_US = 0.025   # as the firmware's Detect Gotek
+MIN_PULSES = 10000
+
+
+def real_drive_signs(flux):
+    """Why `flux`, read with the motor off, may not be a Gotek's; empty if
+    it is one's."""
+    us = 1e6 / flux.sample_freq
+    revs = [t * us for t in flux.index_list[1:]]   # the first is part of one
+    if len(revs) < 2:
+        return ["too few index pulses"]
+    signs = []
+    spread = max(revs) - min(revs)
+    if spread > MAX_REV_SPREAD_US:
+        signs.append(f"its revolutions differ by {spread:.0f} us")
+    gaps = [t * us for t in flux.list if 1.5 < t * us < 20]
+    if len(gaps) < MIN_PULSES:
+        signs.append("too few pulses to judge by")
+    else:
+        off = sum(abs(t - round(t)) for t in gaps) / len(gaps)
+        if off > MAX_OFF_GRID_US:
+            signs.append(f"its pulses are {off:.2f} us out on average")
+    return signs
+
+
+def confirm_gotek(unit, unit_id):
+    """Raise NotAGotek unless the selected drive is certainly a Gotek. Never
+    moves the head or starts the motor."""
+    unit.drive_motor(unit_id, False)
+    time.sleep(MOTOR_OFF_S)
+    try:
+        signs = real_drive_signs(unit.read_track(revs=CHECK_REVS))
+    except usb.CmdError as e:
+        if e.code != usb.Ack.NoIndex:
+            raise
+        signs = ["no index pulses with the motor off"]
+    if signs:
+        raise NotAGotek("this does not look like a Gotek with an image loaded, so it has not "
+                        f"been stepped: {'; '.join(signs)}")
+
+
+CMD_DETECT_GOTEK = 80
+_GOTEK_RESULT = struct.Struct("<BBBBIIIHH")
+
+
+def detect_gotek(unit, unit_id):
+    """The firmware's own check (Greaseweazle Logical 2.06 and later), as a
+    dict. It leaves the motors off."""
+    old = gl._command(unit.ser, CMD_DETECT_GOTEK, bytes([unit_id]), 6.0)
+    try:
+        raw = gl._read_exact(unit.ser, _GOTEK_RESULT.size)
+    finally:
+        unit.ser.timeout = old
+    keys = ("status", "is_gotek", "doubts", "nr_index", "rev_us", "rev_spread_ns", "pulses",
+            "pulse_error_ns", "rsvd")
+    return dict(zip(keys, _GOTEK_RESULT.unpack(raw)))
 
 
 class DAStatus:
@@ -160,7 +231,7 @@ class Gotek:
     @contextlib.contextmanager
     def open(cls, device=None, drive="1", da_negative_steps=0, fast_steps=True):
         """Open the Greaseweazle (logical mode protocol 2 required), select
-        the drive, start the motor, and choose the quickest Direct Access
+        the drive, make sure it is a Gotek, start the motor, and choose the quickest Direct Access
         route the bench supports (see choose_route)."""
         unit = util.usb_open(device)
         unit.ser.timeout = SERIAL_TIMEOUT_S
@@ -170,10 +241,11 @@ class Gotek:
             raise GotekError("No Greaseweazle Logical protocol 2 on this device")
         d = util.Drive()(drive)
         unit.set_bus_type(d.bus.value)
-        unit.drive_select(d.unit_id)
-        unit.drive_motor(d.unit_id, True)
         g = cls(unit, info, d)
         try:
+            unit.drive_select(d.unit_id)
+            confirm_gotek(unit, d.unit_id)
+            unit.drive_motor(d.unit_id, True)
             if fast_steps:
                 g.set_step_delay(FAST_STEP_US)
             g.choose_route(da_negative_steps)
