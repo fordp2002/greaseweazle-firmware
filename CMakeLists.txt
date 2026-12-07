@@ -45,6 +45,8 @@ set(CMAKE_C_EXTENSIONS ON)
 pico_sdk_init()
 
 # Firmware version, taken from the top-level Makefile.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             ${CMAKE_CURRENT_LIST_DIR}/Makefile)
 file(STRINGS ${CMAKE_CURRENT_LIST_DIR}/Makefile _fw_ver
      REGEX "^export FW_M(AJOR|INOR) := ")
 foreach(_line ${_fw_ver})
