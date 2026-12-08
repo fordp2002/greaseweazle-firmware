@@ -154,7 +154,7 @@ struct FDC_PACKED fdc_info
 };
 
 #define FDC_INFO_ENGINE_OK	(1u << 1)
-#define FDC_ENGINE_VERSION	0x0200	/* 2.0: preset commands 82, 83 */
+#define FDC_ENGINE_VERSION	0x0201	/* 2.1: MFM in preset commands 82, 83 */
 
 /* Jobs. */
 #define FDC_OP_READ			1

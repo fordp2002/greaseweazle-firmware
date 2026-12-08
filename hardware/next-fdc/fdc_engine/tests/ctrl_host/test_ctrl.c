@@ -2,16 +2,17 @@
  * test_ctrl.c
  *
  * PC test of fdc_ctrl.c, the FDC mode commands' controller, against a
- * model disc: one FM track of 50,000 cells (250k cells/s, 200 ms a turn)
- * with an index pulse in its first 4 ms. The model stands in for
- * fdc_hal.c and the fdc_plat_*() hooks:
+ * model disc: one track, FM or MFM, with an index pulse in its first 4 ms.
+ * Every test runs on each of formats[]: FM, MFM double density and MFM high
+ * density at 300 and 360 rpm. The model stands in for fdc_hal.c and the
+ * fdc_plat_*() hooks:
  *
  *   - time only moves when the controller polls (a read, an index poll,
  *     a full write FIFO), as the real-time core's loop does;
  *   - the read side timestamps each flux reversal at 50 MHz, with
  *     jitter and an optional speed error;
  *   - the write side takes 16-cell words, clock cell first, into a
- *     4-word FIFO and lays one cell on the disc per 4 us; running dry
+ *     4-word FIFO and lays them on the disc a cell at a time; running dry
  *     is an underrun.
  *
  * It formats the track with Write Track FDC, reads it back with Read
@@ -34,18 +35,52 @@
 #include "fdc_job.h"
 #include "fdc_write.h"
 
-#define REV_CELLS		50000u
-#define CELL_NS		4000u
-#define INDEX_CELLS	1000u
+#define MAX_REV_CELLS	200000u
+#define INDEX_NS		4000000u
 #define TICK_HZ		50000000u
 
-#define NR_SEC			10
-#define SEC_SIZE		256
+#define MAX_SEC		18
+#define MAX_SIZE		512
 #define CYL				5
+
+typedef struct format format_t;
+
+struct format
+{
+	const char *name;
+	uint8_t lenc;
+	uint16_t kbps;
+	uint32_t cell_ns;
+	uint32_t rev_cells;
+	uint8_t nr;
+	uint8_t size_code;
+	uint8_t first_r;
+	uint8_t gap4a;
+	uint8_t gap1;
+	uint8_t gap3;
+};
+
+static const format_t formats[] =
+{
+	{"DFS, FM 125", FDC_LENC_FM, 125, 4000, 50000, 10, 1, 0, 16, 11, 21},
+	{"ADFS L, MFM 250", FDC_LENC_MFM, 250, 2000, 100000, 16, 1, 0, 60, 50, 57},
+	{"PC 720K, MFM 250", FDC_LENC_MFM, 250, 2000, 100000, 9, 2, 1, 80, 50, 84},
+	{"PC 1.2M, MFM 500, 360 rpm", FDC_LENC_MFM, 500, 1000, 166667, 15, 2, 1, 80, 50, 84},
+	{"PC 1.44M, MFM 500", FDC_LENC_MFM, 500, 1000, 200000, 18, 2, 1, 80, 50, 84},
+};
+
+static const format_t *f = &formats[0];
+
+#define REV_CELLS		(f->rev_cells)
+#define CELL_NS		(f->cell_ns)
+#define INDEX_CELLS	(INDEX_NS / f->cell_ns)
+#define NR_SEC			((int)f->nr)
+#define SEC_SIZE		(128 << f->size_code)
+#define IS_MFM			(f->lenc == FDC_LENC_MFM)
 
 /* --- The model disc ---------------------------------------------------- */
 
-static uint8_t disc[REV_CELLS];
+static uint8_t disc[MAX_REV_CELLS];
 static uint64_t now_ns;
 static uint64_t cells_done;		/* disc cells passed since the start */
 static double speed = 1.0;			/* > 1: the disc turns fast */
@@ -169,7 +204,7 @@ int fdc_hal_read(fdc_hal_t *h, uint32_t *iv, int max)
 	int n = 0;
 	int i = 0;
 
-	advance(16000);
+	advance(4 * CELL_NS);
 	while ((i < rx_n) && (n < max))
 	{
 		uint64_t ts = rx[i++];
@@ -189,9 +224,9 @@ int fdc_hal_read(fdc_hal_t *h, uint32_t *iv, int max)
 void fdc_hal_write_rate(fdc_hal_t *h, uint32_t rate)
 {
 	(void)h;
-	if (rate != 125000u)
+	if (rate != f->kbps * 1000u)
 	{
-		fprintf(stderr, "model is FM 125 kbit/s only (asked %u)\n", rate);
+		fprintf(stderr, "the model disc is %u kbit/s (asked %u)\n", f->kbps, rate);
 		exit(2);
 	}
 }
@@ -264,7 +299,7 @@ void fdc_plat_write_pins(bool fdc)
 /* --- Test helpers ------------------------------------------------------ */
 
 static uint8_t buf[64 * 1024];
-static uint8_t image[NR_SEC][SEC_SIZE];
+static uint8_t image[MAX_SEC][MAX_SIZE];
 static int failures;
 
 #define CHECK(cond, ...) \
@@ -295,16 +330,18 @@ static void run(uint8_t op)
 	CHECK(!writing, "WGATE left on");
 }
 
+/* 'first' is a position on the track, from 0, here and below. */
 static void fill_req(uint8_t first, uint8_t nr, uint8_t flags)
 {
 	memset(&fdc_job.req, 0, sizeof(fdc_job.req));
-	fdc_job.req.encoding = FDC_LENC_FM;
+	fdc_job.req.encoding = f->lenc;
+	fdc_job.req.rate_kbps = f->kbps;
 	fdc_job.req.flags = flags;
 	fdc_job.req.cyl_id = CYL;
 	fdc_job.req.head_id = 0;
-	fdc_job.req.first_sector = first;
+	fdc_job.req.first_sector = (uint8_t)(f->first_r + first);
 	fdc_job.req.nr_sectors = nr;
-	fdc_job.req.size_code = 1;
+	fdc_job.req.size_code = f->size_code;
 }
 
 static void format(uint8_t size_code, int nr, uint8_t flags, uint8_t deleted_sector)
@@ -316,27 +353,28 @@ static void format(uint8_t size_code, int nr, uint8_t flags, uint8_t deleted_sec
 	int s;
 
 	memset(t, 0, sizeof(*t));
-	t->encoding = FDC_LENC_FM;
+	t->encoding = f->lenc;
+	t->rate_kbps = f->kbps;
 	t->flags = flags;
 	t->nr_sectors = (uint8_t)nr;
 	t->size_code = size_code;
-	t->gap4a = 16;
-	t->gap1 = 11;
-	t->gap2 = 11;
-	t->gap3 = 21;
-	t->gap_byte = 0xff;
+	t->gap4a = f->gap4a;
+	t->gap1 = f->gap1;
+	t->gap2 = IS_MFM ? 22 : 11;
+	t->gap3 = f->gap3;
+	t->gap_byte = IS_MFM ? 0x4e : 0xff;
 	for (s = 0; s < nr; s++)
 	{
 		memset(&h[s], 0, sizeof(h[s]));
 		h[s].c = CYL;
 		h[s].h = 0;
-		h[s].r = (uint8_t)s;
+		h[s].r = (uint8_t)(f->first_r + s);
 		h[s].n = size_code;
 		h[s].flags = (s == deleted_sector) ? FDC_WSEC_DELETED : 0;
-		memcpy(d + (uint32_t)s * size, image[s % NR_SEC], (size < SEC_SIZE) ? size : SEC_SIZE);
-		if (size > SEC_SIZE)
+		memcpy(d + (uint32_t)s * size, image[s % NR_SEC], (size < (uint32_t)SEC_SIZE) ? size : (uint32_t)SEC_SIZE);
+		if (size > (uint32_t)SEC_SIZE)
 		{
-			memset(d + (uint32_t)s * size + SEC_SIZE, 0xe5, size - SEC_SIZE);
+			memset(d + (uint32_t)s * size + SEC_SIZE, 0xe5, size - (uint32_t)SEC_SIZE);
 		}
 	}
 	run(FDC_OP_WRITE_TRACK);
@@ -347,7 +385,7 @@ static struct fdc_result *read_all(uint8_t first, uint8_t nr, uint8_t max_revs)
 	fill_req(first, nr, 0);
 	fdc_job.req.max_revs = max_revs;
 	run(FDC_OP_READ);
-	CHECK(fdc_job.reply_len == fdc_read_reply_len(nr, 1), "reply length %u", fdc_job.reply_len);
+	CHECK(fdc_job.reply_len == fdc_read_reply_len(nr, f->size_code), "reply length %u", fdc_job.reply_len);
 	return (struct fdc_result *)buf;
 }
 
@@ -358,13 +396,13 @@ static struct fdc_sector *entry(int k)
 
 static uint8_t *sector_data(int nr, int k)
 {
-	return buf + sizeof(struct fdc_result) + (size_t)nr * sizeof(struct fdc_sector) + (size_t)k * SEC_SIZE;
+	return buf + sizeof(struct fdc_result) + (size_t)nr * sizeof(struct fdc_sector) + (size_t)k * (size_t)SEC_SIZE;
 }
 
-/* Find the FM address marks on the disc (each as its 16 cells, clock C7)
- * and check the layout Write Sector FDC must keep: one data mark per ID
- * mark, 24 bytes on from it (ID mark, CHRN, CRC, 11 gap bytes, 6 sync
- * bytes), give or take the controller's latency. */
+/* Find the address marks on the disc and check the layout Write Sector FDC
+ * must keep: one data mark per ID mark, a fixed distance on from it, give
+ * or take the controller's latency. FM: 24 bytes (ID mark, CHRN, CRC, 11
+ * gap bytes, 6 sync bytes). MFM: 44 (A1 A1 A1 FE, CHRN, CRC, 22, 12). */
 static bool cells_at(uint32_t pos, uint16_t cells)
 {
 	int i;
@@ -379,11 +417,31 @@ static bool cells_at(uint32_t pos, uint16_t cells)
 	return true;
 }
 
+/* An address mark, from its first cell: FM the mark with clock C7, MFM
+ * A1 A1 A1 and the mark byte. */
+static bool mark_at(uint32_t pos, uint8_t mark)
+{
+	fdc_wr_t e;
+	int i;
+
+	if (!IS_MFM)
+	{
+		return cells_at(pos, fdc_fm_cells(mark, 0xc7));
+	}
+	fdc_wr_init(&e, FDC_MFM);
+	for (i = 0; i < 3; i++)
+	{
+		if (!cells_at(pos + (uint32_t)i * 16, fdc_wr_mark(&e, 0xa1)))
+		{
+			return false;
+		}
+	}
+	return cells_at(pos + 48, fdc_wr_byte(&e, mark));
+}
+
 static void check_layout(int nr)
 {
-	uint16_t idam = fdc_fm_cells(0xfe, 0xc7);
-	uint16_t dam = fdc_fm_cells(0xfb, 0xc7);
-	uint16_t ddam = fdc_fm_cells(0xf8, 0xc7);
+	int normal = IS_MFM ? 44 : 24;
 	int ids = 0;
 	int dams = 0;
 	int bad = 0;
@@ -394,12 +452,12 @@ static void check_layout(int nr)
 
 	for (pos = 0; pos < REV_CELLS; pos++)
 	{
-		if (cells_at(pos, idam))
+		if (mark_at(pos, 0xfe))
 		{
 			ids++;
 			last_id = (int)pos;
 		}
-		else if (cells_at(pos, dam) || cells_at(pos, ddam))
+		else if (mark_at(pos, 0xfb) || mark_at(pos, 0xf8))
 		{
 			int d = (int)pos - last_id;
 
@@ -421,7 +479,7 @@ static void check_layout(int nr)
 	}
 	printf("  layout: %d ID marks, %d data marks, ID to data %.2f-%.2f bytes\n", ids, dams, lo / 16.0, hi / 16.0);
 	CHECK((ids == nr) && (dams == nr) && (bad == 0), "%d ID marks, %d data marks", ids, dams);
-	CHECK((lo >= 24 * 16) && (hi <= 27 * 16), "ID to data mark %d-%d cells", lo, hi);
+	CHECK((lo >= normal * 16) && (hi <= (normal + 3) * 16), "ID to data mark %d-%d cells", lo, hi);
 }
 
 /* Read the whole track and compare it with image[]; want[k] is the status
@@ -441,8 +499,8 @@ static void check_track(const char *what, const uint8_t *want)
 		uint8_t s = want ? want[k] : FDC_LSEC_OK;
 
 		CHECK(e->status == s, "sector %d status %u, want %u", k, e->status, s);
-		CHECK((e->c == CYL) && (e->h == 0) && (e->r == k) && (e->n == 1), "sector %d ID %u/%u/%u/%u", k, e->c, e->h, e->r, e->n);
-		CHECK(memcmp(sector_data(NR_SEC, k), image[k], SEC_SIZE) == 0, "sector %d data differs", k);
+		CHECK((e->c == CYL) && (e->h == 0) && (e->r == f->first_r + k) && (e->n == f->size_code), "sector %d ID %u/%u/%u/%u", k, e->c, e->h, e->r, e->n);
+		CHECK(memcmp(sector_data(NR_SEC, k), image[k], (size_t)SEC_SIZE) == 0, "sector %d data differs", k);
 	}
 }
 
@@ -463,7 +521,7 @@ static void write_sectors(uint8_t first, uint8_t nr, uint8_t flags)
 	fill_req(first, nr, flags);
 	for (k = 0; k < nr; k++)
 	{
-		memcpy(buf + (size_t)k * SEC_SIZE, image[first + k], SEC_SIZE);
+		memcpy(buf + (size_t)k * (size_t)SEC_SIZE, image[first + k], (size_t)SEC_SIZE);
 	}
 	run(FDC_OP_WRITE_SECTOR);
 	CHECK(fdc_job.reply_len == fdc_wsec_reply_len(nr), "reply length %u", fdc_job.reply_len);
@@ -493,12 +551,12 @@ static void test_format_and_read(void)
 	{
 		new_data(k, (uint8_t)(k * 31));
 	}
-	format(1, NR_SEC, 0, 0xff);
+	format(f->size_code, NR_SEC, 0, 0xff);
 	printf("  format: status %u, %u bytes, index %u us\n", t->status, t->track_bytes, t->index_us);
 	CHECK(t->status == FDC_ACK_OKAY, "status %u", t->status);
 	CHECK(fdc_job.reply_len == sizeof(*t), "reply length %u", fdc_job.reply_len);
-	CHECK((t->track_bytes > 3000) && (t->track_bytes < 3125), "track bytes %u", t->track_bytes);
-	CHECK((t->index_us > 199000) && (t->index_us < 201000), "index period %u", t->index_us);
+	CHECK((t->track_bytes > REV_CELLS / 16 * 9 / 10) && (t->track_bytes < REV_CELLS / 16), "track bytes %u", t->track_bytes);
+	CHECK(abs((int)t->index_us - (int)((uint64_t)REV_CELLS * CELL_NS / 1000)) < 1000, "index period %u", t->index_us);
 	check_track("read back", NULL);
 }
 
@@ -510,8 +568,8 @@ static void test_read_sector_subset(void)
 	r = read_all(4, 3, 0);
 	CHECK((r->status == FDC_ACK_OKAY) && (r->nr_good == 3), "status %u good %u", r->status, r->nr_good);
 	CHECK(r->revs_used <= 2, "revs %u", r->revs_used);
-	CHECK(memcmp(sector_data(3, 0), image[4], SEC_SIZE) == 0, "sector 4 data");
-	CHECK(memcmp(sector_data(3, 2), image[6], SEC_SIZE) == 0, "sector 6 data");
+	CHECK(memcmp(sector_data(3, 0), image[4], (size_t)SEC_SIZE) == 0, "sector 4 data");
+	CHECK(memcmp(sector_data(3, 2), image[6], (size_t)SEC_SIZE) == 0, "sector 6 data");
 }
 
 static void test_write_sector(void)
@@ -525,12 +583,12 @@ static void test_write_sector(void)
 	printf("  write: status %u, %u good, %u revs\n", r->status, r->nr_good, r->revs_used);
 	CHECK((r->status == FDC_ACK_OKAY) && (r->nr_good == 2), "status %u good %u", r->status, r->nr_good);
 	CHECK((entry(0)->status == FDC_LSEC_OK) && (entry(1)->status == FDC_LSEC_OK), "entries %u %u", entry(0)->status, entry(1)->status);
-	CHECK((entry(0)->r == 3) && (entry(1)->r == 4), "entry IDs");
+	CHECK((entry(0)->r == f->first_r + 3) && (entry(1)->r == f->first_r + 4), "entry IDs");
 	check_track("read back", NULL);
 
-	printf("Write Sector FDC, sector 9, no verify\n");
-	new_data(9, 0x77);
-	write_sectors(9, 1, 0);
+	printf("Write Sector FDC, the last sector, no verify\n");
+	new_data(NR_SEC - 1, 0x77);
+	write_sectors((uint8_t)(NR_SEC - 1), 1, 0);
 	CHECK((r->status == FDC_ACK_OKAY) && (r->nr_good == 1), "status %u good %u", r->status, r->nr_good);
 	check_track("read back", NULL);
 }
@@ -581,7 +639,7 @@ static void test_index_after_write(void)
 static void test_write_deleted(void)
 {
 	struct fdc_result *r = (struct fdc_result *)buf;
-	uint8_t want[NR_SEC];
+	uint8_t want[MAX_SEC];
 
 	printf("Write Sector FDC, sector 7, deleted data mark, verify\n");
 	new_data(7, 0x11);
@@ -600,9 +658,9 @@ static void test_write_deleted(void)
 
 static void test_speed_and_jitter(void)
 {
-	printf("Read Track FDC, disc 2%% fast, +/-12 tick jitter\n");
+	printf("Read Track FDC, disc 2%% fast, +/-6%% of a cell jitter\n");
 	speed = 1.02;
-	jitter = 12;
+	jitter = (int)(12 * CELL_NS / 4000);
 	check_track("read", NULL);
 	printf("Write Sector FDC on the fast disc, sector 0, verify\n");
 	new_data(0, 0x99);
@@ -627,7 +685,7 @@ static void test_not_found(void)
 	printf("Write Sector FDC, sector 20 (not on the track)\n");
 	fill_req(20, 1, 0);
 	fdc_job.req.max_revs = 2;
-	memset(buf, 0, SEC_SIZE);
+	memset(buf, 0, (size_t)SEC_SIZE);
 	run(FDC_OP_WRITE_SECTOR);
 	CHECK((w->nr_good == 0) && (entry(0)->status == FDC_LSEC_NOT_FOUND), "good %u entry %u", w->nr_good, entry(0)->status);
 	check_track("track unchanged", NULL);
@@ -637,19 +695,19 @@ static void test_too_long(void)
 {
 	struct fdc_track_result *t = (struct fdc_track_result *)buf;
 
-	printf("Write Track FDC, 10 x 512 bytes (too long for FM)\n");
-	format(2, NR_SEC, 0, 0xff);
+	printf("Write Track FDC, sectors twice the size (too long)\n");
+	format((uint8_t)(f->size_code + 1), NR_SEC, 0, 0xff);
 	printf("  status %u, %u bytes\n", t->status, t->track_bytes);
 	CHECK(t->status == FDC_ACK_TRACK_TOO_LONG, "status %u", t->status);
 }
 
 static void test_iam_and_deleted_format(void)
 {
-	uint8_t want[NR_SEC];
+	uint8_t want[MAX_SEC];
 	struct fdc_track_result *t = (struct fdc_track_result *)buf;
 
 	printf("Write Track FDC with an IAM and sector 2 deleted\n");
-	format(1, NR_SEC, FDC_WFLAG_IAM, 2);
+	format(f->size_code, NR_SEC, FDC_WFLAG_IAM, 2);
 	CHECK(t->status == FDC_ACK_OKAY, "status %u", t->status);
 	memset(want, FDC_LSEC_OK, sizeof(want));
 	want[2] = FDC_LSEC_DELETED;
@@ -671,7 +729,7 @@ static void test_blank_and_no_index(void)
 	index_on = false;
 	r = read_all(0, NR_SEC, 0);
 	CHECK(r->status == FDC_ACK_NO_INDEX, "read status %u", r->status);
-	format(1, NR_SEC, 0, 0xff);
+	format(f->size_code, NR_SEC, 0, 0xff);
 	CHECK(t->status == FDC_ACK_NO_INDEX, "write track status %u", t->status);
 	fill_req(0, 1, 0);
 	run(FDC_OP_WRITE_SECTOR);
@@ -685,20 +743,28 @@ int main(void)
 	static fdc_hal_t hal;
 
 	srand(1);
-	reset_model();
 	fdc_ctrl_init(&hal, &hal, TICK_HZ);
-	test_format_and_read();
-	test_read_sector_subset();
-	test_write_sector();
-	test_index_glitches();
-	test_index_after_write();
-	test_write_deleted();
-	test_speed_and_jitter();
-	test_not_found();
-	test_too_long();
-	test_iam_and_deleted_format();
-	test_blank_and_no_index();
-	printf("Model time %.1f s; unlocks %u, overruns %u\n", (double)now_ns / 1e9, fdc_job.unlocks, fdc_job.overruns);
+	for (f = formats; f < formats + sizeof(formats) / sizeof(formats[0]); f++)
+	{
+		printf("=== %s\n", f->name);
+		/* Cells are counted from time 0, so each format starts there. */
+		now_ns = 0;
+		cells_done = 0;
+		reset_model();
+		test_format_and_read();
+		test_read_sector_subset();
+		test_write_sector();
+		test_index_glitches();
+		test_index_after_write();
+		test_write_deleted();
+		test_speed_and_jitter();
+		test_not_found();
+		test_too_long();
+		test_iam_and_deleted_format();
+		test_blank_and_no_index();
+		printf("Model time %.1f s\n", (double)now_ns / 1e9);
+	}
+	printf("Unlocks %u, overruns %u\n", fdc_job.unlocks, fdc_job.overruns);
 	if (failures)
 	{
 		printf("%d FAILURES\n", failures);

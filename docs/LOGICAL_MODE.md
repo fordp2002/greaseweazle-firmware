@@ -20,6 +20,7 @@ This fork of the Greaseweazle firmware (`fordp2002/greaseweazle-firmware`) adds 
 | 2.03 | `logical-v2-mfm` | 2 | As 2.02. Reads and writes end with `ACK_NO_INDEX` if the index pulses stop part-way (2.02 and earlier could hang); `CMD_SET_PARAMS` index `0x40` allows seeks below cylinder 0, for emulators only |
 | 2.05 | `gw-next` | 2 | As 2.03, with the RP2350 port, the preset and FDC commands, and the `GL` tag at start-up |
 | 2.06 | `gw-next` | 2 | As 2.05, with Detect Gotek (80) |
+| 2.07 | `gw-next` | 2 | As 2.06, with MFM up to 500 kbit/s in Read Sectors FDC (82) and Write Sectors FDC (83). Protocol unchanged |
 
 Protocol 2 replaces the four encoding-specific READ FM/MFM commands of the earlier fork versions (0.1, 0.2). Commands 64–67 now mean Read Track, Read Sector, Write Track and Write Sector, with the encoding as a parameter.
 
