@@ -200,7 +200,6 @@ def test_write_sectors(fw, load, image):
     fmt = image.format
     seed = os.urandom(4).hex()
     expected = bytearray(state.expected(image))
-    diskdef = fmt.flux_diskdef()
     last = fmt.heads - 1
     tracks = sorted({(1, 0), (fmt.cyls // 2, last), (fmt.cyls - 2, last)})
     for cyl, head in tracks:
@@ -217,7 +216,7 @@ def test_write_sectors(fw, load, image):
         assert abs(rpm - fmt.rpm) < fmt.rpm * 0.02, f"index says {rpm:.1f} rpm"
         r = _read(fw, fmt, cyl, head, 0, fmt.sectors, ps.PFLAG_NO_CACHE)
         _check(fmt, r, cyl, head, 0, fmt.sectors, data)
-        trk = diskdef.decode_flux(cyl, head, fw.unit.read_track(revs=2))
+        trk = fmt.decode_written(cyl, head, fw.unit.read_track(revs=2))
         assert trk.nr_missing() == 0, f"C{cyl}/H{head}: flux read missing sectors"
         assert bytes(trk.get_img_track())[:fmt.track_size] == data, \
             f"C{cyl}/H{head}: flux read-back differs"
@@ -225,8 +224,17 @@ def test_write_sectors(fw, load, image):
 
 
 # ---- FDC forms: Read Sectors FDC (82), Write Sectors FDC (83) ----------------
-# Only with the FDC image (greaseweazle-rp2350[-next]-fdc). FM presets only
-# until the engine's MFM is enabled.
+# Only with the FDC image (greaseweazle-rp2350[-next]-fdc). MFM needs
+# Greaseweazle Logical 2.07: GETINFO_FDC says which encodings each form has.
+
+ENCODING_BIT = {"fm": 1 << 0, "mfm": 1 << 1}
+
+
+def _need(gotek, fmt, form):
+    """Skip unless the FDC form ("read" or "write_sector") has the encoding."""
+    if not ps.fdc_info(gotek.unit)[f"{form}_encodings"] & ENCODING_BIT[fmt.encoding]:
+        pytest.skip(f"no {fmt.encoding.upper()} in this firmware's FDC form")
+
 
 @pytest.fixture
 def fdc(fw):
@@ -260,7 +268,6 @@ def test_fdc_refusals(fdc):
     cases = [
         ("unknown preset", R, dict(preset=9999, count=10), ps.ACK_BAD_PRESET),
         ("past the end", R, dict(preset=6, first=9, count=2), gl.ACK_BAD_LOGICAL_ARGS),
-        ("MFM (not yet)", R, dict(preset=2, count=16), gl.ACK_NOT_IMPLEMENTED),
         ("read, deleted", R, dict(preset=6, count=10, flags=ps.PFLAG_DELETED), ps.ACK_NOT_SUPPORTED),
         ("read, verify", R, dict(preset=6, count=10, flags=ps.PFLAG_VERIFY), ps.ACK_NOT_SUPPORTED),
         ("write, no cache", W, dict(preset=6, count=1, flags=ps.PFLAG_NO_CACHE), ps.ACK_NOT_SUPPORTED),
@@ -268,7 +275,12 @@ def test_fdc_refusals(fdc):
         ("write, count 0", W, dict(preset=6, count=0), gl.ACK_BAD_LOGICAL_ARGS),
         ("Format Track FDC", ps.CMD_FORMAT_TRACK + ps.FDC_OFFSET, dict(preset=6, count=10),
          gl.ACK_NOT_IMPLEMENTED),
+        ("read, mixed sector sizes", R, dict(preset=39, count=6), gl.ACK_NOT_IMPLEMENTED),
     ]
+    info = ps.fdc_info(u)
+    for name, cmd, form in [("read, MFM", R, "read"), ("write, MFM", W, "write_sector")]:
+        if not info[f"{form}_encodings"] & ENCODING_BIT["mfm"]:
+            cases.append((name, cmd, dict(preset=2, count=16), gl.ACK_NOT_IMPLEMENTED))
     wrong = []
     for name, cmd, kw, want in cases:
         got = ps.refused(u, cmd, **kw)
@@ -278,20 +290,17 @@ def test_fdc_refusals(fdc):
     assert not wrong, wrong
 
 
-FM_READ = levelled(images(role="test", fmt="dfs-ss80") + images(role="test", fmt="dfs-ds80")
-                   + images(role="scratch", fmt="dfs-ss80")
-                   + images(role="scratch", fmt="dfs-ds80")
-                   + images(role="scratch", fmt="dfs-ss80-hfe")
-                   + images(role="scratch", fmt="dfs-ds80-hfe"), first="confidence")
-
-
-@pytest.mark.parametrize("image", FM_READ)
+@pytest.mark.parametrize("image", READ)
 def test_fdc_read_matches_logical(fdc, load, image):
     """Read Sectors FDC and logical Read Sectors (no cache) agree, and both
-    match the image, for whole tracks and partial ranges."""
+    match the image, for whole tracks and partial ranges. The engine must
+    keep up: no flux lost (overruns)."""
+    _need(fdc, image.format, "read")
     load(image)
     fmt, expected = image.format, state.expected(image)
     n = fmt.sectors
+    overruns = ps.fdc_info(fdc.unit)["overruns"]
+    slowest = 0
     for cyl, head in fdc.sample_tracks(fmt):
         fdc.unit.seek(cyl, head)
         for first, count in [(0, n), (2, 5), (n - 1, 1)]:
@@ -302,9 +311,12 @@ def test_fdc_read_matches_logical(fdc, load, image):
             fd = ps.read_sectors(fdc.unit, fmt.preset, cyl, head, first, count,
                                  fmt.sector_size, flags=flags, fdc=True)
             assert fd.nr_cached == 0
+            slowest = max(slowest, fd.elapsed_us)
             _same(fmt, lg_, fd, where)
             _check(fmt, fd, cyl, head, first, count,
                    _want(fmt, expected, cyl, head, first, count))
+    print(f"{image.id}: slowest FDC read {slowest / 1000:.0f} ms")
+    assert ps.fdc_info(fdc.unit)["overruns"] == overruns, "the engine lost flux"
 
 
 @pytest.mark.quick
@@ -320,33 +332,24 @@ def test_fdc_side1_strict_head(fdc, load, image):
     assert all(s.data == ps.missing_block(fmt.sector_size) for s in r.sectors)
 
 
-FDC_WRITTEN = [pytest.param(*p.values, id=p.id,
-                            marks=(pytest.mark.confidence if p.id == "scratch-dfs-ss80"
-                                   else pytest.mark.quick))
-               for p in images(role="scratch", fmt="dfs-ss80")
-               + images(role="scratch", fmt="dfs-ds80")
-               + images(role="scratch", fmt="dfs-ss80-hfe")
-               + images(role="scratch", fmt="dfs-ds80-hfe")]
-
-
 @pytest.mark.writes
-@pytest.mark.parametrize("image", FDC_WRITTEN)
+@pytest.mark.parametrize("image", WRITTEN)
 def test_fdc_write_sectors(fdc, load, image):
     """Write Sectors FDC: single sectors, a run from mid-track, the whole
     track, and with verify. After each, only the sectors written have
     changed (read with logical Read Sectors and as stock flux)."""
     assert image.role == "scratch"
+    _need(fdc, image.format, "write_sector")
     load(image)
     fmt = image.format
     n, ss = fmt.sectors, fmt.sector_size
     seed = os.urandom(4).hex()
     expected = bytearray(state.expected(image))
-    diskdef = fmt.flux_diskdef()
     last = fmt.heads - 1
     plan = [((3, 0), [(4, 1, 0)]),                         # one sector
             ((fmt.cyls // 2, last), [(3, 4, 0), (0, 1, 0)]),  # a run, then sector 0
             ((fmt.cyls - 3, last), [(0, n, ps.PFLAG_VERIFY)]),  # whole track, verify
-            ((11, 0), [(9, 1, ps.PFLAG_VERIFY), (5, 3, 0)])]
+            ((11, 0), [(n - 1, 1, ps.PFLAG_VERIFY), (5, 3, 0)])]
     for (cyl, head), writes in plan:
         fdc.unit.seek(cyl, head)
         off = fmt.track_offset(cyl, head)
@@ -363,7 +366,7 @@ def test_fdc_write_sectors(fdc, load, image):
         whole = bytes(expected[off:off + fmt.track_size])
         r = _read(fdc, fmt, cyl, head, 0, n, ps.PFLAG_NO_CACHE)
         _check(fmt, r, cyl, head, 0, n, whole)
-        trk = diskdef.decode_flux(cyl, head, fdc.unit.read_track(revs=2))
+        trk = fmt.decode_written(cyl, head, fdc.unit.read_track(revs=2))
         assert trk.nr_missing() == 0, f"C{cyl}/H{head}: flux read missing sectors"
         assert bytes(trk.get_img_track())[:fmt.track_size] == whole, \
             f"C{cyl}/H{head}: flux read-back differs"
@@ -372,9 +375,11 @@ def test_fdc_write_sectors(fdc, load, image):
 
 @pytest.mark.writes
 @pytest.mark.quick
-@pytest.mark.parametrize("image", images(role="scratch", fmt="dfs-ss80"))
+@pytest.mark.parametrize("image", images(role="scratch"))
 def test_fdc_crossed(fdc, load, image):
     """Write with one form, read with the other."""
+    assert image.role == "scratch"
+    _need(fdc, image.format, "write_sector")
     load(image)
     fmt = image.format
     n, ss = fmt.sectors, fmt.sector_size

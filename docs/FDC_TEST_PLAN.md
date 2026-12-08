@@ -9,12 +9,12 @@
 - **Format Track is deferred.** Discs are formatted with the existing routines: `gw write --format=…`, or logical Write Track (66).
 - **FM first,** then MFM:
   - the logical form already does both;
-  - the FDC engine's MFM is built but not yet enabled (CLAUDE.md open item 3).
+  - the FDC forms do MFM from Greaseweazle Logical 2.07 (8 Dec 2026).
 
 | Command | Logical form | FDC form (+8) |
 |---|---|---|
-| Read Sectors | **74: built and tested (6 Dec 2026)** | **82: built and tested, FM (6 Dec 2026)** |
-| Write Sectors | **75: built and tested (whole track only)** | **83: built and tested, FM, any sectors** |
+| Read Sectors | **74: built and tested (6 Dec 2026)** | **82: built and tested, FM (6 Dec 2026), MFM (8 Dec 2026)** |
+| Write Sectors | **75: built and tested (whole track only)** | **83: built and tested, any sectors, FM (6 Dec 2026), MFM (8 Dec 2026)** |
 | Format Track | 73: deferred | 81: deferred |
 | Get / Find Preset | 76 / 77: deferred | — |
 
@@ -54,7 +54,7 @@ Every result is checked against the image file, or against what the slot holds a
 | Test | Level | Checks |
 |---|---|---|
 | `test_fdc_info` | confidence | `GETINFO_FDC`: engine running, FM read and write, engine version 2.0 |
-| `test_fdc_refusals` | confidence | Bad preset, past the end, MFM (not yet), flags each form refuses, Format Track FDC (not implemented) |
+| `test_fdc_refusals` | confidence | Bad preset, past the end, mixed sector sizes, MFM where `GETINFO_FDC` doesn't offer it, flags each form refuses, Format Track FDC (not implemented) |
 | `test_fdc_read_matches_logical` | confidence (one image each of DFS SS and DS), quick (all FM test and scratch images) | The same request to both forms: identical statuses, IDs, CRCs and data, and both match the image |
 | `test_fdc_side1_strict_head` | quick | As the logical test |
 | `test_fdc_write_sectors` | confidence (DFS SS), quick (DFS DS) | One sector; a run from mid-track then sector 0; the whole track with verify; a sector with verify then a run. After each track, only the sectors written have changed (logical read and stock flux), then the slot is checked |

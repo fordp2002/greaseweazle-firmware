@@ -66,6 +66,17 @@ class Format:
             return codec.get_diskdef(self.gotek_diskdef, cfg)
         return codec.get_diskdef(self.gw_diskdef)
 
+    def decode_written(self, cyl, head, flux):
+        """Decode the flux of a track just written. FlashFloppy gives side 1
+        of a .dsd head 1 in its IDs when it loads the track, but with
+        write-drain = background it plays a whole-track write back as it was
+        written, with head 0, until then. Either will do."""
+        from greaseweazle.codec import codec
+        trk = self.flux_diskdef().decode_flux(cyl, head, flux)
+        if self.extension == "DSD" and trk.nr_missing() == self.sectors:
+            trk = codec.get_diskdef(self.gw_diskdef).decode_flux(cyl, head, flux)
+        return trk
+
     @property
     def track_size(self):
         return self.sectors * self.sector_size

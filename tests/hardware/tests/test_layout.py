@@ -153,10 +153,10 @@ def test_checks_find_bad_whole_tracks(change, problem):
 
 # ---- On the Gotek ---------------------------------------------------------
 
-HFE_DFS = images(role="scratch", fmt="dfs-ss80-hfe") + images(role="scratch", fmt="dfs-ds80-hfe")
 # The Gotek gives no pulses while it stores a write on the stick.
 STORED_S = 0.5
-HFE_ALL = HFE_DFS + images(role="scratch", fmt="adfs-l-hfe")
+HFE_ALL = (images(role="scratch", fmt="dfs-ss80-hfe") + images(role="scratch", fmt="dfs-ds80-hfe")
+           + images(role="scratch", fmt="adfs-l-hfe"))
 
 
 @pytest.fixture
@@ -170,11 +170,14 @@ def fdc(gotek):
 @pytest.mark.hw
 @pytest.mark.writes
 @pytest.mark.quick
-@pytest.mark.parametrize("image", HFE_DFS)
+@pytest.mark.parametrize("image", HFE_ALL)
 def test_sector_write_layout(fdc, load, image):
     """Write Sectors FDC replaces the data fields asked for, where a
     controller puts them, and changes nothing else on the track."""
     assert image.role == "scratch"
+    encoding = 1 << ("fm", "mfm").index(image.format.encoding)
+    if not ps.fdc_info(fdc.unit)["write_sector_encodings"] & encoding:
+        pytest.skip(f"no {image.format.encoding.upper()} in this firmware's Write Sectors FDC")
     load(image)
     fmt = image.format
     n, ss, last = fmt.sectors, fmt.sector_size, fmt.heads - 1
@@ -203,7 +206,7 @@ def test_sector_write_layout(fdc, load, image):
         offsets.extend(after.data_offset_us(s) for s in after.sectors
                        if s.r in written and s.data)
 
-    for cyl, head, first, count in [(2, 0, 0, 1), (2, 0, 9, 1), (2, 0, 4, 1), (2, 0, 4, 1),
+    for cyl, head, first, count in [(2, 0, 0, 1), (2, 0, n - 1, 1), (2, 0, 4, 1), (2, 0, 4, 1),
                                     (41, last, 3, 4), (78, last, 0, n)]:
         fdc.unit.seek(cyl, head)
         write(cyl, head, first, count)

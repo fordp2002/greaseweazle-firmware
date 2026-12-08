@@ -329,7 +329,8 @@ host ◄──USB── reply
 
 - **Read Sectors FDC (82) and Write Sectors FDC (83), FM.** Core 0: `src/floppy_fdc.c` (same preset lookup as the logical forms). Core 1: `src/mcu/rp2350/fdc_core1.c`, the engine on PIO1, with WDATA/WGATE handed over only during a write job.
 - **`GETINFO_FDC` v2:** `api_version` 2, `engine_version` 0x0200, plus `index_glitches`, `index_in_write` and `index_after_write`.
-- **Not yet:** MFM (`ACK_NOT_IMPLEMENTED`), Format Track FDC (81, deferred).
+- **MFM:** from Greaseweazle Logical 2.07 (8 Dec 2026), 200–500 kbit/s. Written without precompensation ⚠ (to be checked on a real drive).
+- **Not yet:** Format Track FDC (81, deferred).
 - **Tests:** the engine's model tests (`ctrl_host`, two new cases); on the Gotek, 16 FDC tests in `tests/hardware/tests/test_presets.py`, and the whole quick level (637) passes with the FDC image loaded. See `FDC_TEST_PLAN.md`.
 
 ## 7a. What carries over from the implemented set

@@ -371,7 +371,7 @@ All numbers are little-endian.
 | 24–27 | `overruns` | Internal overruns (expect 0) |
 | 28–31 | `preset_crc` | CRC-32 of the format list (§5.6) |
 
-The first release handles **FM only** (all three masks = 1). An MFM format in the FDC form is refused with `ACK_NOT_IMPLEMENTED` until MFM is enabled.
+Read Sectors and Write Sectors handle **FM and MFM** (masks = 3) from Greaseweazle Logical 2.07. Versions 2.05 and 2.06 handle FM only (masks = 1) and refuse an MFM format in the FDC form with `ACK_NOT_IMPLEMENTED`. The Format Track mask is 0 until that command is built.
 
 ## 8. Error codes
 
@@ -382,7 +382,7 @@ Codes sent straight after the request. Nothing has been done when you get one of
 | 1 | `ACK_BAD_COMMAND` | Command not known | The board doesn't have this form (FDC form on a non-RP2350 board) |
 | 6 | `ACK_WRPROT` | Disc is write protected | Format Track and Write Sectors only |
 | 15 | `ACK_BAD_LOGICAL_ARGS` | `count` is 0, or `first` + `count` is more than the sectors on the track | Check the count against the format's sectors per track (Get Preset) |
-| 16 | `ACK_NOT_IMPLEMENTED` | Possible, but **not written yet** | e.g. MFM in the FDC form; formats with mixed sector sizes. A later firmware may do it |
+| 16 | `ACK_NOT_IMPLEMENTED` | Possible, but **not written yet** | e.g. Format Track; formats with mixed sector sizes; MFM in the FDC form before 2.07. A later firmware may do it |
 | 20 | `ACK_BAD_PRESET` | No such format number, or retired | Check the number with Find Preset |
 | 21 | `ACK_PRESET_NO_TRACK` | The format has nothing on this cylinder or head | e.g. head 1 of a single-sided format |
 | 22 | `ACK_BAD_SECTOR` | Reserved | Not sent: with `first` a position, an off-track sector is `ACK_BAD_LOGICAL_ARGS` |

@@ -166,3 +166,27 @@ On the Greaseweazle Next with the FDC image, Write Sectors FDC (83) of four cons
 - Check a real drive (after the Gotek work): no extra index pulses expected.
 - With verify, FlashFloppy's sector images don't keep deleted data marks, so Write Sectors FDC with both Deleted and Verify would fail on the Gotek: test that on an HFE slot.
 
+## 5. Write Sectors FDC wrote one sector 2.9 ms late
+
+### 5.1 What happened (8 December 2026, 13:55)
+
+Greaseweazle Next, FDC image 2.07, FlashFloppy `3.44-d5`, quick level, `test_fdc_write_sectors[scratch-dfs-ds80-hfe]`: ten sectors with verify on C77/H1. Sector 7 came back `LSEC_NOT_FOUND`.
+
+On the track, sector 6's new data field was whole, with a good CRC, but started 45.7 bytes (2.9 ms) after its normal place and ran over sector 7's ID. The start of the old field was still there. Sector 6 was reported good. The cells are in `~/fordp2002/gotek-tests/late-write-C77H1-20261208.pkl`.
+
+**Seen once.** About 11,000 further sector writes all succeeded, and the 9,050 that were measured were all in place (`latewrite.py` and `latewrite_seek.py` in `~/fordp2002/gotek-tests`). The next whole quick level passed (739).
+
+### 5.2 Cause: not known
+
+- **Not simply USB devices being plugged in:** that happened during the later clean runs, and the PC logged none around 13:55.
+- **How the engine could do it:** `job_write_sector` counts the gap after an ID in bytes decoded from RDATA. If RDATA pauses, so does the count, and the write starts late. ⚠ Not shown to be what happened.
+
+### 5.3 Proposed ⚠ (awaiting the owner)
+
+- **Never write late:** time the gap as well. If the write's moment has passed, leave the sector pending and try again on the next revolution. Count these in `GETINFO_FDC`.
+- **Verify:** don't accept a data field that starts far from its ID, as a WD1770 would not.
+- **Test:** RDATA pausing after an ID, in `ctrl_host`.
+
+### 5.4 An earlier run the same day
+
+At 13:35, part-way through a quick level, cylinder 40 became unreadable on every image until the session ended. One lost step would explain it: with `da-negative-steps`, FlashFloppy counts the extra step out at track 0, so the two stay a cylinder apart. ⚠ Not proven. USB cables were being changed at the bench around then. Since then, 64,632 steps without a loss.

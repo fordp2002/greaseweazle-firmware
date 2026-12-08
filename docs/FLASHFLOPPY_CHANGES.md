@@ -221,3 +221,13 @@ Measured on what was installed as `3.44-dans3`:
 The jsbeeb save is no faster. The 7.9 s was measured with jsbeeb sending full tracks by Write Track (260 ms each), which avoided the slow path. What holds it up now is, for each track, the write (210 ms) and then the read of the next track (230 ms).
 
 ⚠ `dans2` and `dans3` report the same version through Direct Access (`FF-3.44-dan`), so which one was measured rests on the display. Versions are now at most 8 characters, and the Makefile refuses longer ones. `3.44-d4` is the `dans3` code with a name that fits.
+
+### 9.2 Wrong CRC kept in the buffer (found and fixed 8 December 2026)
+
+**Every `background` build up to `3.44-d4` can give a good sector a data CRC error** that stays until the track is loaded again. The data is right, and so is the file on the stick. HFE images are not affected.
+
+- **Cause:** FlashFloppy starts loading a track wherever the head is. If that is on a sector's CRC, or more than 1024 bytes into its data, the CRC it makes is wrong. Normally that is gone by the next revolution, but `background` kept the first one.
+- **On the Gotek** (`.ssd`, stepping at random times): 6 of 1432 loads. Each had the right data and a CRC of `BF84`, the value FlashFloppy starts from, or that value's second byte. Greaseweazle Logical 2.06 and 2.07 both saw such errors.
+- **Larger sectors are much worse.** In the PC test, 13 of 40 loads of an XDF track and 20 of 40 of a DSK track with 2048-byte sectors were wrong.
+- **Fix:** after one revolution, loading goes on to the end of the sector it began in, so a correct copy replaces the first (`unsure_bc`, `nr_to_load`). The PC test `background_load_from_anywhere` fails without the fix and passes with it.
+- **Build:** `3.44-d5`, in `~/fordp2002/gotek-tests/update-3.44-d5`. On the Gotek since 8 December 2026: no errors in 1656 loads from random positions. Committed as `fbddd7c`.

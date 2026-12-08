@@ -44,7 +44,6 @@ def test_write_track(gotek, load, image):
     fmt = image.format
     seed = os.urandom(4).hex()
     expected = bytearray(state.expected(image))
-    diskdef = fmt.flux_diskdef()
     last = fmt.heads - 1
     tracks = sorted({(0, 0), (0, last), (fmt.cyls // 2, last), (fmt.cyls - 1, last)})
     for cyl, head in tracks:
@@ -63,7 +62,7 @@ def test_write_track(gotek, load, image):
         assert r.nr_cached == 0, "read after Write Track came from the cache"
         assert got == data, f"C{cyl}/H{head}: logical read-back differs"
         flux = gotek.unit.read_track(revs=2)
-        trk = diskdef.decode_flux(cyl, head, flux)
+        trk = fmt.decode_written(cyl, head, flux)
         assert trk.nr_missing() == 0, f"C{cyl}/H{head}: flux read missing sectors"
         assert bytes(trk.get_img_track())[:fmt.track_size] == data, \
             f"C{cyl}/H{head}: flux read-back differs"
