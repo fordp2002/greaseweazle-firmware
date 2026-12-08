@@ -6,6 +6,7 @@
 |---|---|---|---|
 | 1 | A disc (image) change goes unnoticed, and writes go to the wrong disc | 25 Nov 2026, Greaseweazle Logical 2.01 on the V4.1 with FlashFloppy | **Open**: to be revisited |
 | 2 | A logical read or write never finishes if the index pulses stop part-way: the firmware stops answering USB until power-cycled | 25 Nov 2026, Greaseweazle Logical 2.02 on the V4.1 with FlashFloppy | **Fixing** in 2.03 |
+| 3 | Seven track rules (4 presets) are longer than one revolution at their stated rate, so Format Track would end `ACK_TRACK_TOO_LONG` | 26 Nov 2026, on the PC (preset table, while sizing the user-format track check) | **Open**: fix in the generator |
 | 4 | Write Sectors FDC gave up after a few sectors on the Gotek: FlashFloppy gives an index pulse after each sector write, and the engine counted every index pulse as a revolution | 6 Dec 2026, Greaseweazle Next, FDC image 2.05, FlashFloppy 3.44-dan | **Fixed** in the engine (6 Dec 2026) |
 
 ## 1. A disc change goes unnoticed, and writes go to the wrong disc
@@ -111,6 +112,35 @@ If **one or more** pulses arrive and then the pulses stop, with sectors still mi
 - **PC tests:** index pulses stopped part-way through a read and part-way through a write; both must end with `ACK_NO_INDEX`, and the write with WGATE released.
 - **Hardware test suite:** a serial timeout on the Greaseweazle connection, so a silent firmware fails the test instead of hanging it. Also `faulthandler_timeout` in pytest, which prints where a stuck test is waiting.
 - **Still open:** stock (upstream) Greaseweazle flux reads and writes may have similar waits. Check, and report upstream if so.
+
+## 3. Seven preset tracks don't fit one revolution at their stated rate
+
+### 3.1 What was found
+
+On 26 Nov 2026 the planned user-format track-length check (`USER_FORMATS.md` §7, check 7) was run over the whole firmware table on the PC. It counts the encoded bytes from the index pulse to the last data CRC, and compares them with one revolution at the layout's rate and rpm. Seven tracks are too long:
+
+| Preset | Track | Layout | Bytes | One revolution | Over |
+|---|---|---|---|---|---|
+| `luxor.1000.data` | all | MFM 500, 360 rpm, 26 × 256 | 10,474 | 10,416 | 0.6% |
+| `luxor.1000.program` | cyl 0 head 0 | FM 250, 360 rpm, 26 × 128 | 5,289 | 5,208 | 1.6% |
+| `luxor.1000.program` | the rest (2 rules) | MFM 500, 360 rpm, 26 × 256 | 10,474 | 10,416 | 0.6% |
+| `luxor.1000.abcnet` | cyl 0 head 0 | FM 250, 360 rpm, 26 × 128 | 5,289 | 5,208 | 1.6% |
+| `luxor.1000.abcnet` | the rest | MFM 500, 360 rpm, 26 × 256 | 10,474 | 10,416 | 0.6% |
+| `mm1.os9.80dshd_37` | all | MFM 500, 300 rpm, 37 × 256 | 12,662 | 12,500 | 1.3% |
+
+The other 117 presets fit (the 7 rules belong to 4 presets), including the tight ones: Acorn DFS (3,099 of 3,125), Atari 810 (3,220 of 3,250), Ensoniq Mirage (6,215 of 6,250), DMF (12,400 of 12,500) and Atari ST 11-sector (6,424 of 6,525).
+
+### 3.2 Why
+
+The host software (`codec/ibm/ibm.py`, `IBMTrack.from_config`) never refuses a long track. Up to 5% over, it raises the bit clock so that the track fits one revolution, and above that it only warns. Our firmware writes at exactly the layout's `rate_kbps`, so a track over 100% comes back from Write Track or Format Track as `ACK_TRACK_TOO_LONG`. The generator copies the diskdef's nominal rate and so misses the host's quiet speed-up.
+
+### 3.3 Fix (proposed ⚠)
+
+- **In `gen_presets.py`:** do what the host does, but in the table. When a resolved track is longer than one revolution, raise the stored `rate_kbps` until it fits, rounding up (Luxor MFM 500 → 503, Luxor FM 250 → 254, MM/1 500 → 507). The Atari ST 11-sector diskdefs already do exactly this by hand, with `rate = 261`. The decoders' PLL (±15%) reads the result without trouble, as real drives do.
+- **Test:** a generator check that every table track fits one revolution, so this can't come back. The same arithmetic is the firmware's user-format check, so the two can't disagree.
+- **A user format can carry the raised rate** (`rate` in the format file, `rate_kbps` in the definition), and a user format with the same name wins over the firmware one. So it is also a workaround on firmware that still has the old table. **But only once the rate range is widened:** logical mode accepts MFM 200–500 kbit/s (`lg_rates` in `floppy_logical.c`), so 503 and 507 get `ACK_BAD_RATE` today, and the user-format validator (`USER_FORMATS.md` §7, check 5) would refuse them too. FM 254 is inside FM's 100–300 range. Proposed ⚠: MFM up to 525 (500 + 5%, the host's own tolerance, `IBMTrack.from_config`).
+- **No separate speed option is needed.** The firmware can't change the drive's speed; `rpm` only sets how many bytes a revolution holds. The data rate is the only knob, and it is already in every layout, at 1 kbit/s steps (0.2% at 500, 0.8% at 125), fine enough for any squeeze.
+- **Bench:** these formats aren't Acorn ones and none is on the Gotek stick. Optional: make a Luxor image to check that the faster rate reads back.
 
 ## 4. Write Sectors FDC gave up after a few sectors on the Gotek
 

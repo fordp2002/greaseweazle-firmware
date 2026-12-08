@@ -291,7 +291,7 @@ These apply to every phase unless a phase says otherwise.
 | ID | Decision |
 |---|---|
 | P8-D1 | **Host: the Next only** (and its cores), not legacy Spectrums. The Next's HDL drives the expansion bus only for the FDC's own ports, so **minimal address decoding** suffices: A0–A4, A12, A13 (A5–A7 and /M1 also wired for tracing and full decoding later). |
-| P8-D2 | +D: **disc part only** (no ROM, RAM or printer); its memory goes into the Next core HDL. DivMMC port clash (&E3/&EB) fixed by a firmware patch. |
+| P8-D2 | +D: **disc part only** (no ROM, RAM or printer); its memory goes into the Next core HDL. DivMMC port clash (&E3/&EB) fixed by a firmware patch. **Printer: see P8-D30** (future: forwarded, not a parallel port). |
 | P8-D3 | **+3 support is first class**, with a 26-way Amstrad 3" drive header. No connectors for other platforms (they need their own PCBs). Two drives is plenty. |
 | P8-D4 | Who writes the Next and BeebFpga HDL: decided later; maintainers expected to be willing. |
 | P8-D5 | Firmware architecture: PIO0 bus responder with a DMA register-image lookup; core 0 controller model (WD177x or µPD765A) and personality tables; core 1 Phase 6 flux engine and USB; PIO2 bus trace logger into PSRAM. |
@@ -334,6 +334,12 @@ These apply to every phase unless a phase says otherwise.
 | P8-D27 | **LED windows with a cone-shaped cutout** for wider viewing; an **aperture for Dupont jumpers on the SWD header**. |
 | P8-D28 | **Draft 2 (13 Nov):** shells hug the board (2.6 mm front, 2.0 mm back, measured from the 3D model); connectors may stand well proud of the case, and J6 must stand far enough out to reach the edge connector **inside** the Next. |
 | P8-D29 | **On hold (13 Nov):** on a ZX81 RAM pack, **all of the bus connector's plastic stands proud** of the moulding. Draft 2 still has J6's lowest 4.6 mm inside the front shell. No changes until the user has measured RAM packs, the Next's rear opening and the chosen socket. |
+
+### 8.7 Future: +D printer forwarding (planning stage, 6 Dec 2026)
+
+| ID | Decision |
+|---|---|
+| P8-D30 | **The Greaseweazle Next's +D personality forwards the +D printer port's output** instead of providing a parallel port. The bytes the Next writes to the +D printer port go to a real serial printer, or to a virtual one such as Papyrium (rob-smallshire/papyrium, issue #3, which adds a serial transport at the owner's request). **At least four modes** (6 Dec 2026): **(1) Disconnected:** no forwarding; printer output is discarded. **(2) USB CDC:** an extra USB serial port, beside the Greaseweazle's own. **(3) RS232 with XON/XOFF** pacing. **(4) RS232 with DTR pacing on the RX pin:** the jack has only TXD, RXD and ground, so the printer's busy line (its DTR) comes in on the jack's RXD contact, which a printer doesn't otherwise need. **Default for the RS232 modes: 9600 baud, 8N1** (8 data bits, no parity, 1 stop bit), as Papyrium's and most 1980s serial printers' factory settings. Papyrium signals busy on DTR/RTS and XOFF together (busy at 2048 bytes waiting, ready at 512), so modes 3 and 4 both work with it. **Deferred** (6 Dec 2026): the mode at power-up, and how the mode is chosen and kept; and, for mode 2 (a composite USB device with two serial ports), checking that stock `gw` still finds the Greaseweazle's own port. Planning only: nothing built. |
 
 ---
 
