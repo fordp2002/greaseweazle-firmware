@@ -256,9 +256,12 @@ def _same(fmt, a, b, where):
 def test_fdc_info(fdc):
     info = ps.fdc_info(fdc.unit)
     print(info)
-    assert info["api_version"] == 2
+    assert info["api_version"] in (2, 3)
     assert info["read_encodings"] & 1 and info["write_sector_encodings"] & 1
     assert info["engine_version"] >= 0x0200
+    if info["api_version"] >= 3:
+        # 2.08: the never-write-late guard (docs/ISSUES.md no. 5).
+        assert info["engine_version"] >= 0x0202
 
 
 @pytest.mark.confidence
@@ -346,6 +349,7 @@ def test_fdc_write_sectors(fdc, load, image):
     seed = os.urandom(4).hex()
     expected = bytearray(state.expected(image))
     last = fmt.heads - 1
+    ps.fdc_info(fdc.unit)  # clears the engine's counts
     plan = [((3, 0), [(4, 1, 0)]),                         # one sector
             ((fmt.cyls // 2, last), [(3, 4, 0), (0, 1, 0)]),  # a run, then sector 0
             ((fmt.cyls - 3, last), [(0, n, ps.PFLAG_VERIFY)]),  # whole track, verify
@@ -370,6 +374,8 @@ def test_fdc_write_sectors(fdc, load, image):
         assert trk.nr_missing() == 0, f"C{cyl}/H{head}: flux read missing sectors"
         assert bytes(trk.get_img_track())[:fmt.track_size] == whole, \
             f"C{cyl}/H{head}: flux read-back differs"
+    # A held-back write is the guard working, not a failure (ISSUES no. 5).
+    print(f"{image.id}: writes held back (too late) {ps.fdc_info(fdc.unit)['late_writes']}")
     fdc.check(image, bytes(expected))
 
 

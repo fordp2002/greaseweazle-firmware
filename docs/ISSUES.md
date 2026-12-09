@@ -181,7 +181,7 @@ On the track, sector 6's new data field was whole, with a good CRC, but started 
 - **Not simply USB devices being plugged in:** that happened during the later clean runs, and the PC logged none around 13:55.
 - **How the engine could do it:** `job_write_sector` counts the gap after an ID in bytes decoded from RDATA. If RDATA pauses, so does the count, and the write starts late. ⚠ Not shown to be what happened.
 
-### 5.3 Proposed ⚠ (awaiting the owner)
+### 5.3 Proposed (agreed by the owner 9 December 2026; built in 2.08, see 5.5)
 
 - **Never write late:** time the gap as well. If the write's moment has passed, leave the sector pending and try again on the next revolution. Count these in `GETINFO_FDC`.
 - **Verify:** don't accept a data field that starts far from its ID, as a WD1770 would not.
@@ -190,3 +190,12 @@ On the track, sector 6's new data field was whole, with a good CRC, but started 
 ### 5.4 An earlier run the same day
 
 At 13:35, part-way through a quick level, cylinder 40 became unreadable on every image until the session ended. One lost step would explain it: with `da-negative-steps`, FlashFloppy counts the extra step out at track 0, so the two stay a cylinder apart. ⚠ Not proven. USB cables were being changed at the bench around then. Since then, 64,632 steps without a loss.
+
+### 5.5 The guard: Greaseweazle Logical 2.08 (9 December 2026, `../gw-next`)
+
+- **Never write late** (`fdc_ctrl.c`): when a wanted ID passes, Write Sector notes the time. WGATE must go on within the gap plus 4 bytes (FM 11 + 4, MFM 22 + 4, timed from the PLL's cell). The check comes just before the first word is queued, so nothing reaches the head when it fails. A held-back sector stays pending and is written when its ID next comes round. A wanted ID with no bytes after it until the deadline (RDATA paused) is dropped the same way. Normal writes in the PC model start 0 to 0.31 bytes after the gap.
+- **How verify passed the late field** (`fdc_sector.c`): a data field cut short by a new mark left its ID waiting, so the late field's mark started a second data field for the same ID, and the 1770 window was never checked. Now a cut-short data field ends its ID's chance, as on a WD1770, which reads on through and gets a CRC error. Read and verify both give `NO_DATA` for such a sector. The engine's sweep limits are unchanged.
+- **Counted:** `GETINFO_FDC` `api_version` 3: `unlocks` becomes 16 bits (saturating), followed by `late_writes` (since the last `GETINFO_FDC`). Engine version 2.2. `tests/hardware` reads both layouts, and `test_fdc_write_sectors` prints the count.
+- **Tests** (`tests/ctrl_host`, every format): a 2.9 ms stall just after an ID, as RDATA pausing and as the core stopping (FIFO full, pulses lost). Each holds back one write, and all sectors then verify in place. A second data field 46 bytes late is not read as the sector. Without the fixes these tests fail as on the bench: the data mark moved 15 to 24 bytes and an ID was lost.
+- **Bench, 9 December 2026:** Greaseweazle Next, FDC image 2.08, FlashFloppy `3.44-d5`. The quick level passed, 739 tests. No write was held back (`late_writes` 0 for every scratch format).
+- **Still open:** the cause of the 8 December stall is unknown. If it happens again, `late_writes` will count it, and the sector will be written a revolution later instead of over the next ID.

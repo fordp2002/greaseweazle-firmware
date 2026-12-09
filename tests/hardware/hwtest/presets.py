@@ -130,7 +130,11 @@ def nr_presets(unit):
 
 
 GETINFO_FDC = 65
-_FDC_INFO = struct.Struct("<BBBBIIIHHIIHH")  # 32 bytes
+_FDC_INFO = struct.Struct("<BBBBIIIHHIIHH")  # 32 bytes, api_version 2
+# api_version 3 (Greaseweazle Logical 2.08): unlocks is 16 bits, then
+# late_writes, Write Sectors FDC data fields held back because the moment to
+# write them had passed (each sector then waits a revolution).
+_FDC_INFO_3 = struct.Struct("<BBBBIIIHHHHIHH")
 
 
 def fdc_info(unit):
@@ -145,10 +149,18 @@ def fdc_info(unit):
         raw = gl._read_exact(unit.ser, 32)
     finally:
         unit.ser.timeout = old
+    if raw[0] >= 3:
+        keys = ("api_version", "flags", "max_size_code", "max_sectors", "read_encodings",
+                "write_track_encodings", "write_sector_encodings", "engine_version",
+                "index_glitches", "unlocks", "late_writes", "overruns", "index_in_write",
+                "index_after_write")
+        return dict(zip(keys, _FDC_INFO_3.unpack_from(raw, 0)))
     keys = ("api_version", "flags", "max_size_code", "max_sectors", "read_encodings",
             "write_track_encodings", "write_sector_encodings", "engine_version", "index_glitches",
             "unlocks", "overruns", "index_in_write", "index_after_write")
-    return dict(zip(keys, _FDC_INFO.unpack_from(raw, 0)))
+    info = dict(zip(keys, _FDC_INFO.unpack_from(raw, 0)))
+    info["late_writes"] = None
+    return info
 
 
 FEAT_LOGICAL = 1 << 0
