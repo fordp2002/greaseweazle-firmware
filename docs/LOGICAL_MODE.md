@@ -21,6 +21,7 @@ This fork of the Greaseweazle firmware (`fordp2002/greaseweazle-firmware`) adds 
 | 2.05 | `gw-next` | 2 | As 2.03, with the RP2350 port, the preset and FDC commands, and the `GL` tag at start-up |
 | 2.06 | `gw-next` | 2 | As 2.05, with Detect Gotek (80) |
 | 2.07 | `gw-next` | 2 | As 2.06, with MFM up to 500 kbit/s in Read Sectors FDC (82) and Write Sectors FDC (83). Protocol unchanged |
+| 2.08 | `gw-next` | 2 | As 2.07. Write Sectors FDC (83) never writes a data field late: if the moment has passed, the sector waits for the next revolution. Read and verify no longer take a second data field after one ID. `GETINFO_FDC` `api_version` 3: `unlocks` is 16 bits, followed by `late_writes` |
 
 Protocol 2 replaces the four encoding-specific READ FM/MFM commands of the earlier fork versions (0.1, 0.2). Commands 64–67 now mean Read Track, Read Sector, Write Track and Write Sector, with the encoding as a parameter.
 

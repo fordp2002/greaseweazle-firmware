@@ -137,6 +137,14 @@ fdc_sec_event_t fdc_sec_feed(fdc_sec_t *s, uint32_t item)
 		if (s->state != ST_IDLE)
 		{
 			s->aborts++;
+			if (s->state == ST_DATA)
+			{
+				/* The ID has had its data field. A WD1770 takes the first
+				 * data mark after an ID and reads on through anything
+				 * that follows, so a second field (one written late, over
+				 * the old) must not be taken as this sector's. */
+				s->id_valid = false;
+			}
 			s->state = ST_IDLE;
 		}
 		if (s->encoding == FDC_MFM)

@@ -83,7 +83,7 @@ SECTOR = struct.Struct('<BBBBBBH')              # 8
 TRACK_REQ = struct.Struct('<BBHBBBBBBBB')       # 12
 TRACK_SECTOR = struct.Struct('<BBBBB3x')        # 8
 TRACK_RESULT = struct.Struct('<BBHIII')         # 16
-INFO = struct.Struct('<BBBBIIIHHIII')           # 32
+INFO = struct.Struct('<BBBBIIIHHHHIHH')         # 32 (api_version 3)
 
 
 class FdcError(Exception):
@@ -180,8 +180,9 @@ class Fdc:
         f = INFO.unpack(self._read(32))
         keys = ('api_version', 'flags', 'max_size_code', 'max_sectors',
                 'read_encodings', 'write_track_encodings',
-                'write_sector_encodings', 'engine_version', '_r0',
-                'unlocks', 'overruns', '_r1')
+                'write_sector_encodings', 'engine_version', 'index_glitches',
+                'unlocks', 'late_writes', 'overruns', 'index_in_write',
+                'index_after_write')
         return dict(zip(keys, f))
 
     def test_mode(self, on):

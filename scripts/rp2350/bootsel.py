@@ -34,6 +34,7 @@ BAUD_CLEAR_COMMS = 10000   # Greaseweazle: opening at this rate resets comms
 
 
 def find_port():
+    found = []
     for tty in sorted(glob.glob('/sys/class/tty/ttyACM*')):
         dev = os.path.realpath(os.path.join(tty, 'device', '..'))
         try:
@@ -44,8 +45,11 @@ def find_port():
             continue
         if ((vid, pid) == GW_VID_PID
                 and serial.startswith(RP2350_SERIAL_PREFIX)):
-            return '/dev/' + os.path.basename(tty)
-    return None
+            found.append(('/dev/' + os.path.basename(tty), serial))
+    if len(found) > 1:
+        sys.exit('More than one RP2350 Greaseweazle: %s. Name one (flash.sh '
+                 '--serial).' % ', '.join(s for _, s in found))
+    return found[0][0] if found else None
 
 
 def set_baud(fd, baud):

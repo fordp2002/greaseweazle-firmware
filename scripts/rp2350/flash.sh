@@ -6,11 +6,23 @@
 # button pressing: a running Greaseweazle is sent into BOOTSEL mode
 # (bootsel.py), then picotool loads the UF2 and restarts the board.
 #
-# Usage: scripts/rp2350/flash.sh [file.uf2]
+# Usage: scripts/rp2350/flash.sh [--serial GW00002350...] [--use-loader] [file.uf2]
 #        (default: build-rp2350/greaseweazle-rp2350.uf2)
 #
+#   --serial      the Greaseweazle to flash, by USB serial number (or its
+#                 start); needed when more than one RP2350 Greaseweazle is on
+#                 USB.
+#   --use-loader  flash the one board already in BOOTSEL mode. Without it the
+#                 script refuses to run while any boot loader is on USB.
+#
+# Only the loader that appears after this script reboots its Greaseweazle is
+# flashed, picked by USB bus and address. On 9 Dec 2026 the old version
+# flashed another project's RP2350, which was in BOOTSEL mode on the same
+# hub, and never the Greaseweazle it was aimed at.
+#
 # A board with no Greaseweazle firmware yet: hold BOOTSEL while plugging it
-# in, then run this script (or copy the UF2 to the RP2350 drive).
+# in, then run this script with --use-loader (or copy the UF2 to the RP2350
+# drive).
 #
 # The Greaseweazle Next's One ROM module has One ROM's USB IDs written into
 # OTP, so its boot ROM loader is 1209:f540, not Raspberry Pi's 2e8a. Both are
@@ -27,38 +39,73 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 GW_ROOT=$ROOT
 . "$ROOT/scripts/rp2350/pico-env.sh"   # tools from ~/.pico-sdk or the system
+
+SERIAL=
+USE_LOADER=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --serial) SERIAL=$2; shift 2 ;;
+        --use-loader) USE_LOADER=1; shift ;;
+        -*) echo "Unknown option $1"; exit 1 ;;
+        *) break ;;
+    esac
+done
 UF2=${1:-$ROOT/build-rp2350/greaseweazle-rp2350.uf2}
 
 [ -f "$UF2" ] || { echo "No $UF2: build first (scripts/rp2350/build.sh)"; exit 1; }
 
 ONEROM_VID=0x1209
-ONEROM_LOADER_PID=0xf540   # boot ROM loader, white-labelled in OTP
 ONEROM_FW_PID=0xf542       # One ROM firmware
 
-# Sets ID_ARGS to the picotool arguments that find the loader.
-in_bootsel() {
-    if picotool info >/dev/null 2>&1; then
-        ID_ARGS=()
-    elif picotool info --vid $ONEROM_VID --pid $ONEROM_LOADER_PID \
-            >/dev/null 2>&1; then
-        ID_ARGS=(--vid $ONEROM_VID --pid $ONEROM_LOADER_PID)
-    else
-        return 1
-    fi
+# Boot ROM loaders on USB, one per line: "bus address vid pid". RP2350 and
+# RP2040 (Raspberry Pi's IDs) and One ROM's white-labelled RP2350 loader.
+loaders() {
+    lsusb | sed -nE 's/^Bus ([0-9]+) Device ([0-9]+): ID (2e8a:000f|2e8a:0003|1209:f540) .*/\1 \2 \3/p' \
+        | while read -r bus dev id; do
+            echo "$((10#$bus)) $((10#$dev)) ${id%:*} ${id#*:}"
+        done
 }
 
-if ! in_bootsel; then
+before=$(loaders)
+if [ "$USE_LOADER" = 1 ]; then
+    [ -n "$before" ] || { echo "--use-loader: no board in BOOTSEL mode"; exit 1; }
+    [ "$(echo "$before" | wc -l)" = 1 ] || {
+        echo "--use-loader: more than one board in BOOTSEL mode:"; echo "$before"; exit 1; }
+    target=$before
+else
+    if [ -n "$before" ]; then
+        echo "A board is already in BOOTSEL mode (bus, address, vid, pid):"
+        echo "$before"
+        echo "It may belong to another project, so nothing was flashed. Unplug it,"
+        echo "or run with --use-loader if it is the board to flash."
+        exit 1
+    fi
     if lsusb -d ${ONEROM_VID#0x}:${ONEROM_FW_PID#0x} >/dev/null 2>&1; then
+        [ "$(lsusb -d ${ONEROM_VID#0x}:${ONEROM_FW_PID#0x} | wc -l)" = 1 ] || {
+            echo "More than one One ROM module on USB"; exit 1; }
         echo "One ROM firmware running: rebooting it into the loader"
         picotool reboot -u --vid $ONEROM_VID --pid $ONEROM_FW_PID
     else
-        python3 "$ROOT/scripts/rp2350/bootsel.py"
+        port=()
+        if [ -n "$SERIAL" ]; then
+            ports=(/dev/serial/by-id/usb-*_Greaseweazle_"$SERIAL"*-if00)
+            [ -e "${ports[0]}" ] && [ ${#ports[@]} = 1 ] || {
+                echo "No single Greaseweazle with serial $SERIAL"; exit 1; }
+            port=("${ports[0]}")
+        fi
+        python3 "$ROOT/scripts/rp2350/bootsel.py" "${port[@]}"
     fi
-    for _ in $(seq 50); do
-        in_bootsel && break
+    target=
+    for _ in $(seq 100); do
+        target=$(loaders)
+        [ -n "$target" ] && break
         sleep 0.1
     done
+    [ -n "$target" ] || { echo "No RP2350 in BOOTSEL mode found"; exit 1; }
+    [ "$(echo "$target" | wc -l)" = 1 ] || {
+        echo "More than one board came up in BOOTSEL mode:"; echo "$target"; exit 1; }
 fi
-in_bootsel || { echo "No RP2350 in BOOTSEL mode found"; exit 1; }
 
-picotool load -v -x "$UF2" "${ID_ARGS[@]}"
+read -r bus dev vid pid <<< "$target"
+echo "Flashing the loader on USB bus $bus, address $dev ($vid:$pid)"
+picotool load -v -x "$UF2" --bus "$bus" --address "$dev" --vid "0x$vid" --pid "0x$pid"

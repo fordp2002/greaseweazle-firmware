@@ -33,6 +33,7 @@
 
 #include "fdc_ctrl.h"
 #include "fdc_job.h"
+#include "fdc_sector.h"
 #include "fdc_write.h"
 
 #define MAX_REV_CELLS	200000u
@@ -95,6 +96,17 @@ static int glitch_polls;
 static bool index_after_write = false;
 static uint64_t extra_from_ns, extra_to_ns;
 static bool pins_fdc;
+/* One stall, the first time the disc passes cells [stall_from, stall_to)
+ * of the track during a read: RDATA pauses (no pulses reach the reader),
+ * or the real-time core stops polling (the 8-pulse FIFO fills and the
+ * rest are lost). Either way stall_ns passes. */
+#define STALL_NONE		0
+#define STALL_RDATA		1
+#define STALL_CORE		2
+static int stall_mode;
+static uint32_t stall_from, stall_to;
+static uint32_t stall_ns;
+static bool stalled;
 
 static bool reading;
 static uint64_t rx[4096];
@@ -204,6 +216,32 @@ int fdc_hal_read(fdc_hal_t *h, uint32_t *iv, int max)
 	int n = 0;
 	int i = 0;
 
+	if ((stall_mode != STALL_NONE) && !stalled)
+	{
+		uint32_t pos = (uint32_t)(cells_done % REV_CELLS);
+
+		if ((pos >= stall_from) && (pos < stall_to))
+		{
+			int keep = (rx_n > 8) ? rx_n : 8;
+
+			stalled = true;
+			if (stall_mode == STALL_RDATA)
+			{
+				reading = false;
+				advance(stall_ns);
+				reading = true;
+			}
+			else
+			{
+				advance(stall_ns);
+				if (rx_n > keep)
+				{
+					rx_n = keep;
+					h->overrun = true;
+				}
+			}
+		}
+	}
 	advance(4 * CELL_NS);
 	while ((i < rx_n) && (n < max))
 	{
@@ -482,6 +520,35 @@ static void check_layout(int nr)
 	CHECK((lo >= normal * 16) && (hi <= (normal + 3) * 16), "ID to data mark %d-%d cells", lo, hi);
 }
 
+/* The cell just after the CRC of the ID field at position k on the track. */
+static uint32_t id_end(int k)
+{
+	uint32_t pos;
+	int ids = 0;
+
+	for (pos = 0; pos < REV_CELLS; pos++)
+	{
+		if (mark_at(pos, 0xfe) && (ids++ == k))
+		{
+			return pos + (IS_MFM ? 10u : 7u) * 16u;
+		}
+	}
+	printf("  FAIL: no ID field %d\n", k);
+	failures++;
+	return 0;
+}
+
+static void put_cells(uint32_t *pos, uint16_t cells)
+{
+	int i;
+
+	for (i = 0; i < 16; i++)
+	{
+		disc[(*pos + (uint32_t)i) % REV_CELLS] = (uint8_t)((cells >> (15 - i)) & 1);
+	}
+	*pos += 16;
+}
+
 /* Read the whole track and compare it with image[]; want[k] is the status
  * expected for sector k. */
 static void check_track(const char *what, const uint8_t *want)
@@ -537,6 +604,8 @@ static void reset_model(void)
 	glitch_polls = 0;
 	index_after_write = false;
 	extra_from_ns = extra_to_ns = 0;
+	stall_mode = STALL_NONE;
+	stalled = false;
 }
 
 /* --- Tests ------------------------------------------------------------- */
@@ -671,6 +740,89 @@ static void test_speed_and_jitter(void)
 	jitter = 0;
 }
 
+/* The moment to write a sector's data field passes while the controller
+ * waits (ISSUES no. 5, 8 Dec 2026: one field landed 2.9 ms late, over the
+ * next ID). It must hold the write back and write the sector in its place
+ * on a later revolution. */
+static void test_late_write(int mode, const char *what)
+{
+	struct fdc_result *r = (struct fdc_result *)buf;
+	uint32_t before = fdc_job.late_writes;
+	uint32_t end = id_end(3);
+	int k;
+
+	printf("Write Sector FDC, sectors 2-5, verify, %s for 2.9 ms after sector 3's ID\n", what);
+	for (k = 2; k <= 5; k++)
+	{
+		new_data(k, (uint8_t)(0x60 + k + mode * 16));
+	}
+	stall_mode = mode;
+	stall_from = end + 32;
+	stall_to = end + 64;
+	stall_ns = 2900000;
+	stalled = false;
+	write_sectors(2, 4, FDC_WFLAG_VERIFY);
+	printf("  write: status %u, %u good, %u revs, %u writes held back\n", r->status, r->nr_good, r->revs_used, fdc_job.late_writes - before);
+	CHECK(stalled, "the stall never came");
+	CHECK((r->status == FDC_ACK_OKAY) && (r->nr_good == 4), "status %u good %u", r->status, r->nr_good);
+	CHECK(fdc_job.late_writes - before >= 1, "no write held back");
+	stall_mode = STALL_NONE;
+	check_track("read back", NULL);
+}
+
+/* A data field written late, starting inside the old one, must not be
+ * read as the sector: a WD1770 takes the first data mark after the ID and
+ * reads on through the new field's sync, getting a CRC error. */
+static void test_late_field_not_read(void)
+{
+	struct fdc_result *r;
+	fdc_wr_t e;
+	uint8_t data[MAX_SIZE];
+	uint8_t marks[4] = {0xa1, 0xa1, 0xa1, 0xfb};
+	uint32_t gap2 = IS_MFM ? 22 : 11;
+	uint32_t pos = id_end(4) + (gap2 + 46) * 16;
+	uint16_t crc;
+	int i;
+
+	printf("Read Sector FDC, sector 4 with a second data field 46 bytes late\n");
+	for (i = 0; i < SEC_SIZE; i++)
+	{
+		data[i] = (uint8_t)(0xc3 ^ i);
+	}
+	fdc_wr_init(&e, IS_MFM ? FDC_MFM : FDC_FM);
+	for (i = 0; i < (IS_MFM ? 12 : 6); i++)
+	{
+		put_cells(&pos, fdc_wr_byte(&e, 0x00));
+	}
+	if (IS_MFM)
+	{
+		crc = fdc_crc16(0xffff, marks, 4);
+		for (i = 0; i < 3; i++)
+		{
+			put_cells(&pos, fdc_wr_mark(&e, 0xa1));
+		}
+		put_cells(&pos, fdc_wr_byte(&e, 0xfb));
+	}
+	else
+	{
+		crc = fdc_crc16(0xffff, &marks[3], 1);
+		put_cells(&pos, fdc_wr_mark(&e, 0xfb));
+	}
+	crc = fdc_crc16(crc, data, (uint32_t)SEC_SIZE);
+	for (i = 0; i < SEC_SIZE; i++)
+	{
+		put_cells(&pos, fdc_wr_byte(&e, data[i]));
+	}
+	put_cells(&pos, fdc_wr_byte(&e, (uint8_t)(crc >> 8)));
+	put_cells(&pos, fdc_wr_byte(&e, (uint8_t)crc));
+	put_cells(&pos, fdc_wr_byte(&e, IS_MFM ? 0x4e : 0xff));
+	r = read_all(4, 1, 2);
+	printf("  read: status %u, sector status %u\n", r->status, entry(0)->status);
+	CHECK(entry(0)->status != FDC_LSEC_OK, "the late field was read as sector 4");
+	format(f->size_code, NR_SEC, 0, 0xff);
+	check_track("reformatted", NULL);
+}
+
 static void test_not_found(void)
 {
 	struct fdc_result *r;
@@ -758,6 +910,9 @@ int main(void)
 		test_index_after_write();
 		test_write_deleted();
 		test_speed_and_jitter();
+		test_late_write(STALL_RDATA, "RDATA pauses");
+		test_late_write(STALL_CORE, "the core stalls");
+		test_late_field_not_read();
 		test_not_found();
 		test_too_long();
 		test_iam_and_deleted_format();

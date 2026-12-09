@@ -13,6 +13,11 @@
  *                 rotation order), count the gap bytes after its CRC as a
  *                 WD1770 does (FM 11, MFM 22), then switch WGATE on and
  *                 write sync, data mark, data, CRC and one gap byte.
+ *                 The gap is timed as well: if the moment to write has
+ *                 passed (RDATA paused, or the core was held up), the
+ *                 write is held back and the sector waits for its ID to
+ *                 come round again, so a field never lands late, over the
+ *                 next ID (docs/ISSUES.md no. 5).
  *                 Optionally read each sector back on a later revolution.
  *
  * Replies are laid out as logical mode's (fdc_job.h). Nothing here touches
@@ -42,6 +47,12 @@
  * counting revolutions without progress, as a WD1770 does. */
 #define INDEX_AFTER_WRITE_US	5000u
 #define MAX_SECTORS		256
+/* Write Sector: the latest a data field may start, in bytes after the
+ * WD1770's gap (FM 11, MFM 22). Later and the sector waits a revolution.
+ * Four bytes start the new sync inside the old one's (FM 6 bytes, MFM 12)
+ * and leave the next ID clear. Normal starts measure under one byte late
+ * (tests/ctrl_host). */
+#define LATE_BYTES		4u
 
 /* Write Sector progress per sector. */
 #define WS_PENDING		0
@@ -262,6 +273,9 @@ static struct
 	bool stop_at_index;	/* Write Track: an index pulse ends the write */
 	bool hit_index;
 	uint16_t crc;
+	bool timed;				/* Write Sector: WGATE must go on by deadline_us */
+	uint32_t deadline_us;
+	bool late;				/* ... and it was too late: nothing was written */
 } w;
 
 static void wr_begin(uint8_t lenc, uint16_t kbps, bool stop_at_index)
@@ -272,14 +286,27 @@ static void wr_begin(uint8_t lenc, uint16_t kbps, bool stop_at_index)
 	w.queued = 0;
 	w.stop_at_index = stop_at_index;
 	w.hit_index = false;
+	w.timed = false;
+	w.late = false;
 }
 
 /* Queue 16 cells. The machine is started once two words are queued, so it
  * never starts dry (a dry machine holds WGATE on with no pulses). */
 static void wr_cells(uint16_t cells)
 {
+	if (w.late)
+	{
+		return;
+	}
 	if (!w.started)
 	{
+		/* The last moment to give up: nothing queued yet, and the machine
+		 * starts (WGATE on) one word later. */
+		if ((w.queued == 0) && w.timed && ((int32_t)(fdc_plat_time_us() - w.deadline_us) > 0))
+		{
+			w.late = true;
+			return;
+		}
 		fdc_hal_write_put(hal_wr, cells);
 		if (++w.queued == 2)
 		{
@@ -353,6 +380,10 @@ static bool wr_end(void)
 {
 	bool ok;
 
+	if (w.late)
+	{
+		return true;
+	}
 	if (!w.started)
 	{
 		fdc_hal_write_start(hal_wr);
@@ -612,8 +643,13 @@ out:
 
 /* --- Write Sector FDC -------------------------------------------------- */
 
-/* Write sector k's data field. Called gap2 bytes after its ID's CRC. */
-static bool write_one(int k)
+#define WRITE_OK			0
+#define WRITE_UNDERRUN	1
+#define WRITE_LATE		2
+
+/* Write sector k's data field. Called gap2 bytes after its ID's CRC; WGATE
+ * must go on by deadline_us, or nothing is written. */
+static int write_one(int k, uint32_t deadline_us)
 {
 	const struct fdc_req *q = &fdc_job.req;
 	fdc_encoding_t enc = encoding_of(q->encoding);
@@ -623,7 +659,14 @@ static bool write_one(int k)
 	bool ok;
 
 	wr_begin(q->encoding, q->rate_kbps, false);
+	w.timed = true;
+	w.deadline_us = deadline_us;
 	wr_sync_mark(enc, (q->flags & FDC_WFLAG_DELETED) ? 0xf8 : 0xfb);
+	if (w.late)
+	{
+		fdc_job.late_writes++;
+		return WRITE_LATE;
+	}
 	for (i = 0; i < size; i++)
 	{
 		wr_byte(p[i]);
@@ -636,7 +679,7 @@ static bool write_one(int k)
 	{
 		ent[k].attempts++;
 	}
-	return ok;
+	return ok ? WRITE_OK : WRITE_UNDERRUN;
 }
 
 static void job_write_sector(void)
@@ -657,8 +700,10 @@ static void job_write_sector(void)
 	uint8_t nr_good = 0;
 	int armed = -1;			/* sector whose ID just passed */
 	uint32_t after_id = 0;	/* bytes since its CRC */
+	uint32_t deadline_us = 0;	/* when its data field must have begun */
 	uint32_t progress = 0;	/* idx.count when a sector was last written */
 	int done = 0;
+	int wres;
 	int i;
 
 	memset(&res, 0, sizeof(res));
@@ -678,6 +723,12 @@ static void job_write_sector(void)
 		int n;
 
 		index_poll();
+		if ((armed >= 0) && ((int32_t)(fdc_plat_time_us() - deadline_us) > 0))
+		{
+			/* No bytes came (RDATA paused?) until too late. */
+			armed = -1;
+			fdc_job.late_writes++;
+		}
 		/* As a WD1770: give up after max_revs revolutions in which nothing
 		 * was written (each sector restarts the count). */
 		if ((idx.count - progress) > max_revs)
@@ -709,7 +760,14 @@ static void job_write_sector(void)
 					}
 					k = armed;
 					armed = -1;
-					if (!write_one(k))
+					wres = write_one(k, deadline_us);
+					if (wres == WRITE_LATE)
+					{
+						/* Nothing written, so the reader goes on. The sector
+						 * is pending still: its ID comes round again. */
+						continue;
+					}
+					if (wres == WRITE_UNDERRUN)
 					{
 						status = FDC_ACK_FLUX_UNDERFLOW;
 						ent[k].status = FDC_LSEC_VERIFY_FAIL;
@@ -762,6 +820,7 @@ static void job_write_sector(void)
 						set_id(&ent[k], &sec.id);
 						armed = k;
 						after_id = 0;
+						deadline_us = fdc_plat_time_us() + (gap2 + LATE_BYTES) * 16u * cell_ns() / 1000u;
 					}
 				}
 				else if ((ev == FDC_SEC_DATA) && verify)

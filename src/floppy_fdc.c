@@ -45,7 +45,7 @@ static struct {
 static void fdc_get_info(struct fdc_info *fi)
 {
     memset(fi, 0, sizeof(*fi));
-    fi->api_version = 2;
+    fi->api_version = 3; /* 3: unlocks 16 bits, late_writes */
     fi->flags = fdc_job.engine_ok ? FDC_INFO_ENGINE_OK : 0;
     fi->max_size_code = 7;
     fi->max_sectors = 255;
@@ -58,9 +58,10 @@ static void fdc_get_info(struct fdc_info *fi)
     fi->index_in_write = min_t(uint32_t, fdc_job.index_in_write, 0xffff);
     fi->index_after_write = min_t(uint32_t, fdc_job.index_after_write, 0xffff);
     fdc_job.index_in_write = fdc_job.index_after_write = 0;
-    fi->unlocks = fdc_job.unlocks;
+    fi->unlocks = min_t(uint32_t, fdc_job.unlocks, 0xffff);
+    fi->late_writes = min_t(uint32_t, fdc_job.late_writes, 0xffff);
     fi->overruns = fdc_job.overruns;
-    fdc_job.unlocks = 0;
+    fdc_job.unlocks = fdc_job.late_writes = 0;
 }
 
 static void fdc_reset(void)

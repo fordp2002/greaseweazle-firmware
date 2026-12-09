@@ -147,14 +147,16 @@ struct FDC_PACKED fdc_info
 	uint32_t write_sector_encodings;
 	uint16_t engine_version;
 	uint16_t index_glitches;	/* since the last GETINFO_FDC (saturates) */
-	uint32_t unlocks;
+	uint16_t unlocks;		/* PLL lock losses (saturates; api 2: uint32_t) */
+	uint16_t late_writes;	/* api 3: Write Sector data fields held back, too late
+					 * to write (since the last GETINFO_FDC; saturates) */
 	uint32_t overruns;
 	uint16_t index_in_write;		/* index pulses that began while writing */
 	uint16_t index_after_write;	/* not counted: within 5 ms after a write (both saturate) */
 };
 
 #define FDC_INFO_ENGINE_OK	(1u << 1)
-#define FDC_ENGINE_VERSION	0x0201	/* 2.1: MFM in preset commands 82, 83 */
+#define FDC_ENGINE_VERSION	0x0202	/* 2.2: never writes a data field late */
 
 /* Jobs. */
 #define FDC_OP_READ			1
@@ -185,6 +187,7 @@ typedef struct
 	volatile uint32_t index_glitches;	/* INDEX pulses too short to count */
 	volatile uint32_t index_in_write;	/* pulses that began with WGATE on */
 	volatile uint32_t index_after_write;	/* not counted: began within 5 ms of WGATE off */
+	volatile uint32_t late_writes;	/* Write Sector: held back, the moment had passed */
 } fdc_job_t;
 
 extern fdc_job_t fdc_job;
