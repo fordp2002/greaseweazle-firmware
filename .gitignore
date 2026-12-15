@@ -25,3 +25,4 @@ __pycache__/
 *.lck
 _autosave-*
 *-backups/
+/tools/gwl_image/.venv/

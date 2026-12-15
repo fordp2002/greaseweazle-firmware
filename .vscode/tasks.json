@@ -123,6 +123,51 @@
             "problemMatcher": ["$gcc"]
         },
         {
+            "label": "gwl_image: start (window)",
+            "detail": "Read disc images with Greaseweazle Logical; sets itself up the first time",
+            "type": "shell",
+            "command": "${workspaceFolder}/tools/gwl_image/run.sh",
+            "problemMatcher": []
+        },
+        {
+            "label": "gwl_image: start with a simulated Greaseweazle (window)",
+            "detail": "No hardware needed: a demo disc with three faults",
+            "type": "shell",
+            "command": "${workspaceFolder}/tools/gwl_image/run.sh --simulate",
+            "problemMatcher": []
+        },
+        {
+            "label": "gwl_image: start in the web browser",
+            "detail": "The same page in your browser, with the simulation offered too",
+            "type": "shell",
+            "command": "${workspaceFolder}/tools/gwl_image/run.sh --browser --simulate",
+            "problemMatcher": []
+        },
+        {
+            "label": "gwl_image: set up again",
+            "detail": "Rebuild the Python venv (pyserial, pywebview, pytest)",
+            "type": "shell",
+            "command": "rm -rf .venv && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest",
+            "options": { "cwd": "${workspaceFolder}/tools/gwl_image" },
+            "problemMatcher": []
+        },
+        {
+            "label": "Test: gwl_image page in headless Chromium",
+            "type": "shell",
+            "command": "NODE_PATH=$HOME/fordp2002/VintageMatrix/frontend/node_modules node tests/gui_smoke.js .venv/bin/python",
+            "options": { "cwd": "${workspaceFolder}/tools/gwl_image" },
+            "group": "test",
+            "problemMatcher": []
+        },
+        {
+            "label": "Test: gwl_image on the PC (simulated Greaseweazle)",
+            "type": "shell",
+            "command": "~/.local/share/pipx/venvs/greaseweazle/bin/python -m pytest tests",
+            "options": { "cwd": "${workspaceFolder}/tools/gwl_image" },
+            "group": "test",
+            "problemMatcher": []
+        },
+        {
             "label": "FDC monitor: capture (Debug Probe UART)",
             "type": "shell",
             "command": "python3 ${workspaceFolder}/hardware/next-fdc/fdc_engine/tools/capture.py ${input:monPort} --format ${input:monFormat} --compare ${input:monImage} --out ${workspaceFolder}/build-rp2350/fdcmon-got.img",
