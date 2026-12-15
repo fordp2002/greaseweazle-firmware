@@ -35,7 +35,7 @@
  * (FW_MAJOR.FW_MINOR in the Makefile), and the upstream version it is
  * based on. */
 #define LOGICAL_FORK_MAJOR  2
-#define LOGICAL_FORK_MINOR  8
+#define LOGICAL_FORK_MINOR  10
 #define LOGICAL_UPSTREAM_MAJOR 1
 #define LOGICAL_UPSTREAM_MINOR 8
 #if defined(FW_MAJOR) && (FW_MAJOR != LOGICAL_FORK_MAJOR || FW_MINOR != LOGICAL_FORK_MINOR)
@@ -724,6 +724,9 @@ static void lg_write_start(void)
     l.gap_byte = lw.p.gap_byte;
     l.sec_sz = lw.sec_sz;
     se_init(&lg_enc, lw.enc, &l, hdrs, data, lg_cell_q16(lw.p.rate_kbps));
+    /* MFM write precompensation (PARAMS_LOGICAL), ns to 1/4096 ticks. */
+    se_set_precomp(&lg_enc, ((uint32_t)logical_params.mfm_precomp_ns
+                             * SAMPLE_MHZ << 12) / 1000u);
 
     /* As floppy_write_prep(): from a ring buffer into the timer's ARR. */
     wdata_prep();

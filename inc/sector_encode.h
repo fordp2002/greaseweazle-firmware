@@ -45,6 +45,14 @@ struct sector_encoder {
     /* Bytes produced, and how many when the last data CRC was produced. */
     uint32_t bytes;
     uint32_t track_bytes; /* 0 until the last sector is complete */
+    /* MFM write precompensation (se_set_precomp), 0 = none: the pulse
+     * shift in 1/4096 ticks; the next interval's cells, read one interval
+     * ahead (0 = not yet); the shift given to the last pulse; and
+     * track_bytes held back until the interval holding the CRC is out. */
+    uint32_t precomp_q12;
+    uint8_t ahead_cells;
+    int32_t last_shift_q12;
+    uint32_t held_track_bytes;
 };
 
 /* Total bytes the layout needs before the closing gap (from the index to
@@ -56,6 +64,16 @@ uint32_t se_track_bytes(unsigned int enc, const struct se_layout *l);
 void se_init(struct sector_encoder *e, unsigned int enc,
              const struct se_layout *l, const uint8_t *hdrs,
              const uint8_t *data, uint32_t cell_q16);
+
+/* MFM write precompensation, as a PC disc controller applies it and as
+ * Greaseweazle's host tool does (gw write --precomp): a pulse after a short
+ * interval (2 cells) and before a longer one is written precomp_q12 early;
+ * a pulse after a longer interval and before a short one, as much late.
+ * On a disc, neighbouring flux changes push each other apart, so they read
+ * back where they belong. precomp_q12 is in 1/4096 sample ticks; 0 (the
+ * default) leaves every pulse in its cell. Ignored for FM. Call after
+ * se_init(), before the first interval. */
+void se_set_precomp(struct sector_encoder *e, uint32_t precomp_q12);
 
 /* Next flux interval, in sample ticks. After the last sector the encoder
  * produces gap bytes for ever: the caller stops at the index pulse. */

@@ -210,10 +210,16 @@ void se_init(struct sector_encoder *e, unsigned int enc,
     e->elem = E_GAP4A;
 }
 
-uint32_t se_next_interval(struct sector_encoder *e)
+void se_set_precomp(struct sector_encoder *e, uint32_t precomp_q12)
 {
-    uint32_t cells = 0, q;
-    unsigned int bit;
+    if (e->enc == SD_MFM)
+        e->precomp_q12 = precomp_q12;
+}
+
+/* Cells up to and including the next pulse (at most 64). */
+static unsigned int next_cells(struct sector_encoder *e)
+{
+    unsigned int cells = 0, bit;
 
     do {
         if (e->raw_bits == 0) {
@@ -225,11 +231,48 @@ uint32_t se_next_interval(struct sector_encoder *e)
         e->raw_bits--;
         cells++;
     } while (!bit && (cells < 64));
+    return cells;
+}
+
+uint32_t se_next_interval(struct sector_encoder *e)
+{
+    unsigned int cells, next;
+    int32_t shift = 0;
+    int64_t q;
+
+    if (e->precomp_q12 == 0) {
+        cells = next_cells(e);
+    } else {
+        /* The pulse ending this interval moves by the intervals either
+         * side of it, so read the next one now. track_bytes is held back
+         * until the interval in which the last CRC ends has gone out. */
+        cells = e->ahead_cells ? e->ahead_cells : next_cells(e);
+        if (e->held_track_bytes != 0) {
+            e->track_bytes = e->held_track_bytes;
+            e->held_track_bytes = 0;
+        }
+        if (e->track_bytes == 0) {
+            next = next_cells(e);
+            if (e->track_bytes != 0) {
+                e->held_track_bytes = e->track_bytes;
+                e->track_bytes = 0;
+            }
+        } else {
+            next = next_cells(e);
+        }
+        e->ahead_cells = next;
+        if ((cells == 2) && (next >= 3))
+            shift = -(int32_t)e->precomp_q12;
+        else if ((cells >= 3) && (next == 2))
+            shift = (int32_t)e->precomp_q12;
+    }
 
     /* In 1/4096 ticks, so that 64 cells of up to ~1000 ticks fit. */
-    q = cells * (e->cell_q16 >> 4) + e->frac_q16;
-    e->frac_q16 = q & 0xfff;
-    return q >> 12;
+    q = (int64_t)cells * (e->cell_q16 >> 4) + e->frac_q16
+        + shift - e->last_shift_q12;
+    e->last_shift_q12 = shift;
+    e->frac_q16 = (uint32_t)q & 0xfff;
+    return (uint32_t)(q >> 12);
 }
 
 /*

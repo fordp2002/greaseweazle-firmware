@@ -51,6 +51,12 @@ static struct gw_delay delay_params;
 /* PARAMS_LOGICAL: session settings of the fork (cleared by CMD_RESET). */
 static struct gw_params_logical logical_params;
 
+static void logical_params_reset(void)
+{
+    memset(&logical_params, 0, sizeof(logical_params));
+    logical_params.mfm_precomp_ns = LOGICAL_PRECOMP_NS;
+}
+
 static const struct gw_delay factory_delay_params = {
     .select_delay = 10,
     .step_delay = 10000,
@@ -206,6 +212,7 @@ static enum {
     ST_write_logical_index,
     ST_write_logical,
     ST_detect_gotek,
+    ST_probe,
     ST_write_flux_wait_data,
     ST_write_flux_wait_index,
     ST_write_flux,
@@ -713,6 +720,8 @@ static void floppy_reset(void)
 void floppy_init(void)
 {
     floppy_mcu_init();
+
+    logical_params_reset();
 
     gw_info.fw_major = fw_major;
     gw_info.fw_minor = fw_minor;
@@ -1362,6 +1371,7 @@ static void floppy_write_drain(void)
 #include "floppy_logical.c"
 #include "floppy_presets.c"
 #include "floppy_gotek.c"
+#include "floppy_probe.c"
 #ifdef GW_FDC
 #include "floppy_fdc.c"
 #endif
@@ -1619,6 +1629,8 @@ static void process_command(void)
             gi.fork_major = LOGICAL_FORK_MAJOR;
             gi.fork_minor = LOGICAL_FORK_MINOR;
             gi.fork_features = GW_FEAT_LOGICAL | GW_FEAT_DETECT_GOTEK
+                | GW_FEAT_PROBE_DRIVE
+                | GW_FEAT_PRECOMP
                 | (ps_nr_presets() ? GW_FEAT_PRESETS : 0);
 #ifdef GW_FDC
             if (fdc_job.engine_ok)
@@ -1699,10 +1711,11 @@ static void process_command(void)
     }
     case CMD_SET_PARAMS: {
         uint8_t idx = u_buf[2];
-        if ((len == (3 + sizeof(logical_params))) && (idx == PARAMS_LOGICAL)) {
-            struct gw_params_logical lp;
+        if ((len >= 4) && (len <= (3 + sizeof(logical_params)))
+            && (idx == PARAMS_LOGICAL)) {
+            struct gw_params_logical lp = logical_params;
             unsigned int i;
-            memcpy(&lp, &u_buf[3], sizeof(lp));
+            memcpy(&lp, &u_buf[3], len-3);
             if ((lp.min_cyl < -16) || (lp.min_cyl > 0))
                 goto bad_command;
             logical_params = lp;
@@ -1785,6 +1798,15 @@ static void process_command(void)
             goto bad_command;
         u_buf[1] = gk_prep(u_buf[2]);
         goto out;
+    case CMD_PROBE_DRIVE: {
+        struct gw_probe_req pr = {};
+        /* The options byte may be left out (as before 2.10's whole check). */
+        if ((len != (2 + sizeof(pr))) && (len != (1 + sizeof(pr))))
+            goto bad_command;
+        memcpy(&pr, &u_buf[2], len - 2);
+        u_buf[1] = probe_prep(&pr);
+        goto out;
+    }
     case CMD_GET_PRESET:
     case CMD_FIND_PRESET:
         u_buf[1] = ACK_NOT_IMPLEMENTED; /* deferred */
@@ -1852,7 +1874,7 @@ static void process_command(void)
         if (len != 2)
             goto bad_command;
         delay_params = factory_delay_params;
-        memset(&logical_params, 0, sizeof(logical_params));
+        logical_params_reset();
         _set_bus_type(BUS_NONE);
         reset_user_pins();
 #ifdef GW_FDC
@@ -2003,6 +2025,10 @@ void floppy_process(void)
 
     case ST_detect_gotek:
         gk_process();
+        break;
+
+    case ST_probe:
+        probe_process();
         break;
 
     case ST_write_flux_wait_data:

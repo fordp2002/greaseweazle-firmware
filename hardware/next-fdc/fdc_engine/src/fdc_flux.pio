@@ -62,6 +62,10 @@ static inline pio_sm_config fdc_rd_program_get_config(uint offset, uint pin)
 ;   1 cell: out, jmp, pulse [4], high [8], jmp [2]   = 16 cycles
 ;   0 cell: out, jmp, high [8], high [6]             = 16 cycles
 ;
+; As assembled the pulse is a quarter cell. fdc_hal_write_rate() rewrites the
+; delays of the 1-cell path (instructions 2-4) for a pulse of about 400 ns,
+; as stock Greaseweazle's, at every rate: see fdc_wr_pulse.h.
+;
 ; If the FIFO runs dry the machine stalls on 'out' with WGATE asserted and
 ; no pulses, which would write a gap: the feeder must never let it run dry.
 ; fdc_hal_write_stop() waits for the stall, stops the machine and releases

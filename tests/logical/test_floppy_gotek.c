@@ -178,6 +178,19 @@ static void usb_write(int ep, const void *buf, uint32_t len)
 
 #include "../../src/floppy_gotek.c"
 
+/* Probe Drive's side of the hand-over (floppy_probe.c, tested on its own
+ * in test_floppy_probe.c). */
+static int chain_done;
+static bool_t chain_gotek;
+static uint8_t chain_doubts;
+static void probe_gotek_done(bool_t is_gotek, uint8_t doubts)
+{
+    chain_done++;
+    chain_gotek = is_gotek;
+    chain_doubts = doubts;
+    floppy_state = ST_command_wait;
+}
+
 /* ---- Tests -------------------------------------------------------------- */
 
 static int failures, checks;
@@ -307,12 +320,56 @@ static void test_state(void)
     CHECK(floppy_state == ST_command_wait, "nothing begun");
 }
 
+/* Probe Drive's whole check hands over with gk_chain_start(): the same
+ * checks, but the answer goes back to the probe, not to the host. */
+static void test_chained(void)
+{
+    struct sim_drive d;
+    double start;
+
+    reset();
+    drv[1] = gotek;
+    drive_select(1);
+    chain_done = 0;
+    usb_out_len = flux_ended = 0;
+    start = sim_us;
+    gk_chain_start();
+    CHECK(floppy_state == ST_detect_gotek, "chained: running");
+    while ((floppy_state == ST_detect_gotek) && (sim_us - start < 20e6)) {
+        sim_run(50);
+        gk_process();
+    }
+    CHECK(chain_done == 1 && chain_gotek && chain_doubts == 0,
+          "chained Gotek: done %d gotek %d doubts %x", chain_done,
+          chain_gotek, chain_doubts);
+    CHECK(usb_out_len == 0, "chained: nothing sent to the host");
+    CHECK(flux_ended == 1 && !reading, "chained: flux read ended");
+    CHECK(unit_nr == 1, "chained: selection kept (%d)", unit_nr);
+
+    reset();
+    d = gotek;
+    d.wander_us = 100;
+    d.jitter_us = 0.15;
+    drv[1] = d;
+    drive_select(1);
+    chain_done = 0;
+    gk_chain_start();
+    while (floppy_state == ST_detect_gotek) {
+        sim_run(50);
+        gk_process();
+    }
+    CHECK(chain_done == 1 && !chain_gotek
+          && chain_doubts == (GOTEK_D_UNSTEADY | GOTEK_D_RAGGED),
+          "chained real drive: doubts %x", chain_doubts);
+}
+
 int main(void)
 {
     srand(1);
     test_drives();
     test_reply();
     test_state();
+    test_chained();
     printf("test_floppy_gotek (%u MHz samples): %d checks, %d failures\n",
            SAMPLE_MHZ, checks, failures);
     return failures ? 1 : 0;

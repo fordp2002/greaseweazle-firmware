@@ -127,11 +127,18 @@
 /* CMD_GET_PRESET, CMD_FIND_PRESET: deferred, always ACK_NOT_IMPLEMENTED. */
 #define CMD_GET_PRESET     76
 #define CMD_FIND_PRESET    77
+/* CMD_PROBE_DRIVE, length=6 or 7 (Greaseweazle Logical 2.10 and up).
+ * Argument is gw_probe_req (its options byte may be left out). Selects the
+ * unit, optionally steps out to track 0, and watches the index line; after
+ * the ACK, returns a gw_probe_result reply block: 16 bytes, or 20 with
+ * PROBE_O_WHOLE. Without PROBE_O_WHOLE it never touches a motor. The
+ * previous drive selection is restored. */
+#define CMD_PROBE_DRIVE    78
 /* CMD_DETECT_GOTEK, length=3, drive# (Greaseweazle Logical 2.06 and up).
  * Is the drive certainly a Gotek? Turns every motor off, and leaves them
  * off; never steps, starts a motor or writes. After the ACK, returns a
- * gw_gotek_result. The previous drive selection is restored. 78 is Probe
- * Drive (2.04) and 79 is held for user formats. */
+ * gw_gotek_result. The previous drive selection is restored. 79 is held
+ * for user formats. */
 #define CMD_DETECT_GOTEK   80
 #define CMD_FDC_OFFSET      8
 #define CMD_FORMAT_TRACK_FDC  (CMD_FORMAT_TRACK + CMD_FDC_OFFSET)  /* 81 */
@@ -251,8 +258,9 @@ extern struct gw_info gw_info;
 #define GW_FEAT_LOGICAL     (1u<<0) /* logical mode, protocol 2 (64-67) */
 #define GW_FEAT_PRESETS     (1u<<1) /* preset commands (74, 75) */
 #define GW_FEAT_FDC         (1u<<2) /* FDC engine running (82, 83) */
-#define GW_FEAT_PROBE_DRIVE (1u<<3) /* Probe Drive (78), from 2.04 */
+#define GW_FEAT_PROBE_DRIVE (1u<<3) /* Probe Drive (78), from 2.10 */
 #define GW_FEAT_DETECT_GOTEK (1u<<4) /* Detect Gotek (80), from 2.06 */
+#define GW_FEAT_PRECOMP     (1u<<5) /* MFM write precomp, PARAMS_LOGICAL, 2.09 */
 
 /* CMD_GET_INFO, index 1 */
 #define GETINFO_BW_STATS 1
@@ -316,10 +324,20 @@ struct packed gw_sink_source_bytes {
  * stops at track 0, so the firmware would lose track of the head. While
  * set, seek initialisation (as for flippy drives) steps inwards from
  * track 0 until TRK0 is released, so it finds cylinder 1 even if the
- * emulator was left below track 0. */
+ * emulator was left below track 0.
+ * mfm_precomp_ns (2.09 and up): MFM write precompensation of logical
+ * Write Track and Write Sectors, 0 to 255 ns (0 = none; default
+ * LOGICAL_PRECOMP_NS). A pulse with a 2-cell interval before it and 3 or
+ * more after goes early by this much; 3 or more before and 2 after, late.
+ * The rule and the 125 ns default are those of gw's --precomp and the PC's
+ * 82077. FM writes are never precompensated.
+ * CMD_SET_PARAMS may send fewer bytes than the struct: the rest keep their
+ * values, so a host that sends only min_cyl leaves precomp at the default. */
 #define PARAMS_LOGICAL 0x40
+#define LOGICAL_PRECOMP_NS 125
 struct packed gw_params_logical {
     int8_t min_cyl;
+    uint8_t mfm_precomp_ns;
 };
 
 /* CMD_{GET,SET}_PARAMS, index 0 */
@@ -383,6 +401,47 @@ struct packed gw_logical_req {
 #define LFLAG_ANY_CYL  (1u<<0) /* do not check C */
 #define LFLAG_ANY_HEAD (1u<<1) /* do not check H */
 #define LFLAG_NO_CACHE (1u<<2) /* ignore cached sectors: read from disc */
+
+/* CMD_PROBE_DRIVE (fork, 2.10) */
+struct packed gw_probe_req {
+    uint8_t unit;         /* drive to probe, as CMD_SELECT */
+    uint8_t max_steps;    /* step out up to this many times until TRK0 is
+                           * seen (0: don't move the head) */
+    uint16_t max_ms;      /* watch the index for up to this long
+                           * (0 -> 500, at most 2000) */
+    uint8_t options;      /* PROBE_O_*; may be left out (length 6): 0 */
+};                        /* 5 bytes */
+#define PROBE_O_WHOLE (1u<<0) /* the whole check of one drive: see below */
+struct packed gw_probe_result {   /* 16 bytes, 20 with PROBE_O_WHOLE */
+    uint8_t status;       /* ACK_OKAY */
+    uint8_t flags;        /* PROBE_F_* */
+    uint8_t nr_index;     /* index pulses seen while watching (max 255) */
+    uint8_t steps;        /* steps taken towards track 0 */
+    uint32_t index_us;    /* time between the last two pulses (0: < 2) */
+    uint32_t first_index_us; /* watch start to the first pulse (0: none) */
+    uint32_t elapsed_us;  /* command start to finish */
+    /* With PROBE_O_WHOLE only: */
+    uint8_t drive;        /* PROBE_DRIVE_* */
+    uint8_t gotek_doubts; /* GOTEK_D_*, if Detect Gotek's checks ran */
+    uint16_t _rsvd;       /* 0 */
+};
+#define PROBE_RESULT_SHORT 16  /* bytes sent without PROBE_O_WHOLE */
+/* PROBE_O_WHOLE: every motor off (and left off), select, step out to
+ * track 0 (max_steps, at least 1), watch the index with the motors off.
+ * No TRK0 and no index: PROBE_DRIVE_NONE. Index with the motors off:
+ * Detect Gotek's checks decide GOTEK or REAL (a drive that turns by
+ * itself). Otherwise the unit's motor is turned on (with the usual motor
+ * delay), the index watched again (PROBE_F_MOTOR), and the motor turned
+ * off: PROBE_DRIVE_REAL, with or without a disc (nr_index). */
+#define PROBE_DRIVE_NONE   0
+#define PROBE_DRIVE_REAL   1
+#define PROBE_DRIVE_GOTEK  2
+#define PROBE_F_TRK0        (1u<<0) /* TRK0 asserted at the end */
+#define PROBE_F_WRPROT      (1u<<1) /* WRPROT asserted at the end */
+#define PROBE_F_RECAL_OK    (1u<<2) /* max_steps != 0, and TRK0 was found */
+#define PROBE_F_PIN34_VALID (1u<<3) /* this board can read pin 34 */
+#define PROBE_F_PIN34       (1u<<4) /* pin 34 asserted (READY or DSKCHG) */
+#define PROBE_F_MOTOR       (1u<<5) /* PROBE_O_WHOLE: watched with the motor on */
 
 /* CMD_DETECT_GOTEK (fork, 2.06) */
 struct packed gw_gotek_result {   /* 20 bytes */

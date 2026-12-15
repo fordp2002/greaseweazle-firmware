@@ -161,6 +161,9 @@ static void make_read_packet(unsigned int n)
     usb_packet.len = n;
 }
 
+/* PARAMS_LOGICAL lives in floppy.c, which this test does not include. */
+static struct gw_params_logical logical_params = { 0, LOGICAL_PRECOMP_NS };
+
 #include "../../src/floppy_logical.c"
 #include "../../src/floppy_presets.c"
 
@@ -198,6 +201,16 @@ static void drive_init(struct drive *dr, struct track *t, unsigned int start)
     dr->index_enabled = 1;
 }
 
+/* Every interval the write timer has used, for the precomp test. */
+#define WLOG_MAX 200000
+static uint32_t wlog[WLOG_MAX];
+static unsigned int wlog_n;
+static void wlog_add(uint32_t v)
+{
+    if (wlog_n < WLOG_MAX)
+        wlog[wlog_n++] = v;
+}
+
 /* The write timer: pulses at the intervals in the DMA ring. */
 static void drive_write_check(struct drive *dr)
 {
@@ -205,6 +218,7 @@ static void drive_write_check(struct drive *dr)
     if (on && !dr->writing) {
         /* The first value was preloaded into ARR (EGR.UG). */
         dr->wnext = (double)sim_ticks + dma.buf[0] + 1;
+        wlog_add(dma.buf[0] + 1);
         dr->wcons = 1;
         dma_wdata.ndtr = ARRAY_SIZE(dma.buf) - 1;
     }
@@ -231,6 +245,7 @@ static void drive_run(struct drive *dr, unsigned int usec)
                 if (dr->wnext >= dr->next_t - dr->cell / 2)
                     bit = 1;
                 dr->wnext += dma.buf[dr->wcons] + 1;
+                wlog_add(dma.buf[dr->wcons] + 1);
                 dr->wcons = (dr->wcons + 1) % ARRAY_SIZE(dma.buf);
                 dma_wdata.ndtr = ARRAY_SIZE(dma.buf) - dr->wcons;
                 dr->writes++;
@@ -707,7 +722,7 @@ static void test_info(void)
     CHECK(li.max_size_code == 4 && li.max_sectors == 29, "limits");
 #endif
     CHECK(li.buf_bytes == U_BUF_SZ, "buf bytes");
-    CHECK(li.fork_major == 2 && li.fork_minor == 8, "fork version");
+    CHECK(li.fork_major == 2 && li.fork_minor == 10, "fork version");
     CHECK(li.upstream_major == 1 && li.upstream_minor == 8, "upstream version");
     CHECK(sizeof(struct gw_logical_req) == 10, "request size");
     CHECK(sizeof(struct gw_write_track) == 12, "write track size");
@@ -1070,6 +1085,81 @@ static void test_write_errors(void)
     CHECK(lg_read_prep(&rq, 0) == ACK_BAD_RATE, "rerr: rate");
     floppy_state = ST_command_wait;
     printf("  %-44s ok\n", "Write Track errors: WP, no index, args");
+}
+
+/* ---- MFM write precompensation (PARAMS_LOGICAL, 2.09) -------------------- */
+
+/* Write the same PC 1.44M track with precomp 0 and 125 ns: the pulses must
+ * move by at most 125 ns (9 ticks at 72 MHz) and never drift, and the track
+ * must read back with both. */
+static uint32_t wlog0[WLOG_MAX];
+
+static void test_write_precomp(void)
+{
+    static struct track t;
+    struct drive dr;
+    struct gw_write_track wt = { LENC_MFM, WFLAG_IAM, 500, 18, 2, 80, 50, 22,
+                                 84, 0x4e };
+    struct gw_logical_req rq = RQ(79, 1, 1, 18, 2, 0, 0);
+    const int32_t shift = (LOGICAL_PRECOMP_NS * SAMPLE_MHZ + 500) / 1000;
+    unsigned int len, n0, i, moved = 0, early = 0, late = 0, pass;
+    int64_t drift = 0, max_drift = 0;
+    int32_t d, max_d = 0;
+
+    len = make_write(18, 2, 79, 1, 1, 0, -1);
+    if (len > U_BUF_SZ) {
+        printf("  %-44s skipped (buffer)\n", "MFM write precomp 0 vs 125 ns");
+        return;
+    }
+    rq.rate_kbps = 500;
+    rq.flags = LFLAG_NO_CACHE;
+    n0 = 0;
+    for (pass = 0; pass < 2; pass++) {
+        logical_params.mfm_precomp_ns = pass ? LOGICAL_PRECOMP_NS : 0;
+        blank_track(&t, SD_MFM, 500, 300);
+        drive_init(&dr, &t, 4321);
+        wlog_n = 0;
+        len = make_write(18, 2, 79, 1, 1, 0, -1);
+        CHECK(do_write(&dr, &wt, len) == ACK_OKAY, "precomp %u: ack", pass);
+        CHECK(wres()->status == ACK_OKAY, "precomp %u: status %u", pass,
+              wres()->status);
+        CHECK(wres()->track_bytes == 146 + 18 * 658 - 84,
+              "precomp %u: track bytes %u", pass, wres()->track_bytes);
+        CHECK(do_command_enc(&dr, SD_MFM, 0, &rq) == ACK_OKAY,
+              "precomp %u: read ack", pass);
+        CHECK(reply_hdr()->nr_good == 18, "precomp %u: good %u", pass,
+              reply_hdr()->nr_good);
+        if (pass == 0) {
+            memcpy(wlog0, wlog, wlog_n * sizeof(wlog[0]));
+            n0 = wlog_n;
+        }
+    }
+    logical_params.mfm_precomp_ns = LOGICAL_PRECOMP_NS;
+    CHECK(wlog_n == n0 && n0 > 70000, "precomp: %u vs %u intervals",
+          wlog_n, n0);
+    for (i = 0; i < min_t(unsigned int, wlog_n, n0); i++) {
+        d = (int32_t)wlog[i] - (int32_t)wlog0[i];
+        if (d != 0)
+            moved++;
+        drift += d;
+        if (drift < -1)
+            early++;
+        else if (drift > 1)
+            late++;
+        if (abs(d) > max_d)
+            max_d = abs(d);
+        if (llabs(drift) > max_drift)
+            max_drift = llabs(drift);
+    }
+    /* A pulse moves by one shift; an interval by up to two (+1 rounding). */
+    CHECK(max_d <= 2 * shift + 1, "precomp: interval moved %d ticks", max_d);
+    CHECK(max_drift <= shift + 1, "precomp: pulse moved %lld ticks",
+          (long long)max_drift);
+    CHECK(early > 1000 && late > 1000, "precomp: early %u late %u",
+          early, late);
+    printf("  %-44s ok (%u of %u intervals, %u early, %u late)\n",
+           "MFM write precomp 0 vs 125 ns, read back", moved, n0, early,
+           late);
 }
 
 /* ---- High density (MFM 500 kbit/s): PC 1.2M and 1.44M ------------------ */
@@ -1491,7 +1581,7 @@ static void test_preset_info(void)
     lg_get_info(&li);
     CHECK(li.nr_presets == preset_count && preset_count >= 121,
           "pi: presets %u", li.nr_presets);
-    CHECK(li.fork_minor == 8, "pi: version");
+    CHECK(li.fork_minor == 10, "pi: version");
 }
 
 int main(void)
@@ -1537,6 +1627,7 @@ int main(void)
     test_preset_write_pc720();
     test_write_hd("Write/Read Track, PC 1.2M (15 x 512, 360rpm)", 15, 360);
     test_write_hd("Write/Read Track, PC 1.44M (18 x 512)", 18, 300);
+    test_write_precomp();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

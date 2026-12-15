@@ -204,9 +204,28 @@ def run_write(progs, words, rate, feed_every=None):
     return pulses, gate_ok, underrun, div
 
 
-def check_write(name, words, pulses, div):
+def pulse_cycles(rate, pulse_ns=400):
+    """fdc_wr_pulse_cycles() in fdc_wr_pulse.h."""
+    c = (pulse_ns * 32 * rate + 500000000) // 1000000000
+    return max(1, min(8, c))
+
+
+def patch_pulse(prog, cycles):
+    """fdc_wr_pulse_patch() in fdc_wr_pulse.h: instructions 2-4 get delays
+    P - 1, a, b with a + 1 + b + 1 = 14 - P."""
+    ins, wrap_t, wrap, ss = prog
+    rest = 14 - cycles
+    a = min(7, rest - 2)
+    delays = [cycles - 1, a, rest - 2 - a]
+    ins = list(ins)
+    for i, d in enumerate(delays):
+        ins[2 + i] = (ins[2 + i] & ~0x0700) | (d << 8)
+    return (ins, wrap_t, wrap, ss)
+
+
+def check_write(name, words, pulses, div, pulse=4):
     """Every 1 cell must be a pulse starting 2 PIO cycles into its cell,
-    lasting 4 PIO cycles."""
+    lasting `pulse` PIO cycles."""
     ones = [i for i, c in enumerate(ref.cells_of(words)) if c]
     d = round(div * 256) / 256.0
     errors = 0
@@ -216,7 +235,7 @@ def check_write(name, words, pulses, div):
         return False
     for cell, (s, e) in zip(ones, pulses):
         want_s = math.ceil((cell * 16 + 2) * d)
-        want_e = math.ceil((cell * 16 + 6) * d)
+        want_e = math.ceil((cell * 16 + 2 + pulse) * d)
         if s != want_s or e != want_e:
             errors += 1
             if errors <= 5:
@@ -297,6 +316,32 @@ def main():
                           mfm, rate, ivs, t.expect,
                           note='fdc_wr -> fdc_rd loopback, simulated '
                                'cycle by cycle (sim_pio.py)')
+
+    # The pulse width the firmware sets for each rate (fdc_wr_pulse.h):
+    # about 400 ns, the cells still 16 cycles. Every possible width too.
+    t = ref.build_track(True, 1, seed=3)
+    for rate in (125000, 250000, 300000, 500000, 1000000):
+        p = pulse_cycles(rate)
+        wp = dict(progs, fdc_wr=patch_pulse(progs['fdc_wr'], p))
+        pulses, gate_ok, underrun, div = run_write(wp, t.words, rate)
+        good = check_write('pulse_%d' % rate, t.words, pulses, div, p) \
+            and gate_ok and not underrun
+        ns = p * 1e9 / (32 * rate)
+        ok &= good
+        print('PASS' if good else 'FAIL',
+              'write at %7d bit/s: %d-cycle pulses (%.0f ns), 16 cycles/cell'
+              % (rate, p, ns))
+    widths_ok = True
+    for p in range(1, 9):
+        wp = dict(progs, fdc_wr=patch_pulse(progs['fdc_wr'], p))
+        pulses, gate_ok, underrun, div = run_write(wp, t.words[:200], 500000)
+        good = check_write('pulse_%dc' % p, t.words[:200], pulses, div, p) \
+            and gate_ok and not underrun
+        widths_ok &= good
+        if not good:
+            print('FAIL write with %d-cycle pulses' % p)
+    ok &= widths_ok
+    print('PASS' if widths_ok else 'FAIL', 'pulses of 1 to 8 cycles, each cell 16 cycles')
 
     # Underrun: one word per 300 PIO cycles where 256 are needed.
     t = ref.build_track(True, 1, seed=3)

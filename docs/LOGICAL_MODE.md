@@ -22,6 +22,8 @@ This fork of the Greaseweazle firmware (`fordp2002/greaseweazle-firmware`) adds 
 | 2.06 | `gw-next` | 2 | As 2.05, with Detect Gotek (80) |
 | 2.07 | `gw-next` | 2 | As 2.06, with MFM up to 500 kbit/s in Read Sectors FDC (82) and Write Sectors FDC (83). Protocol unchanged |
 | 2.08 | `gw-next` | 2 | As 2.07. Write Sectors FDC (83) never writes a data field late: if the moment has passed, the sector waits for the next revolution. Read and verify no longer take a second data field after one ID. `GETINFO_FDC` `api_version` 3: `unlocks` is 16 bits, followed by `late_writes` |
+| 2.09 | `gw-next` | 2 | As 2.08. MFM write precompensation in logical Write Track (66) and Write Sectors (75), 125 ns by default: `PARAMS_LOGICAL` gains `mfm_precomp_ns`, and `CMD_SET_PARAMS` accepts a shorter struct. `fork_features` bit 5 |
+| 2.10 | `gw-next` | 2 | As 2.09, with Probe Drive (78), from the unreleased 2.04: finds drives and discs without reading flux; new in 2.10, its whole check (`PROBE_O_WHOLE`) also runs the motor and Detect Gotek's checks, one command per drive. `fork_features` bit 3 |
 
 Protocol 2 replaces the four encoding-specific READ FM/MFM commands of the earlier fork versions (0.1, 0.2). Commands 64–67 now mean Read Track, Read Sector, Write Track and Write Sector, with the encoding as a parameter.
 
@@ -70,7 +72,7 @@ The start-up query, `CMD_GET_INFO` index `GETINFO_FIRMWARE` (0), the one `gw inf
 | 18–19 | Reserved | 0 |
 | 20–21 | `fork_tag` | `"GL"` (47 4C). **0, 0 means stock firmware**, the bootloader, or Greaseweazle Logical before 2.05 |
 | 22–23 | `fork_major`, `fork_minor` | As `GETINFO_LOGICAL`'s, e.g. 2, 5 |
-| 24–27 | `fork_features` | Bit 0: logical mode, protocol 2 (commands 64–67). Bit 1: preset commands (74, 75). Bit 2: the FDC engine is running (82, 83). Bit 3: Probe Drive (78), from 2.04. Bit 4: Detect Gotek (80), from 2.06. Other bits 0 |
+| 24–27 | `fork_features` | Bit 0: logical mode, protocol 2 (commands 64–67). Bit 1: preset commands (74, 75). Bit 2: the FDC engine is running (82, 83). Bit 3: Probe Drive (78), from 2.10. Bit 4: Detect Gotek (80), from 2.06. Bit 5: MFM write precompensation (`mfm_precomp_ns` in `PARAMS_LOGICAL`), from 2.09. Other bits 0 |
 | 28–31 | Padding | 0 |
 
 - **Why it's safe:** stock firmware sends bytes 18–31 as zeros, and stock host tools read only the first 18, so `gw` behaves exactly as before.
@@ -111,6 +113,7 @@ struct packed gw_logical_info {
 | 65 | `CMD_READ_SECTOR` (Read Sector) | 12 | Read one sector, `first_sector` (`nr_sectors` must be 1) |
 | 66 | `CMD_WRITE_TRACK` (Write Track) | 14, then data | Write a whole formatted track from index to index |
 | 67 | `CMD_WRITE_SECTOR` (Write Sector) | 12 | Reserved: `ACK_NOT_IMPLEMENTED` for every encoding |
+| 78 | `CMD_PROBE_DRIVE` (Probe Drive) | 6 or 7 | 2.10: is there a drive on this select line, is a disc turning, at what speed? Never touches a motor, except in the whole check (`PROBE_O_WHOLE`), which also says Gotek or real drive |
 | 80 | `CMD_DETECT_GOTEK` (Detect Gotek) | 3 | 2.06: is this drive certainly a Gotek? Never moves the head |
 
 Before issuing any of these, the host selects the bus and drive, starts the motor, and seeks, using the normal commands (`CMD_SET_BUS_TYPE`, `CMD_SELECT`, `CMD_MOTOR`, `CMD_SEEK`, `CMD_HEAD`). Logical mode does not move the head. Double stepping is done by the host, which seeks to cylinder 2 × *t* and asks for `cyl_id` = *t*.
@@ -299,17 +302,106 @@ What a host needs to know:
 - **Ask again whenever the drive might have changed:** on connecting, and after the bus type or drive number changes. The firmware doesn't remember the answer, and doesn't stop a host that ignores it: `CMD_SEEK` works as in stock firmware.
 - **Firmware without it:** see bit 4 of `fork_features`. Without the command, treat every drive as real.
 
-### Negative cylinders (2.03, emulators only)
+### Probe Drive (2.10)
 
-`CMD_SET_PARAMS` index `0x40` (`PARAMS_LOGICAL`) sets session options of this fork; `CMD_GET_PARAMS` reads them back; `CMD_RESET` clears them.
+A quick look at one drive (written for 2.04 in `logical-v2-mfm`, first released in 2.10, `fork_features` bit 3), for hosts that search for a drive (jsbeeb's *Auto*) or want to know whether there is a disc in before reading. It replaces a stock flux read per drive.
 
 ```c
-struct packed gw_params_logical {
-    int8_t min_cyl;   /* lowest cylinder CMD_SEEK accepts: -16 to 0 (default 0) */
+struct packed gw_probe_req {      /* 4 or 5 bytes */
+    uint8_t unit;         /* drive to probe, as CMD_SELECT */
+    uint8_t max_steps;    /* step out up to this many times until TRK0
+                           * (0: don't move the head) */
+    uint16_t max_ms;      /* watch the index for up to this long
+                           * (0 -> 500, at most 2000) */
+    uint8_t options;      /* PROBE_O_*; may be left out (length 6): 0 */
+};
+struct packed gw_probe_result {   /* 16 bytes, 20 with PROBE_O_WHOLE */
+    uint8_t status;       /* ACK_OKAY */
+    uint8_t flags;        /* PROBE_F_* */
+    uint8_t nr_index;     /* index pulses seen while watching (max 255) */
+    uint8_t steps;        /* steps taken towards track 0 */
+    uint32_t index_us;    /* time between the last two pulses (0: fewer than 2) */
+    uint32_t first_index_us; /* watch start to the first pulse (0: none) */
+    uint32_t elapsed_us;  /* command start to finish */
+    /* With PROBE_O_WHOLE only: */
+    uint8_t drive;        /* PROBE_DRIVE_*: NONE 0, REAL 1, GOTEK 2 */
+    uint8_t gotek_doubts; /* GOTEK_D_*, if Detect Gotek's checks ran */
+    uint16_t _rsvd;       /* 0 */
 };
 ```
 
+| Flag | Bit | Meaning |
+|---|---|---|
+| `PROBE_F_TRK0` | 0 | TRK0 asserted at the end |
+| `PROBE_F_WRPROT` | 1 | WRPROT asserted at the end |
+| `PROBE_F_RECAL_OK` | 2 | `max_steps` was not 0, and TRK0 was found within it |
+| `PROBE_F_PIN34_VALID` | 3 | This board can read pin 34 (V4, V4.1, F7 v3, F7 Slim, F1 Plus...) |
+| `PROBE_F_PIN34` | 4 | Pin 34 asserted: READY or DISK CHANGE, depending on the drive and its jumpers |
+| `PROBE_F_MOTOR` | 5 | Whole check only: the index was watched (again) with this unit's motor on |
+
+The exchange:
+
+1. The host sets the bus type (`CMD_SET_BUS_TYPE`), and turns the motor on with `CMD_MOTOR` if it wants to see the index on a real drive. Probe Drive doesn't touch the motor. On a Shugart bus one `CMD_MOTOR` serves all four units. A Gotek gives index pulses whenever it is selected.
+2. The host sends the command. The device checks the arguments (`ACK_NO_BUS`, `ACK_BAD_UNIT`, `ACK_BAD_LOGICAL_ARGS` for `max_ms` over 2000), selects the unit and, if `max_steps` is not 0, steps out until TRK0 is seen, at most `max_steps` times. Then it ACKs.
+3. It watches the index line until it has seen two pulses (so `index_us` is known), or until `max_ms` has passed. Then it reads TRK0, WRPROT and pin 34, restores the drive selection the host had before the command, and sends `gw_probe_result`.
+
+Reading the result:
+
+| Seen | Likely meaning |
+|---|---|
+| `nr_index` ≥ 2, `index_us` about 200,000 (300 rpm) or 166,667 (360 rpm) | A drive with a disc in, turning |
+| `nr_index` 0, `PROBE_F_RECAL_OK` | A drive, but no disc, the motor is off, or the door is open |
+| `nr_index` 0, `max_steps` ≥ 84 and no `PROBE_F_RECAL_OK` | No drive on that select line |
+| `nr_index` 0, `max_steps` 0, no `PROBE_F_TRK0` | No drive, or a drive with no disc away from track 0: probe again with `max_steps` |
+
+Timing: at 300 rpm two pulses come within 400 ms, so `max_ms` 0 (500 ms) always gets `index_us` from a turning disc. A probe that finds nothing takes `max_ms`. Each step takes the `step_delay` of `CMD_SET_PARAMS` (10 ms by default), so `max_steps` = 84 costs up to 0.85 s on an empty select line. A fast search probes with `max_steps` 0 first and recalibrates only the drives that gave no index.
+
+#### The whole check: `PROBE_O_WHOLE`
+
+With `options` bit 0 set (command length 7), one Probe Drive does the whole check of one drive, so a host searching for drives sends one command per drive number and needs no motor or Gotek logic of its own:
+
+1. Every motor is turned off, and left off, as for Detect Gotek: cabling decides which select line a drive listens to, and a drive turning with every motor off is the sign of a Gotek.
+2. The unit is selected and stepped out to track 0 (`max_steps`, which must be at least 1: 0 is `ACK_BAD_LOGICAL_ARGS`, as is any other option bit), and the index is watched for up to `max_ms`.
+3. Then, by what was seen:
+   - **Two or more index pulses:** something turns with the motors off. Detect Gotek's checks run (as command 80) and decide: `drive` is `PROBE_DRIVE_GOTEK` if they pass, or `PROBE_DRIVE_REAL` with their reasons in `gotek_doubts` (a drive that turns by itself).
+   - **No TRK0** after `max_steps`: `PROBE_DRIVE_NONE`.
+   - **TRK0 but no index:** a real drive, not turning. Its motor is turned on (with the usual motor delay, `motor_delay` of `CMD_SET_PARAMS`), `PROBE_F_MOTOR` is set and the index watched again for `max_ms`, then the motor is turned off. `drive` is `PROBE_DRIVE_REAL`; `nr_index` and `index_us` say whether a disc is in, and its speed.
+
+The reply is 20 bytes. Without the option, the request and the 16-byte reply are as before, and the command never touches a motor. The watchdog is kicked throughout, so the longest case (steps, motor delay, two watches) is safe. The whole check is in 2.10 and later; the unreleased 2.04 in `logical-v2-mfm` answers the 7-byte form with `ACK_BAD_COMMAND`.
+
+Seen on the bench, 15 Dec 2026 (Greaseweazle Next, 2.10, `max_steps` 84, `max_ms` 600, Gotek on Shugart drive 1): drives 0 and 2 `PROBE_DRIVE_NONE` in 1.34 s each; drive 1 `PROBE_DRIVE_GOTEK`, doubts 0, 79 steps, 2.7 s; PC drive B the same Gotek, 1.86 s; drive 3 `ACK_BAD_UNIT`. The real-drive path (motor on) has been tested on the PC only so far. `tools/gwl_image` searches a bus with four of these commands in about 5 s.
+
+Stepping leaves the unit's cylinder unknown, so the next `CMD_SEEK` resynchronises with the stock code, which takes no steps when the head is already at track 0. The sector cache is discarded, as for any command other than the reads. Probe Drive writes nothing and doesn't use the flux timers.
+
+Seen on the bench, 15 Dec 2026 (Greaseweazle Next, 2.10, Gotek on Shugart drive 1): drive 1 gave index pulses with the motors off, `index_us` 199,962, and TRK0 after 79 steps; drives 0 and 2 gave nothing, and no TRK0 after 84 steps (1.44 s each); drive 3 is `ACK_BAD_UNIT` (the Next has three selects). A Shugart drive 1 also answers as PC drive B, since they share pin 12, so a host should search one bus first. `tools/gwl_image` in `test-code` does this when it connects.
+
+### Session options: `PARAMS_LOGICAL`
+
+`CMD_SET_PARAMS` index `0x40` (`PARAMS_LOGICAL`) sets session options of this fork; `CMD_GET_PARAMS` reads them back; `CMD_RESET` puts them back to their defaults, as does power-up.
+
+```c
+struct packed gw_params_logical {
+    int8_t min_cyl;          /* 2.03: lowest cylinder CMD_SEEK accepts: -16 to 0 (default 0) */
+    uint8_t mfm_precomp_ns;  /* 2.09: MFM write precompensation, 0-255 ns (default 125) */
+};
+```
+
+From 2.09, `CMD_SET_PARAMS` may send fewer bytes than the struct (at least 1): the rest keep their values. A host written for 2.03, which sends only `min_cyl`, so leaves precompensation at its default. Firmware before 2.09 refuses a 2-byte struct with `ACK_BAD_COMMAND`; check bit 5 of `fork_features` first.
+
+#### Negative cylinders (2.03, emulators only)
+
 With `min_cyl` below 0, `CMD_SEEK` steps below track 0, for emulators that count steps taken past it (FlashFloppy with the bench option `da-negative-steps`, which enters Direct Access mode after N such steps). Seek initialisation then also steps inwards from track 0 until TRK0 is released, as for flippy drives, so it finds cylinder 1 even if the emulator was left below track 0. **Never use it with a real drive:** its head stops at track 0, so the firmware would lose track of the head.
+
+#### MFM write precompensation (2.09)
+
+On a real disc, flux transitions close together push each other apart as they are read (peak shift): a short interval reads long and the long one beside it reads short. Write precompensation moves those transitions the other way as they are written. Without it, a real 3.5 inch HD drive wrote tracks it could not read back reliably (`docs/ISSUES.md` no. 6 in the `test-code` branch).
+
+Logical Write Track (66) and Write Sectors (75) use the rule of gw's `--precomp` and the PC's 82077 controller. A transition with a 2-cell interval before it and 3 or more after it is written early by `mfm_precomp_ns`; one with 3 or more before and 2 after is written late by the same. Other transitions do not move, and the track keeps its length.
+
+- **Default 125 ns**, at every rate and cylinder, as the 82077 uses. A Gotek should not notice it, as FlashFloppy measures each interval to the nearest cell; the Gotek quick level is the check.
+- **0** writes without it, as before 2.09 and as `gw write` does without `--precomp`.
+- **FM** is never precompensated.
+- The FDC commands (81–83) do not precompensate yet.
 
 ## ACK codes
 

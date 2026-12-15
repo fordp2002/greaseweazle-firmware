@@ -14,10 +14,15 @@
  * See the file COPYING for more details, or visit <http://unlicense.org>.
  */
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 #include "test_track.h"
+
+#ifndef ARRAY_SIZE
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#endif
 
 static int failures, checks;
 #define CHECK(cond, ...) do {                       \
@@ -143,6 +148,9 @@ static void test_adfs_matches_reference(void)
 
 /* Encode, feed the flux to the decoder for one revolution's worth of
  * intervals, and check every sector. */
+/* MFM write precompensation for round_trip(), in ns (0 = none). */
+static unsigned int rt_precomp_ns;
+
 static void round_trip(const char *name, unsigned int enc, unsigned int nsec,
                        unsigned int n, int iam, uint8_t gap4a, uint8_t gap1,
                        uint8_t gap2, uint8_t gap3, uint8_t gap_byte,
@@ -176,6 +184,7 @@ static void round_trip(const char *name, unsigned int enc, unsigned int nsec,
     memset(seen, 0, sizeof(seen));
 
     se_init(&e, enc, &l, hdrs, data, cell_q16);
+    se_set_precomp(&e, (rt_precomp_ns * sample_mhz << 12) / 1000u);
     sd_init(&d, enc, cell_q4);
     sd_set_buffer(&d, dbuf, sizeof(dbuf));
     /* Run until well past the last sector. */
@@ -245,6 +254,72 @@ static void test_fm_iam(void)
     printf("  %-48s ok\n", "FM index address mark (FC/D7)");
 }
 
+/* Precompensation moves each pulse exactly as gw write --precomp does
+ * (bit patterns 10100: early; 00101: late), against the same track encoded
+ * without it, and nothing else: the same number of intervals to the last
+ * CRC, the same track length. */
+static void test_precomp(const char *name, unsigned int rate_kbps,
+                         unsigned int sample_mhz, unsigned int ns)
+{
+    static uint8_t cells[200000];
+    static int64_t t0[200000];
+    struct sector_encoder e0, e1;
+    struct se_layout l = { 18, 1, 80, 50, 22, 84, 0x4e, 512 };
+    uint8_t order[MAX_SEC];
+    uint32_t cell_q16 = ((uint32_t)sample_mhz * 500u << 16) / rate_kbps;
+    uint32_t p_q12 = (ns * sample_mhz << 12) / 1000u;
+    double p_ticks = (double)p_q12 / 4096.0;
+    unsigned int i, n = 0, done0 = 0, done1 = 0, early = 0, late = 0, worst_at = 0;
+    int64_t sum0 = 0, sum1 = 0;
+    double worst = 0;
+
+    for (i = 0; i < 18; i++)
+        order[i] = i + 1;
+    make_sectors(18, 512, 79, 1, 2, order, -1);
+    se_init(&e0, SD_MFM, &l, hdrs, data, cell_q16);
+    se_init(&e1, SD_MFM, &l, hdrs, data, cell_q16);
+    se_set_precomp(&e1, p_q12);
+    while (n < ARRAY_SIZE(cells) - 1) {
+        uint32_t a = se_next_interval(&e0), b = se_next_interval(&e1);
+        sum0 += a;
+        sum1 += b;
+        cells[n] = (uint8_t)(((uint64_t)a * 65536 + cell_q16 / 2) / cell_q16);
+        t0[n] = sum1 - sum0;  /* where pulse n is, against no precomp */
+        n++;
+        if (!done0 && se_data_done(&e0))
+            done0 = n;
+        if (!done1 && se_data_done(&e1))
+            done1 = n;
+        if (done0 && (n > done0 + 1000))
+            break;
+    }
+    /* Pulse k (ending interval k) moves by the intervals either side. */
+    for (i = 0; i + 1 < n; i++) {
+        double want = 0, err;
+        if ((cells[i] == 2) && (cells[i + 1] >= 3)) {
+            want = -p_ticks;
+            early++;
+        } else if ((cells[i] >= 3) && (cells[i + 1] == 2)) {
+            want = p_ticks;
+            late++;
+        }
+        err = fabs((double)t0[i] - want);
+        if (err > worst) {
+            worst = err;
+            worst_at = i;
+        }
+    }
+    CHECK(worst <= 1.0, "%s: pulse %u is %.2f ticks from its place", name,
+          worst_at, worst);
+    CHECK(early > 1000 && late > 1000, "%s: %u early, %u late", name, early,
+          late);
+    CHECK(done0 == done1, "%s: last CRC after %u intervals, not %u", name,
+          done1, done0);
+    CHECK(e0.track_bytes == e1.track_bytes, "%s: track bytes", name);
+    printf("  %-48s ok (%u early, %u late, within %.2f ticks)\n", name,
+           early, late, worst);
+}
+
 int main(void)
 {
     printf("sector_encode tests (Write Track encoder)\n");
@@ -273,6 +348,18 @@ int main(void)
                80, 50, 22, 84, 0x4e, 500, 50, -1);
     round_trip("MFM 360K, 50 MHz clock (fractional cell)", SD_MFM, 9, 2, 1,
                80, 50, 22, 80, 0x4e, 300, 50, -1);
+    test_precomp("precomp 125 ns, 1.44M, 72 MHz", 500, 72, 125);
+    test_precomp("precomp 125 ns, 1.44M, 50 MHz", 500, 50, 125);
+    test_precomp("precomp 125 ns, 720K, 50 MHz", 250, 50, 125);
+    test_precomp("precomp 255 ns, 720K, 72 MHz", 250, 72, 255);
+    rt_precomp_ns = 125;
+    round_trip("MFM 1.44M with 125 ns precomp, 50 MHz", SD_MFM, 18, 2, 1,
+               80, 50, 22, 84, 0x4e, 500, 50, -1);
+    round_trip("MFM 720K with 125 ns precomp, 72 MHz", SD_MFM, 9, 2, 1, 80,
+               50, 22, 80, 0x4e, 250, 72, -1);
+    round_trip("FM DFS, precomp asked (ignored for FM)", SD_FM, 10, 1, 0, 16,
+               0, 11, 21, 0xff, 125, 72, -1);
+    rt_precomp_ns = 0;
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

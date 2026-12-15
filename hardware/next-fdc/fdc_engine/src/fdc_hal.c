@@ -12,6 +12,7 @@
 
 #include "fdc_flux.pio.h"
 #include "fdc_hal.h"
+#include "fdc_wr_pulse.h"
 
 #define TXSTALL(sm)	(1u << (PIO_FDEBUG_TXSTALL_LSB + (sm)))
 
@@ -156,8 +157,32 @@ int fdc_hal_read(fdc_hal_t *h, uint32_t *intervals, int max)
 
 void fdc_hal_write_rate(fdc_hal_t *h, uint32_t data_rate)
 {
+	uint16_t ins[FDC_WR_NR_PATCHED];
+	uint32_t i;
+
 	/* 16 PIO cycles per cell, 2 cells per data bit. */
 	pio_sm_set_clkdiv(h->pio, h->wr_sm, (float)clock_get_hz(clk_sys) / ((float)data_rate * 32.0f));
+
+	/* A WDATA pulse of about 400 ns at this rate (fdc_wr_pulse.h). The
+	 * machine is stopped here. Instruction memory is write-only, so patch
+	 * the assembled copy; jumps are relocated by the program's offset, as
+	 * pio_add_program() does. Every writer on this PIO block shares the
+	 * program: only one writes at a time, and each sets its rate first. */
+	for (i = 0; i < FDC_WR_NR_PATCHED; i++)
+	{
+		ins[i] = fdc_wr_program_instructions[FDC_WR_PULSE_INSTR + i];
+	}
+	fdc_wr_pulse_patch(ins, fdc_wr_pulse_cycles(data_rate));
+	for (i = 0; i < FDC_WR_NR_PATCHED; i++)
+	{
+		uint16_t v = ins[i];
+
+		if ((v & 0xe000u) == 0u)
+		{
+			v = (uint16_t)(v + h->wr_offset);	/* JMP: relocate */
+		}
+		h->pio->instr_mem[h->wr_offset + FDC_WR_PULSE_INSTR + i] = v;
+	}
 }
 
 void fdc_hal_write_start(fdc_hal_t *h)

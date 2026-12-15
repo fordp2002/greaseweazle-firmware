@@ -29,6 +29,7 @@
 #include "fdc_sector.h"
 #include "fdc_stream.h"
 #include "fdc_write.h"
+#include "fdc_wr_pulse.h"
 
 typedef struct
 {
@@ -476,6 +477,46 @@ static int test_ring(void)
 	return fails ? 1 : 0;
 }
 
+/* fdc_wr_pulse.h: about 400 ns at each rate, each cell still 16 cycles,
+ * and only the delay fields change. Returns the number of failures. */
+static int test_wr_pulse(void)
+{
+	static const uint32_t rates[] = {125000, 250000, 300000, 500000, 1000000};
+	static const uint32_t want[] = {2, 3, 4, 6, 8};
+	uint32_t i;
+	uint32_t p;
+	int fails = 0;
+
+	for (i = 0; i < sizeof(rates) / sizeof(rates[0]); i++)
+	{
+		if (fdc_wr_pulse_cycles(rates[i]) != want[i])
+		{
+			printf("FAIL wr_pulse: %u bit/s gives %u cycles, want %u\n", rates[i], fdc_wr_pulse_cycles(rates[i]), want[i]);
+			fails++;
+		}
+	}
+	for (p = 1; p <= FDC_WR_PULSE_MAX; p++)
+	{
+		/* fdc_wr's instructions 2-4 as assembled. */
+		uint16_t ins[FDC_WR_NR_PATCHED] = {0xbb42, 0xb742, 0x1100};
+		uint32_t cycles = 0;
+		uint32_t k;
+
+		fdc_wr_pulse_patch(ins, p);
+		for (k = 0; k < FDC_WR_NR_PATCHED; k++)
+		{
+			cycles += ((ins[k] & FDC_WR_DELAY_MASK) >> FDC_WR_DELAY_SHIFT) + 1u;
+		}
+		if ((cycles != 14u) || (((ins[0] & FDC_WR_DELAY_MASK) >> FDC_WR_DELAY_SHIFT) + 1u != p) || ((ins[0] & ~FDC_WR_DELAY_MASK) != 0xb842) || ((ins[1] & ~FDC_WR_DELAY_MASK) != 0xb042) || ((ins[2] & ~FDC_WR_DELAY_MASK) != 0x1000))
+		{
+			printf("FAIL wr_pulse: %u-cycle pulse patched to %04x %04x %04x\n", p, ins[0], ins[1], ins[2]);
+			fails++;
+		}
+	}
+	printf("%s wr_pulse: about 400 ns at each rate, cells of 16 cycles\n", fails ? "FAIL" : "PASS");
+	return fails;
+}
+
 static int by_name(const void *a, const void *b)
 {
 	return strcmp(*(char * const *)a, *(char * const *)b);
@@ -530,6 +571,8 @@ int main(int argc, char **argv)
 	fails += test_encoder(dir);
 	tests++;
 	fails += test_ring();
+	tests++;
+	fails += test_wr_pulse();
 	tests++;
 
 	printf("\n%-28s %5s %7s %7s %7s  %s\n", "pattern", "kind", "flux", "items", "unlock", "result");

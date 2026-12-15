@@ -33,7 +33,12 @@
 #define GK_MAX_ERROR_NS   25
 #define GK_MIN_PULSES     10000
 
+/* Probe Drive's whole check (floppy_probe.c) starts these checks with
+ * gk_chain_start(); they then report to it, not to the host. */
+static void probe_gotek_done(bool_t is_gotek, uint8_t doubts);
+
 static struct {
+    bool_t chained;          /* started by Probe Drive, not the host */
     int prev_unit;           /* unit_nr before the command (-1: none) */
     bool_t reading;          /* settled, and the flux read started */
     bool_t skip;             /* the next interval is not a whole one */
@@ -77,6 +82,17 @@ static uint8_t gk_prep(uint8_t nr)
     gk.start = time_now();
     floppy_state = ST_detect_gotek;
     return ACK_OKAY;
+}
+
+/* For Probe Drive's whole check: the unit is selected and every motor is
+ * already off. The selection is left as it is. */
+static void gk_chain_start(void)
+{
+    memset(&gk, 0, sizeof(gk));
+    gk.chained = TRUE;
+    gk.prev_unit = unit_nr;
+    gk.start = time_now();
+    floppy_state = ST_detect_gotek;
 }
 
 static void gk_start_read(void)
@@ -177,6 +193,11 @@ static void gk_finish(void)
         doubts |= GOTEK_D_FEW_PULSES;
     if (error_ns > GK_MAX_ERROR_NS)
         doubts |= GOTEK_D_RAGGED;
+
+    if (gk.chained) {
+        probe_gotek_done(doubts == 0, doubts);
+        return;
+    }
 
     memset(res, 0, sizeof(*res));
     res->status = ACK_OKAY;
