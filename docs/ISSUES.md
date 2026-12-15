@@ -199,3 +199,194 @@ At 13:35, part-way through a quick level, cylinder 40 became unreadable on every
 - **Tests** (`tests/ctrl_host`, every format): a 2.9 ms stall just after an ID, as RDATA pausing and as the core stopping (FIFO full, pulses lost). Each holds back one write, and all sectors then verify in place. A second data field 46 bytes late is not read as the sector. Without the fixes these tests fail as on the bench: the data mark moved 15 to 24 bytes and an ID was lost.
 - **Bench, 9 December 2026:** Greaseweazle Next, FDC image 2.08, FlashFloppy `3.44-d5`. The quick level passed, 739 tests. No write was held back (`late_writes` 0 for every scratch format).
 - **Still open:** the cause of the 8 December stall is unknown. If it happens again, `late_writes` will count it, and the sector will be written a revolution later instead of over the next ID.
+
+## 6. No write precompensation: 1.44M writes have half the margin on a real disc
+
+### 6.1 What happened (9 December 2026)
+
+First real-disc writes (`REAL_DISC_TEST_PLAN.md` §8.1): Greaseweazle Next 2.08, TEAC FD-235HG, an HD disc formatted 1.44M by a PC. Logical whole-track writes (75) gave one bad sector on two of four tracks (C79/H1 R2, C40/H0 R11). The timing spread of the flux was about double the PC's on every track, outer ones too.
+
+### 6.2 Cause
+
+**Peak shift, with no precompensation to correct it.** On a real disc, neighbouring flux changes push each other apart: short spacings read long and long ones read short. Average offset of each pulse group from its ideal spacing:
+
+| C79/H1 | 2 µs | 3 µs | 4 µs | Timing spread (cells) |
+|---|---|---|---|---|
+| PC write | +31 ns | +3 | −75 | 0.073 |
+| Ours, logical 75 (no precompensation) | +75 | −53 | −82 | 0.099 |
+| Stock `gw write`, default (no precompensation) | (as ours) | | | 0.100 |
+| Stock `gw write --precomp 0=125` | −9 | +13 | −3 | 0.047 |
+
+- **No firmware path applies precompensation:** stock Greaseweazle leaves it to the host tool, and `gw write` applies none unless asked.
+- **The two bad sectors lie on weak spots in the media:** C79/H1 about 13–16 ms after the index, C40/H0 about 112–114 ms. Each is the worst stretch of its track in the PC's own write too, which only just survived it. Our unprecompensated writes don't have the margin. C79/H1's spot fails even with precompensation.
+- **Not our code:** a stock `gw write` without precompensation gives the same result as logical Write Sectors.
+
+### 6.3 Plan (agreed 9 December 2026)
+
+- **Logical Write Sectors (75):**
+  - it builds the track as flux on the device, so the encoder can shift pulses as `gw` does: a fixed shift, for MFM on HD from cylinder 0;
+  - the amount (125 ns to start with) should be settable, and 0 must turn it off.
+- **The FDC engine (83, later 81):**
+  - its PIO writer works in whole cells, at 16 PIO cycles per cell: 62.5 ns at 500 kbit/s, so 125 ns is 2 cycles;
+  - precompensation means the writer program placing each pulse a cycle or two early or late, by the bit pattern;
+  - this is a design change to `fdc_flux.pio`, with PC tests in the PIO simulator first.
+- **Test again on the real disc** on clean tracks, and keep away from C79/H1 and C40/H0's weak spots or use another disc.
+- **DD (720K)** probably needs less precompensation; measure it in Part A the same way.
+
+### 6.4 Done in 2.09 (9 December 2026, `gw-next`, not committed)
+
+- **Logical Write Track (66) and Write Sectors (75)** precompensate MFM with gw's rule: a pulse with a 2-cell interval before it and 3 or more after goes early, the opposite case late. The shift is `mfm_precomp_ns` in `PARAMS_LOGICAL` (`LOGICAL_MODE.md`), 125 ns by default (⚠ the owner to confirm the default), at every rate and cylinder; 0 turns it off. FM is never precompensated. `fork_features` bit 5.
+- **PC tests:**
+  - the encoder matches gw's `Precomp.apply` to within 0.00 ticks at 72 MHz over a whole 1.44M track (17,804 of 39,998 pulses moved);
+  - a 1.44M write with 0 and 125 ns gives the same data and length, and no pulse moves by more than 125 ns;
+  - FM is unchanged.
+- **Still to do:**
+  - the Gotek quick level (precomp should make no difference there);
+  - the FDC engine (6.3).
+
+### 6.5 Real disc with 2.09: right inside, too much outside (9 December 2026)
+
+Flashed onto the Greaseweazle Next; logical Write Sectors (75) on the TEAC FD-235HG (`REAL_DISC_TEST_PLAN.md` §8.1):
+
+- **C79/H0:** spread 0.091 → **0.039** cells (the PC's own write 0.060); 2/3/4-cell means −10/+25/+15 ns.
+- **C0/H1:** 0.061 → **0.095**; means −47/+57/+50 ns: overcorrected. Near the edge of the disc the bits are longer, so there is little peak shift to cancel.
+- **Proposed ⚠ (awaiting the owner):** precompensate only from a given cylinder up. A second setting in `PARAMS_LOGICAL`, `mfm_precomp_cyl` (precompensate from this cylinder up), would do it, like the precompensation start cylinder of older PC BIOSes and of 5.25 inch drives. Measure the middle (C40/H1, 0 and then 125 ns: two track writes) to choose the default; 40 is the usual choice.
+- **Owner, 9 Dec 2026: deferred.** A real PC's 82077 uses a fixed 125 ns at every cylinder for floppies (the BIOS precomp start cylinder is for hard discs), and the PC's own write on C0/H0 shows the same sign of overcorrection (−23/+33/+22 ns), so 2.09 stays as it is for now. Open check, if it comes back: one write on C0/H0 with 125 ns, to compare like for like with the PC's write on the same track and head. Moved on to Part A (720K).
+
+## 7. Write Sectors FDC wrote an unreadable data field on a real disc
+
+### 7.1 What happened (9 December 2026)
+
+Part B step 4, the first write (`REAL_DISC_TEST_PLAN.md` §8.1): Greaseweazle Next 2.09 (FDC image), TEAC FD-235HG, disc 1, C79/H0, one sector (R=8) with Write Sectors FDC (83), no verify.
+
+- **The reply was OK** (late_writes 0, no PIO stall), but **R=8 has no readable data field**: logical, FDC and stock flux reads all lose it, on every revolution. The other 17 sectors and every ID are intact.
+- **The write is in the right place:** the gap 2 bytes are intact, and the A1 marks start 11 µs after where a controller would put them.
+- **What was written is too noisy to decode.** In R=8's data field, the 2/3/4-cell intervals average 2.144 / 2.899 / 3.855 µs with a scatter (sd) of 0.17–0.24 µs. For comparison:
+
+  | Writer, same drive | 2 / 3 / 4 cells (µs) | sd (µs) |
+  |---|---|---|
+  | **Write Sectors FDC (83), no precomp** | 2.144 / 2.899 / 3.855 | **0.17–0.24** |
+  | Logical 75, 2.08, no precomp (C79/H1, C40/H0) | 2.07 / 2.94 / 3.90 | 0.06–0.08 |
+  | Logical 75, 2.09, 125 ns (C79/H0, R=5) | 2.08 / 3.00 / 3.96 | 0.08–0.09 |
+  | Stock `gw write --precomp 0=125` | 1.98 / 3.01 / 3.99 | 0.04–0.05 |
+
+  The missing precomp explains why the averages are pulled together, but not the scatter, which is about three times that of an unprecompensated logical write.
+- Flux: `~/fordp2002/realdisc-runs/2026-12-09-partB-1440/fail-step4-C79H0-R8.scp`. Write budget: 8 tracks, 1 sector.
+
+### 7.2 What it is not (from the code)
+
+- **The PIO program:** `fdc_wr` is 16 cycles a cell on every path.
+- **Its clock:** 150 MHz / 9.375, so at most one system clock (7 ns) of fractional-divider jitter.
+- **A FIFO stall:** the engine checks the PIO's TXSTALL flag after each write, and it reported none.
+- **Density select:** neither path drives pin 2.
+- **The pulse is shorter than stock's:** 4 PIO cycles (250 ns at HD), where stock is 400 ns. Within drive specs, and a drive takes its timing from the asserting edge, which the 74LS07 drives hard. A suspect, not a cause.
+
+**The Gotek can't show this:** FlashFloppy rounds every written interval to the nearest cell, so ±0.2 µs of jitter disappears.
+
+### 7.3 Proposed ⚠ (awaiting the owner)
+
+1. **Measure the WDATA pin itself during an FDC write, with no disc.** Either a logic analyser on WDATA, or the RP2350 timestamping its own WDATA pin with a spare PIO state machine (`gw_capture`, 20 ns resolution; a PIO can read any pin). Do it on the Gotek, so no media is used.
+   - jitter on the pin: firmware;
+   - clean on the pin: the drive side (pulse width, or how a spliced sector overwrites).
+2. Then fix, and check on the Gotek with the pin measurement, before the next real-disc write.
+3. Part B step 4 is stopped. Steps 5–7 also use Write Sectors FDC and wait for this.
+
+### 7.4 The WDATA measurement (9 December 2026): the firmware's timing is exact
+
+A Saleae Logic16 clone (sigrok-cli, 100 MHz on three channels, 10 ns) on the Gotek's header: WDATA (22), WGATE (24), INDEX (8). Writes to scratch slot 442 (1.44M), C79/H0, with `tests/hardware/tools/wire_capture.py`. Captures in `~/fordp2002/realdisc-runs/wire/`.
+
+| | Logical Write Sectors (75), precomp 0 | Write Sectors FDC (83), R=8 |
+|---|---|---|
+| WGATE low | 199.997 ms (one revolution) | 8.497 ms (one sector) |
+| WDATA pulses | 75860 | 3187 |
+| Cell length | 1000.058 ns | 1000.058 ns |
+| **Pulse width** | **390–410 ns** (stock `gw_wdata`, 400 ns) | **250–260 ns** (`fdc_wr`, 4 of 16 PIO cycles) |
+| Interval error | ±10 ns, sd 1.2 ns | ±10 ns, sd 1.3 ns |
+| Pulse position error | ±5 ns, sd 2.9 ns | ±6 ns, sd 2.9 ns |
+| First pulse after WGATE low | 0.63 µs | 0.13 µs |
+| WGATE off after the last pulse | 0 µs | 2.73 µs |
+
+Both are exact to the analyser's 10 ns. **The FDC write's timing on the cable is as good as the logical write's**, so the 3× scatter read back from the real disc did not come from the firmware's pulse timing. What is left differs only on the drive side:
+
+- **the pulse width**: 250 ns against stock's 400 ns (`fdc_wr` gives a quarter cell: 250 ns at 500 kbit/s, 500 ns at 250 kbit/s, 1 µs at 125 kbit/s FM);
+- **the splice**: one sector written over old data without a full-track erase. A real WD1770 or 82077 does the same, so this alone should not fail.
+
+### 7.5 Pulse width changed to about 400 ns (9 December 2026, uncommitted in `../gw-next`)
+
+`fdc_hal_write_rate()` now rewrites the delays of `fdc_wr`'s 1-cell path for a pulse of about 400 ns at every rate, as stock's (`fdc_engine/src/fdc_wr_pulse.h`): 6 PIO cycles (375 ns) at 500 kbit/s, 4 (417 ns) at 300, 3 (375 ns) at 250, 2 (500 ns) at 125 FM. Cells stay 16 cycles.
+
+- PC: the PIO simulation checks the patched program at each rate and every pulse of 1 to 8 cycles; `test_engine` checks the patch; engine 59/59 and ctrl_host pass. The Next builds with no warnings.
+- Gotek, analyser: Write Sectors FDC pulses now 370–390 ns, timing unchanged (±10 ns). The Gotek's FDC tests in `test_presets.py` pass, 68.
+- **Next:** one Write Sectors FDC write on disc 1, C79/H0 R=8, with the owner's go-ahead. If it reads back, the pulse width was the cause; if not, the splice is next.
+
+### 7.6 Second real-disc write, with 375 ns pulses (9 December 2026): still unreadable
+
+The owner's go-ahead; `disc_tests.py sectors --track 79/0 --only 0` on disc 1 (budget now 8 track and 2 sector writes). Reply OK, late_writes 0, but R=8's data field is unreadable again in all three readers; every ID and the other 17 sectors read. Flux: `2026-12-09-partB-1440/fail2-step4-C79H0-R8.scp`.
+
+- **The right data reached the disc.** Decoded cell by cell, the sync and the FB mark are found in one revolution, and after re-aligning about 23 cell slips, 485 of 513 bytes match the data sent. The decoder loses its place because the timing is noisy, not because the bits are wrong.
+- **The timing error, split** into the part that follows the pattern (peak shift, what precomp corrects) and the random rest, per data field:
+
+| Field | Pattern shift (rms) | Random (sd) |
+|---|---|---|
+| Logical, no precomp (C79/H1, 2.08) | 97 ns | 41 ns |
+| Logical, 125 ns precomp (C79/H1) | 19 ns | 40 ns |
+| The other sectors of C79/H0 | 90–98 ns | 53–55 ns |
+| **R=8, Write Sectors FDC** | **178 ns** | **141 ns** |
+
+The missing precomp accounts for about 95 ns of shift in any field. The FDC field has twice that, and three times the random noise. That looks like a weak recording: old data left underneath, and broad transitions.
+- **Ruled out:** the pulse width (250 → 375 ns changed nothing that matters); pin 2 (a user pin, set at power-up, never touched by either write path); WDATA timing (§7.4). Both paths drive the same pad through the same 74LS07.
+- **Left:** something only the drive end shows: the TEAC's lines during an FDC write (a stray STEP, SIDE1 or select change would not show on the Gotek), or how this drive overwrites a single spliced sector.
+
+### 7.7 Third write, with the drive's lines captured (9 December 2026): lines clean, field marginal
+
+The analyser on the Next's J8 (26-way: pin *n* = J7 pin *n* + 6): WDATA, WGATE, INDEX, STEP, DIR, SIDE1, SELECT, MOTOR at 32 MHz, from 30 ms before the write to 260 ms after it. Same write as §7.6 (`--only 0`); budget now 8 track and 3 sector writes. Capture `realdisc-runs/wire/2026-12-09-144738-teac-write83-C79H0.vcd`, flux `2026-12-09-partB-1440/write3-step4-C79H0-R8.scp`.
+
+- **The drive's lines are clean.** One WGATE window of 8.497 ms; no STEP pulse; DIR, SIDE1, SELECT and MOTOR never change. WDATA at the drive: pulses 375–406 ns, intervals exact to the 31 ns sample.
+- **The field is marginal.** Logical and FDC reads (several revolutions) read it; stock flux decode fails; one revolution decodes perfectly, the other has a burst of slips (bytes 208–340).
+
+| R=8 (FDC) | Pulse | Pattern shift | Random |
+|---|---|---|---|
+| 2nd write (§7.6) | 375 ns | 178 ns | 141 ns |
+| 3rd write | 375 ns | 171 ns | 97 ns |
+| Other sectors, same track | 400 ns | 75–81 ns | 50–52 ns |
+
+The FDC field's pattern shift is twice the other fields' in every attempt, with the same timing on the cable. Not yet explained. Options: capture a logical write at the drive end too, for an exact comparison; add precomp to the FDC engine (planned), which should take most of the shift off.
+
+### 7.8 The drive has degraded since the morning: the FDC results are confounded (9 December 2026)
+
+The owner chose to capture a logical write at the drive (`disc_tests.py track --track 79/0`, 14:50; budget now 9 track and 3 sector writes). The drive received a clean write: lines quiet, pulses 375–406 ns, timing exactly as sent (the ±281 ns extremes are the intended ±125 ns precomp). **Yet the write failed its checks:** three bad data CRCs in one revolution, stock decode missing two sectors, spread 0.127 cells. The same write with the same precomp gave 0.039 at about 11:20.
+
+| C79/H0 fields | Pattern shift | Random |
+|---|---|---|
+| Logical, written ~11:20 | 75–81 ns | 50–52 ns |
+| Logical, written 14:50, same precomp | 61–102 ns | 75–109 ns |
+| FDC R=8, 14:47 | 171 ns | 97 ns |
+
+**Reads have degraded too.** Tracks never written today, read at 09:41 (the backup) and at 14:52 (`untouched-C20-C60-H0-1452.scp`):
+
+| Head 0 | 09:41 | 14:52 |
+|---|---|---|
+| C20 | shift 19–20, random 28–31 ns | shift 53–55, random 34–37 ns |
+| C60 | shift 27–30, random 33–36 ns | shift 83–89, random 45–48 ns |
+
+The data on those tracks has not changed, so the drive has: most likely the head picked up oxide from disc 2 (grinding, dragging, 852 of 1440 sectors), which ran in this drive just before the first FDC write at 12:18; the 3M disc followed. Every FDC write was made after that, and every logical comparison before it. **So §7.1–7.7 do not show a fault in Write Sectors FDC**; the clean signals on the cable (§7.4, §7.7) and the 485-of-513 decode (§7.6) point the other way.
+
+**Next:** clean the head (a cleaning disc, or isopropyl alcohol on a lint-free swab), then re-read C20/H0 and C60/H0 (read only) and compare with the 09:41 figures. Only when they are back: a logical write check, then Write Sectors FDC again. No real-disc writes until then.
+
+### 7.9 Not a dirty head: the drive needs about 30 s to warm up (9 December 2026)
+
+The owner asked whether step time or writing soon after spin-up was the cause. Read-only tests (`realdisc-runs/2026-12-09-partB-1440/settle-*.json`), whole-track pattern shift and random error on C20/H0, never written today:
+
+| C20/H0 | Pattern shift | Random |
+|---|---|---|
+| The 09:41 backup | 21 ns | 34 ns |
+| 0.8–5 s after motor-on | 40–41 ns | 39–40 ns |
+| 10 s | 37 ns | 38 ns |
+| 20 s | 28 ns | 38 ns |
+| 30 s and later | 19–21 ns | 33–35 ns |
+| Warm, 0, 0.1, 0.5 or 2 s after a seek | 21 ns | 33–34 ns |
+
+- **Spin-up matters; step settle does not.** Warm, the drive reads exactly as it did at 09:41, so **§7.8's dirty head was wrong**. The 14:52 reads were taken just after motor-on.
+- Every write today came a few seconds after motor-on: each `disc_tests.py` command starts the motor, reads the track, then writes. Whether a cold drive also *records* worse is not yet known: C79/H0 (the 14:50 logical rewrite) now decodes in every revolution, cold and warm, though the check just after the write found three bad CRCs.
+- `disc_tests.py --warm N` now keeps the drive reading for N seconds before a step starts.
+- **Next (needs real-disc writes and the owner's go-ahead):** a warm logical write of C79/H0, then a warm Write Sectors FDC of R=8, one command each, compared with the cold ones.

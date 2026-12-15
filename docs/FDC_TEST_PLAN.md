@@ -82,4 +82,4 @@ Every result is checked against the image file, or against what the slot holds a
 
 - **WGATE/WDATA hand-over:** check every Write Sectors FDC job with a logic analyser (sigrok).
 - **The listen-only FDC monitor:** needs a 3.3 V USB-serial lead on J9 (link off; pins 2–4: 0V, TX, RX). On the Next, the monitor's UART is GP33/34.
-- **Real drives:** only after all of the above passes on the Gotek.
+- **Real drives:** only after all of the above passes on the Gotek. The first 3.5 inch plan (DD then HD) is `REAL_DISC_TEST_PLAN.md`.
