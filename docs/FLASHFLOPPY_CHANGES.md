@@ -231,3 +231,7 @@ The jsbeeb save is no faster. The 7.9 s was measured with jsbeeb sending full tr
 - **Larger sectors are much worse.** In the PC test, 13 of 40 loads of an XDF track and 20 of 40 of a DSK track with 2048-byte sectors were wrong.
 - **Fix:** after one revolution, loading goes on to the end of the sector it began in, so a correct copy replaces the first (`unsure_bc`, `nr_to_load`). The PC test `background_load_from_anywhere` fails without the fix and passes with it.
 - **Build:** `3.44-d5`, in `~/fordp2002/gotek-tests/update-3.44-d5`. On the Gotek since 8 December 2026: no errors in 1656 loads from random positions. Committed as `fbddd7c`.
+
+### 9.3 `3.44-d5` loses sectors, then hangs (found 15 December 2026)
+
+Repeated whole-track Write Sectors FDC on a 1.2M image (360 rpm, about 90 sectors a second) lost 9 of 525 sectors, then froze the Gotek with **W** on the display until a power cycle. One sector per command never failed. Details, the evidence that the Greaseweazle sent every field, and the plan are in `docs/ISSUES.md` no. 8. The likely place is the wait for room in `bg_write_room()` and the saves that free it.

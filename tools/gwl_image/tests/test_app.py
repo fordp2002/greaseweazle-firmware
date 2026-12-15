@@ -64,7 +64,7 @@ def test_read_demo_disc(session):
     r = wait(session)
     assert r["state"] == "done"
     assert r["summary"] == {"format": "acorn.dfs.ss80", "tracks": 80, "good": 798,
-                            "total": 800, "elapsed_s": r["summary"]["elapsed_s"]}
+                            "total": 800, "elapsed_s": r["summary"]["elapsed_s"], "verified": 0}
     tracks = {(t["cyl"], t["head"]): t for t in r["tracks"]}
     assert tracks[(2, 0)]["state"] == "bad"
     assert tracks[(3, 0)]["state"] == "bad"

@@ -31,6 +31,11 @@ const GWL =
 	readFirst: null,
 	tracks: new Map(),
 	plan: [],
+	jobKind: null,       // what the tracks in the map are from: read or write
+	jobFormat: null,
+	wfile: null,         // the image opened to write, as open_image answered
+	wfileObj: null,      // its File, to open again when the format changes
+	driveLevel: null,    // the drive check's level: good, warn or bad
 	selected: null,
 	selectedSector: null,
 	selectedLog: null,
@@ -45,7 +50,7 @@ const SETTINGS_KEY = "gwl_image.settings";
 const LOG_ROWS_KEPT = 5000;
 const USUAL = { command: "track", cyls: "", heads: "", retries: "2", revs: "0", rate: "0" };
 // The Read with choices: one per read. "fdc" is Read Sectors through the FDC engine.
-// The write modes, planned (docs/WRITING_PLAN.md) and shown, but not built yet.
+// The write modes (docs/WRITING_PLAN.md).
 const WRITE_WHAT =
 {
 	format: "Every track is written whole, in the format's own layout. Whatever is on the disc now is replaced: it needn't be formatted, and a blank disc is fine.",
@@ -56,6 +61,7 @@ const WRITE_HINT =
 	format: "Write Sectors names the format by its preset, and the firmware lays the track out. Write Track has the window give the layout: gaps, sector order and skew.",
 	sectors: "Write Sectors FDC finds each sector's ID on the disc, as a real controller does, and replaces only its data field. Its Verify option reads each sector back on the next revolution."
 };
+const WRITE_WITH = { sectors: ["Write Sectors", 75], track: ["Write Track", 66], fdc: ["Write Sectors FDC", 83] };
 const READ_WITH = [["track", "Read Track", 64], ["sector", "Read Sector", 65], ["sectors", "Read Sectors", 74], ["fdc", "Read Sectors FDC", 82]];
 
 function $(id)
@@ -170,6 +176,8 @@ function saveSettings()
 		device: readSettings().device,
 		details: $("chk-details").checked,
 		mode: chosenMode(),
+		verify: $("chk-verify").checked,
+		writeWith: chosenWriteCommand(),
 		format: $("sel-format").value,
 		formatFor: Object.assign(readSettings().formatFor || {}, { [$("sel-platform").value]: $("sel-format").value }),
 		drive: $("sel-drive").value,
@@ -226,6 +234,11 @@ function loadSettings()
 	{
 		radio.checked = radio.value === (settings.mode || "read");
 	}
+	$("chk-verify").checked = settings.verify !== false;
+	if (settings.writeWith === "track")
+	{
+		document.querySelector('#write-cmd-list input[value="track"]').checked = true;
+	}
 	setOptions(
 	{
 		command: settings.command,
@@ -248,6 +261,28 @@ function formatByName(name)
 	return GWL.hello.formats.find((f) => f.name === name);
 }
 
+// A read or a write running.
+function busy()
+{
+	return GWL.state === "reading" || GWL.state === "writing";
+}
+
+// What the map shows in the mode chosen: reads or writes.
+function viewKind()
+{
+	return chosenMode() === "read" ? "read" : "write";
+}
+
+function chosenWriteCommand()
+{
+	if (chosenMode() === "sectors")
+	{
+		return "fdc";
+	}
+	const radio = document.querySelector('#write-cmd-list input[name="write-with-format"]:checked');
+	return radio ? radio.value : "sectors";
+}
+
 function chosenMode()
 {
 	const radio = document.querySelector("#mode-bar input:checked");
@@ -267,6 +302,24 @@ function showMode()
 		label.hidden = label.dataset.mode !== mode;
 	}
 	$("write-cmd-hint").textContent = WRITE_HINT[mode] || "";
+	// The one track map goes to the step that uses it, showing that kind of job.
+	$(mode === "read" ? "map-read" : "map-write").append($("mapbox"));
+	refreshMap();
+}
+
+function refreshMap()
+{
+	const same = GWL.jobKind === viewKind();
+	buildMap(same && GWL.jobFormat ? GWL.jobFormat : formatByName($("sel-format").value));
+	if (same)
+	{
+		for (const t of GWL.tracks.values())
+		{
+			paintCell(t.cyl, t.head);
+		}
+	}
+	paintReading();
+	renderTrack();
 }
 
 function chosenCommand()
@@ -332,8 +385,36 @@ function wire()
 			showFormat();
 			updateButtons();
 			saveSettings();
+			checkDriveSoon();
 		});
 	}
+	for (const radio of document.querySelectorAll("#write-cmd-list input"))
+	{
+		radio.addEventListener("change", () =>
+		{
+			updateButtons();
+			saveSettings();
+		});
+	}
+	$("chk-verify").addEventListener("change", () =>
+	{
+		updateButtons();
+		saveSettings();
+	});
+	$("btn-open").addEventListener("click", () => $("file-open").click());
+	$("file-open").addEventListener("change", () =>
+	{
+		const file = $("file-open").files[0];
+		$("file-open").value = "";
+		if (file)
+		{
+			guarded(() => openImage(file), "open-banner");
+		}
+	});
+	$("btn-write").addEventListener("click", () => guarded(confirmWrite, "write-banner"));
+	$("btn-write-stop").addEventListener("click", () => guarded(() => call("stop")));
+	$("btn-confirm-cancel").addEventListener("click", () => $("confirm-dialog").close("cancel"));
+	$("btn-confirm-write").addEventListener("click", () => $("confirm-dialog").close("write"));
 	$("btn-refresh").addEventListener("click", () => guarded(refreshDevices, "gw-banner"));
 	$("sel-device").addEventListener("change", () =>
 	{
@@ -399,13 +480,17 @@ function formatChanged()
 {
 	showFormat();
 	updateButtons();
-	if (GWL.state !== "reading")
+	if (!busy())
 	{
-		if (GWL.tracks.size === 0)
+		if (GWL.tracks.size === 0 || GWL.jobKind !== viewKind())
 		{
 			buildMap(formatByName($("sel-format").value));
 		}
 		checkDriveSoon();
+		if (GWL.wfileObj)
+		{
+			guarded(() => openImage(GWL.wfileObj), "open-banner");
+		}
 	}
 	saveSettings();
 }
@@ -631,7 +716,7 @@ function showSearch(steps, level, title)
 // check it. Steps 2 to 4 wait until this is done.
 async function findDrives()
 {
-	if (!GWL.info || GWL.state === "reading")
+	if (!GWL.info || busy())
 	{
 		return;
 	}
@@ -708,26 +793,31 @@ async function findDrives()
 
 function checkDriveSoon()
 {
+	// The last check was for another mode or format: it no longer counts.
+	GWL.driveLevel = null;
+	updateButtons();
 	clearTimeout(GWL.checkTimer);
 	GWL.checkTimer = setTimeout(() => checkDrive(), 300);
 }
 
 async function checkDrive()
 {
-	if (!GWL.info || GWL.state === "reading")
+	if (!GWL.info || busy())
 	{
 		return;
 	}
 	const seq = ++GWL.checkSeq;
 	const drive = $("sel-drive").value;
 	GWL.checking = true;
+	GWL.driveLevel = null;
 	updateButtons();
 	banner("drive-banner", "busy", "Looking for drive " + drive + "…");
 	try
 	{
-		const r = await call("check_drive", { format: $("sel-format").value, drive: drive, double_step: $("chk-double").checked });
+		const r = await call("check_drive", { format: $("sel-format").value, drive: drive, double_step: $("chk-double").checked, mode: chosenMode() });
 		if (seq === GWL.checkSeq)
 		{
+			GWL.driveLevel = r.level;
 			banner("drive-banner", r.level, r.title, r.text);
 		}
 	}
@@ -735,6 +825,7 @@ async function checkDrive()
 	{
 		if (seq === GWL.checkSeq)
 		{
+			GWL.driveLevel = "bad";
 			banner("drive-banner", "bad", "Couldn't check drive " + drive, error.message);
 		}
 	}
@@ -809,7 +900,7 @@ async function startRead(only)
 	};
 	if (only)
 	{
-		if (!GWL.readFormat || GWL.readFormat.name !== f.name)
+		if (GWL.jobKind !== "read" || !GWL.readFormat || GWL.readFormat.name !== f.name)
 		{
 			throw new Error("Choose the format of the disc read (" + (GWL.readFormat ? GWL.readFormat.description : "none") + ") to read a track again");
 		}
@@ -826,6 +917,8 @@ async function startRead(only)
 		GWL.cmpSectors.clear();
 		GWL.readFormat = f;
 		GWL.readFirst = params.commands[0];
+		GWL.jobKind = "read";
+		GWL.jobFormat = f;
 		buildMap(f);
 		GWL.plan = [];
 		for (const c of parseList(params.cyls, f.cyls))
@@ -882,17 +975,24 @@ async function poll()
 			}
 		}
 		GWL.trackNext = r.track_next;
-		const wasReading = GWL.state === "reading";
+		const wasBusy = busy();
 		GWL.state = r.state;
 		showSummary(r.summary);
 		paintReading();
-		if (r.state !== "reading" && GWL.timer !== null)
+		if (!busy() && GWL.timer !== null)
 		{
 			clearInterval(GWL.timer);
 			GWL.timer = null;
-			if (wasReading)
+			if (wasBusy)
 			{
-				finished(r);
+				if (GWL.jobKind === "write")
+				{
+					finishedWrite(r);
+				}
+				else
+				{
+					finished(r);
+				}
 			}
 		}
 	}
@@ -944,21 +1044,24 @@ function finished(r)
 
 function showSummary(s)
 {
+	const target = GWL.jobKind === "write" ? "write-summary" : "summary";
+	$(target === "summary" ? "write-summary" : "summary").textContent = "";
 	if (!s.format)
 	{
-		$("summary").textContent = "";
+		$(target).textContent = "";
 		$("meter").style.width = "0";
 		return;
 	}
 	const f = formatByName(s.format);
 	const all = f.cyls * f.heads * f.sectors;
-	$("summary").textContent = s.good + "/" + s.total + " sectors · " + s.tracks + "/" + f.cyls * f.heads + " tracks · " + s.elapsed_s + " s";
-	$("meter").style.width = (100 * s.good / all).toFixed(1) + "%";
+	const done = GWL.jobKind === "write" ? " written" : "";
+	$(target).textContent = s.good + "/" + s.total + " sectors" + done + " · " + s.tracks + "/" + f.cyls * f.heads + " tracks · " + s.elapsed_s + " s";
+	$("meter").style.width = (GWL.jobKind === viewKind() ? 100 * s.good / all : 0).toFixed(1) + "%";
 }
 
 function updateButtons()
 {
-	const reading = GWL.state === "reading";
+	const reading = busy();
 	const logical = Boolean(GWL.info && GWL.info.logical);
 	const d = chosenDevice();
 	const same = GWL.device && GWL.device === $("sel-device").value;
@@ -968,12 +1071,12 @@ function updateButtons()
 	$("btn-refresh").disabled = reading;
 	$("btn-check").disabled = !GWL.info || reading || GWL.checking;
 	$("btn-read").disabled = !logical || reading || GWL.checking;
-	$("btn-stop").disabled = !reading;
-	const have = GWL.tracks.size > 0 && !reading;
+	$("btn-stop").disabled = GWL.state !== "reading";
+	const have = GWL.jobKind === "read" && GWL.tracks.size > 0 && !reading;
 	$("btn-save").disabled = !have;
 	$("btn-save").textContent = "Save as " + (GWL.readFormat ? GWL.readFormat.extensions[0] : "image") + " file…";
 	$("btn-compare").disabled = !have;
-	$("btn-reread").disabled = !logical || reading || GWL.checking || !GWL.selected || !GWL.readFormat;
+	$("btn-reread").disabled = !logical || reading || GWL.checking || !GWL.selected || !GWL.readFormat || GWL.jobKind !== "read" || viewKind() !== "read";
 	// Read Sectors needs the preset commands, and its FDC form the FDC engine.
 	const lg = GWL.info && GWL.info.logical;
 	for (const radio of document.querySelectorAll("#cmd-list input"))
@@ -987,26 +1090,215 @@ function updateButtons()
 	$("step-read").inert = !ready || !logical;
 	$("step-save").inert = !ready || !have;
 	$("step-options").inert = !ready;
-	// The write steps: shown, never usable yet.
+	// The write steps.
 	for (const radio of document.querySelectorAll("#mode-bar input"))
 	{
 		radio.disabled = reading;
 	}
-	$("step-open").inert = !ready;
-	$("step-write").inert = !ready;
+	const mode = chosenMode();
 	const f = formatByName($("sel-format").value);
+	const noFdc = mode === "sectors" && lg && !lg.fdc;
+	$("step-open").inert = !ready || !logical;
+	$("step-write").inert = !ready || !logical || !GWL.wfile;
 	$("btn-open").textContent = "Open " + (f ? f.extensions[0] : "image") + " file…";
-	let what = WRITE_WHAT[chosenMode()] || "";
-	if (chosenMode() === "sectors" && lg && !lg.fdc)
+	$("btn-open").disabled = reading;
+	let what = WRITE_WHAT[mode] || "";
+	if (noFdc)
 	{
 		what += " This Greaseweazle has no FDC engine, so it can't write by sectors: that needs the Greaseweazle Next's FDC image.";
 	}
 	$("write-what").textContent = what;
+	const writing = GWL.state === "writing";
+	$("btn-write").disabled = !logical || reading || GWL.checking || !GWL.wfile || GWL.driveLevel !== "good" || noFdc;
+	$("btn-write").title = $("btn-write").disabled && !reading ? (!GWL.wfile ? "Open an image file first" : (GWL.driveLevel !== "good" ? "The drive check in step 2 must say the drive is ready" : "")) : "";
+	$("btn-write-stop").disabled = !writing;
+	$("chk-verify").disabled = reading;
+	for (const radio of document.querySelectorAll("#write-cmd-list input"))
+	{
+		radio.disabled = reading || Boolean(lg && radio.value === "fdc" && !lg.fdc);
+	}
+	$("write-using").textContent = writeUsing();
 	if (!have && !reading && GWL.tracks.size === 0)
 	{
 		$("save-hint").textContent = "Read the disc first.";
 	}
 	$("read-using").textContent = readUsing();
+}
+
+// --- Steps 3 and 4 in the write modes ------------------------------------------------------
+
+// One line on how the disc will be written, so nothing set in the details is hidden.
+function writeUsing()
+{
+	const how = chosenWriteCommand();
+	let text = "Writes with " + WRITE_WITH[how][0] + " (" + WRITE_WITH[how][1] + ")";
+	const cyls = $("in-cyls").value.trim();
+	const heads = $("in-heads").value.trim();
+	text += cyls || heads ? "; only cylinders " + (cyls || "all") + ", heads " + (heads || "all") : ", every track";
+	if ($("chk-verify").checked)
+	{
+		text += how === "fdc" ? ", each sector read back by the command (Verify)" : ", then reads each track back with Read Sectors (74) and compares it";
+	}
+	else
+	{
+		text += ", not read back";
+	}
+	return text + ". It stops at the first failure.";
+}
+
+// Check a file against the format chosen in step 2, and keep it to write.
+async function openImage(file)
+{
+	const f = formatByName($("sel-format").value);
+	GWL.wfileObj = file;
+	GWL.wfile = null;
+	updateButtons();
+	banner("open-banner", "busy", "Checking " + file.name + "…");
+	try
+	{
+		const r = await call("open_image", { format: f.name, name: file.name, b64: toBase64(await file.arrayBuffer()) });
+		GWL.wfile = r;
+		banner("open-banner", "good", "Opened " + r.name, r.bytes.toLocaleString("en-GB") + " bytes: " + r.description + "." + (r.padded ? " It is shorter than the disc, so the rest is written as zeros, as FlashFloppy shows it." : ""));
+	}
+	catch (error)
+	{
+		GWL.wfileObj = null;
+		banner("open-banner", "bad", "Can't write " + file.name, error.message);
+	}
+	finally
+	{
+		updateButtons();
+	}
+}
+
+function driveDescription(drive)
+{
+	const d = GWL.found.find((x) => x.drive === drive);
+	return "drive " + drive + (d ? " (" + (d.kind === "Gotek" ? "a Gotek" : "a real drive") + ")" : "");
+}
+
+// Ask first: nothing is written without this.
+async function confirmWrite()
+{
+	const f = formatByName($("sel-format").value);
+	const mode = chosenMode();
+	const drive = $("sel-drive").value;
+	const d = GWL.found.find((x) => x.drive === drive);
+	const cyls = $("in-cyls").value.trim();
+	const heads = $("in-heads").value.trim();
+	const part = cyls || heads ? " (cylinders " + (cyls || "all") + ", heads " + (heads || "all") + " only)" : "";
+	$("confirm-title").textContent = mode === "format" ? "Overwrite the disc?" : "Replace the sectors' data?";
+	$("confirm-text").textContent = mode === "format"
+		? "Write " + GWL.wfile.name + " to the disc in " + driveDescription(drive) + part + ", as " + f.description + "? Every track is laid out afresh: everything on the disc now is lost."
+		: "Write " + GWL.wfile.name + " over the sectors of the disc in " + driveDescription(drive) + part + "? Each sector's data is replaced; the disc's format stays.";
+	$("confirm-note").textContent = d && d.kind === "Gotek" ? "This changes the image file loaded on the Gotek's USB stick." : "This writes to a real disc.";
+	$("confirm-dialog").returnValue = "";
+	$("confirm-dialog").showModal();
+	const answer = await new Promise((resolve) => $("confirm-dialog").addEventListener("close", () => resolve($("confirm-dialog").returnValue), { once: true }));
+	if (answer === "write")
+	{
+		await startWrite();
+	}
+}
+
+async function startWrite()
+{
+	const f = formatByName($("sel-format").value);
+	const params =
+	{
+		confirmed: true,
+		mode: chosenMode(),
+		command: chosenWriteCommand(),
+		verify: $("chk-verify").checked,
+		format: f.name,
+		drive: $("sel-drive").value,
+		double_step: $("chk-double").checked,
+		cyls: $("in-cyls").value,
+		heads: $("in-heads").value
+	};
+	banner("write-banner", "busy", "Writing " + GWL.wfile.name + " to drive " + params.drive + "…");
+	const result = await call("start_write", params);
+	GWL.epoch = result.epoch;
+	GWL.trackNext = 0;
+	GWL.tracks.clear();
+	GWL.cmpTracks.clear();
+	GWL.cmpSectors.clear();
+	GWL.jobKind = "write";
+	GWL.jobFormat = f;
+	GWL.readFormat = null;
+	buildMap(f);
+	GWL.plan = [];
+	for (const c of parseList(params.cyls, f.cyls))
+	{
+		for (const h of parseList(params.heads, f.heads))
+		{
+			GWL.plan.push(key(c, h));
+		}
+	}
+	renderTrack();
+	GWL.state = "writing";
+	status("Writing…");
+	startPolling();
+}
+
+function finishedWrite(r)
+{
+	const s = r.summary;
+	const f = GWL.jobFormat;
+	const of = s.tracks + " of " + f.cyls * f.heads + " tracks";
+	if (r.state === "error")
+	{
+		banner("write-banner", "bad", "The write stopped", r.message + (s.tracks ? " (" + of + " done)" : ""));
+		status("The write stopped.", true);
+		checkDriveSoon();
+		return;
+	}
+	const checked = s.verified === s.tracks && s.tracks > 0;
+	let title = r.state === "stopped" ? "Stopped" : (checked ? "Written and checked" : "Written");
+	let text = s.good + " of " + s.total + " sectors written, " + of + ", in " + s.elapsed_s + " s.";
+	text += checked ? " Every track read back the same as the file." : " Not read back to check.";
+	banner("write-banner", r.state === "stopped" ? "warn" : (checked ? "good" : "warn"), title, text);
+	status(title + ".");
+	checkDriveSoon();
+}
+
+function renderWriteTrack(body, t)
+{
+	const block = el("div", "cmdblock");
+	const title = el("div", "cmdname", t.name + "  ");
+	const bits = [t.status === 0 ? "OK" : t.status_name, t.good + "/" + t.total + " written", t.verified ? "checked" : "not checked"];
+	if (t.detail.elapsed_us !== undefined)
+	{
+		bits.push((t.detail.elapsed_us / 1000).toFixed(0) + " ms");
+	}
+	if (t.detail.index_us)
+	{
+		bits.push("index " + t.detail.index_us + " µs");
+	}
+	if (t.detail.track_bytes)
+	{
+		bits.push(t.detail.track_bytes + " bytes to the last CRC");
+	}
+	title.append(el("span", "muted", bits.join(" · ")));
+	block.append(title);
+	const strip = el("div", "sectors");
+	for (const sec of t.sectors)
+	{
+		const box = el("div", "sec " + (sec.good ? "good" : "bad"), String(sec.r));
+		box.title = "R" + sec.r + ": " + sec.status_name;
+		strip.append(box);
+	}
+	block.append(strip);
+	body.append(block);
+	if (t.problems.length)
+	{
+		const list = el("ul", "notes");
+		for (const note of t.problems)
+		{
+			list.append(el("li", "", note));
+		}
+		body.append(list);
+	}
 }
 
 // --- Track map -----------------------------------------------------------------------
@@ -1043,7 +1335,7 @@ function paintCell(cyl, head)
 	{
 		return;
 	}
-	const t = GWL.tracks.get(key(cyl, head));
+	const t = GWL.jobKind === viewKind() ? GWL.tracks.get(key(cyl, head)) : undefined;
 	const classes = ["cell", t ? t.state : "pending"];
 	if (GWL.cmpTracks.has(key(cyl, head)))
 	{
@@ -1054,6 +1346,11 @@ function paintCell(cyl, head)
 		classes.push("selected");
 	}
 	cell.className = classes.join(" ");
+	if (viewKind() === "write")
+	{
+		cell.title = "C" + cyl + " H" + head + ": " + (!t ? "not written" : (t.state === "bad" ? "failed: " + t.problems[0] : (t.verified ? "written and checked" : "written, not checked")));
+		return;
+	}
 	cell.title = "C" + cyl + " H" + head + ": " + (t ? t.good + "/" + t.total + " sectors read well" + (t.mismatches.length ? ", commands disagree" : "") : "not read");
 }
 
@@ -1063,7 +1360,7 @@ function paintReading()
 	{
 		node.classList.remove("reading");
 	}
-	if (GWL.state !== "reading")
+	if (!busy() || GWL.jobKind !== viewKind())
 	{
 		return;
 	}
@@ -1109,11 +1406,16 @@ function renderTrack()
 	}
 	const sel = GWL.selected;
 	$("track-title").textContent = "Track C" + sel.cyl + " H" + sel.head;
-	const t = GWL.tracks.get(key(sel.cyl, sel.head));
+	const t = GWL.jobKind === viewKind() ? GWL.tracks.get(key(sel.cyl, sel.head)) : undefined;
 	if (!t)
 	{
 		body.className = "small muted";
-		body.textContent = "Not read yet.";
+		body.textContent = viewKind() === "write" ? "Not written yet." : "Not read yet.";
+		return;
+	}
+	if (t.write)
+	{
+		renderWriteTrack(body, t);
 		return;
 	}
 	t.reads.forEach((read, k) =>
@@ -1228,6 +1530,15 @@ function replySummary(entry)
 	if (entry.reply_fields)
 	{
 		const f = Object.fromEntries(entry.reply_fields);
+		const sent = entry.sent_bytes ? ", sent " + entry.sent_bytes : "";
+		if (entry.cmd === 66)
+		{
+			return "status " + f.status.split(" ")[0] + ", " + f.track_bytes + " bytes to the last CRC" + sent;
+		}
+		if (entry.sent_bytes !== undefined)
+		{
+			return "written " + f.nr_good + "/" + f.nr_sectors + sent;
+		}
 		return "nr_good " + f.nr_good + "/" + f.nr_sectors + ", revs " + f.revs_used + (entry.data_bytes ? ", +" + entry.data_bytes + " data" : "");
 	}
 	return entry.reply ? entry.reply.split(" ").length + " bytes" : "";
@@ -1303,14 +1614,23 @@ function showLogEntry(seq)
 	detail.append(el("h4", "", "ANSWER"));
 	const ack = entry.ack === null ? "none" : entry.cmd.toString(16).padStart(2, "0") + " " + entry.ack.toString(16).padStart(2, "0") + "  (" + entry.ack_name + ")";
 	detail.append(el("div", "bytes", ack + "   " + entry.ms + " ms"));
+	if (entry.sent_bytes !== undefined)
+	{
+		detail.append(el("h4", "", "DATA SENT AFTER THE ACK"));
+		const nr = Number((entry.fields.find((x) => x[0] === "nr_sectors" || x[0] === "count") || ["", "0"])[1]);
+		detail.append(el("div", "small muted", entry.cmd === 66
+			? entry.sent_bytes + " bytes: " + nr + " sector headers of 8 bytes (C, H, R, N, flags), in the order they pass the head, then their data in the same order."
+			: entry.sent_bytes + " bytes: the data of " + nr + " sectors, in logical order (the track's first sector first)."));
+	}
 	if (entry.reply_fields)
 	{
-		detail.append(el("h4", "", "REPLY HEADER (20 bytes)"));
-		const head = entry.reply.split(" ").slice(0, 20).join(" ");
+		const size = entry.cmd === 66 ? 16 : 20;
+		detail.append(el("h4", "", "REPLY HEADER (" + size + " bytes)"));
+		const head = entry.reply.split(" ").slice(0, size).join(" ");
 		detail.append(el("div", "bytes", head), factList(entry.reply_fields));
 		if (entry.entries && entry.entries.length)
 		{
-			detail.append(el("h4", "", "SECTOR ENTRIES (8 bytes each: status, C, H, R, N, attempts, data CRC)"));
+			detail.append(el("h4", "", "SECTOR ENTRIES (8 bytes each: status, C, H, R, N, attempts, data CRC" + (entry.sent_bytes !== undefined ? "; no data follows a write" : "") + ")"));
 			const table = el("table", "results");
 			const top = el("tr");
 			for (const name of ["bytes", "status", "C", "H", "R", "N", "tries", "CRC"])

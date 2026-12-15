@@ -44,8 +44,11 @@ BUS_SHUGART = 2
 
 CMD_READ_TRACK = 64
 CMD_READ_SECTOR = 65
+CMD_WRITE_TRACK = 66
 CMD_READ_SECTORS = 74
+CMD_WRITE_SECTORS = 75
 CMD_FDC_OFFSET = 8  # FDC form = logical form + 8
+CMD_WRITE_SECTORS_FDC = CMD_WRITE_SECTORS + CMD_FDC_OFFSET  # 83
 
 LENC_FM = 0
 LENC_MFM = 1
@@ -55,6 +58,10 @@ LENC_NAMES = {LENC_FM: "FM", LENC_MFM: "MFM"}
 FLAG_ANY_CYL = 1 << 0
 FLAG_ANY_HEAD = 1 << 1
 FLAG_NO_CACHE = 1 << 2
+# PFLAG_* for the preset writes (75, 83).
+PFLAG_DELETED = 1 << 4   # deleted data marks
+PFLAG_VERIFY = 1 << 5    # 83: read each sector back on the next revolution
+WFLAG_IAM = 1 << 0       # Write Track (66): write an index address mark
 
 GW_FEAT_LOGICAL = 1 << 0
 GW_FEAT_PRESETS = 1 << 1
@@ -75,6 +82,9 @@ PROBE_DRIVE_GOTEK = 2
 
 ACK_NO_INDEX = 2
 ACK_NO_TRK0 = 3
+ACK_WRPROT = 6
+ACK_TRACK_TOO_LONG = 18
+ACK_NOT_SUPPORTED = 25
 
 # Hardware model and submodel, as `gw info` names them; 0x23 is the RP2350
 # port (a placeholder number until one is agreed upstream).
@@ -118,7 +128,10 @@ ACK_NAMES = {
 }
 
 LSEC_OK = 0
+LSEC_NOT_FOUND = 1
 LSEC_DELETED = 5
+LSEC_VERIFY_FAIL = 6
+LSEC_NOT_WRITTEN = 7
 LSEC_NAMES = {
     0: "ok",
     1: "not found",
@@ -145,9 +158,13 @@ CMD_NAMES = {
     CMD_READ_SECTOR: "Read Sector",
     CMD_READ_SECTORS: "Read Sectors",
     CMD_READ_SECTORS + CMD_FDC_OFFSET: "Read Sectors FDC",
+    CMD_WRITE_TRACK: "Write Track",
+    CMD_WRITE_SECTORS: "Write Sectors",
+    CMD_WRITE_SECTORS_FDC: "Write Sectors FDC",
 }
+WRITE_COMMANDS = (CMD_WRITE_TRACK, CMD_WRITE_SECTORS, CMD_WRITE_SECTORS_FDC)
 LOGICAL_COMMANDS = (CMD_READ_TRACK, CMD_READ_SECTOR, CMD_READ_SECTORS,
-                    CMD_READ_SECTORS + CMD_FDC_OFFSET)
+                    CMD_READ_SECTORS + CMD_FDC_OFFSET) + WRITE_COMMANDS
 
 USB_VID = 0x1209
 USB_PID = 0x4D69
@@ -160,6 +177,9 @@ _LOGICAL_REQ = struct.Struct("<BBHBBBBBB")   # 10 bytes
 _PRESET_REQ = struct.Struct("<HBBBBBBB")     # 9 bytes
 _RESULT = struct.Struct("<8BIIHxx")          # 20 bytes
 _SECTOR = struct.Struct("<6BH")              # 8 bytes
+_WRITE_TRACK = struct.Struct("<BBHBBBBBBBx")  # 12 bytes
+_WRITE_SECTOR = struct.Struct("<5B3x")        # 8 bytes
+_WRITE_RESULT = struct.Struct("<BBHII4x")     # 16 bytes
 
 _SECONDS_PER_REV = 0.25   # allow for a slow drive
 _TIMEOUT_SLACK = 3.0
@@ -287,6 +307,16 @@ class ReadResult:
     elapsed_us: int
     cell_ns: int
     sectors: list = field(default_factory=list)
+
+
+@dataclass
+class WriteTrackResult:
+    """Write Track's (66) reply."""
+    status: int
+    nr_sectors: int
+    track_bytes: int     # encoded bytes from the index to the last CRC
+    index_us: int        # the revolution measured while writing
+    elapsed_us: int
 
 
 def _read_timeout(max_revs):
@@ -487,7 +517,15 @@ class Greaseweazle:
 
     # --- Logical-mode reads -----------------------------------------------
 
+    def _send_data(self, data):
+        """The data block a write command sends after its ACK."""
+        if self._pending is not None:
+            self._pending["sent_bytes"] = len(data)
+        self.ser.write(bytes(data))
+
     def _read_reply(self, nr, sector_size):
+        """A 20-byte result and nr sector entries, each followed (after
+        them all) by sector_size data bytes; 0 for the preset writes."""
         entry, self._pending = self._pending, None
         raw = b""
         try:
@@ -538,6 +576,45 @@ class Greaseweazle:
         self.command(cmd, args, timeout=_read_timeout(max_revs))
         return self._read_reply(count, sector_size)
 
+    # --- Logical-mode writes ----------------------------------------------
+
+    def write_sectors(self, preset, cyl, head, first, count, data, flags=0, max_revs=0,
+                      fdc=False):
+        """Write Sectors (75, or 83 with fdc): `count` sectors' data from
+        position `first`, in logical order. The logical form writes whole
+        tracks only (first 0, count = the track's sectors) in the preset's
+        layout; the FDC form finds each sector's ID on the disc and
+        replaces only its data field. Returns a ReadResult whose sectors
+        carry statuses (LSEC_*), no data."""
+        cmd = CMD_WRITE_SECTORS_FDC if fdc else CMD_WRITE_SECTORS
+        args = _PRESET_REQ.pack(preset, cyl, head, first, count, flags, max_revs, 0)
+        # Wait for the index, a revolution's write; the FDC form may search
+        # max_revs revolutions and verify on the next.
+        timeout = _read_timeout(max_revs) + 3 * _SECONDS_PER_REV + 2.0
+        self.command(cmd, args, timeout=timeout)
+        self._send_data(data)
+        return self._read_reply(count, 0)
+
+    def write_track(self, encoding, sectors, data, sector_size, rate_kbps=0, flags=0,
+                    gap4a=0, gap1=0, gap2=0, gap3=0, gap_byte=0):
+        """Write Track (66): the whole track from index to index, laid out
+        from the gaps given, with `sectors` ((c, h, r, n, wsec_flags) each)
+        in the order they pass the head and their data in the same order."""
+        args = _WRITE_TRACK.pack(encoding, flags, rate_kbps, len(sectors), size_code(sector_size),
+                                 gap4a, gap1, gap2, gap3, gap_byte)
+        self.command(CMD_WRITE_TRACK, args, timeout=_read_timeout(0) + 2.0)
+        headers = b"".join(_WRITE_SECTOR.pack(*s) for s in sectors)
+        self._send_data(headers + bytes(data))
+        entry, self._pending = self._pending, None
+        raw = b""
+        try:
+            raw = self._read_exact(_WRITE_RESULT.size)
+        finally:
+            if entry is not None:
+                entry["reply"] = raw.hex(" ")
+                self._emit(entry)
+        return WriteTrackResult(*_WRITE_RESULT.unpack(raw))
+
 
 def size_code(sector_size):
     """N for a sector of 128 << N bytes."""
@@ -566,6 +643,20 @@ def describe_request(cmd, args):
                     ("flags", f"0x{flags:02x} {_flag_names(flags)}".rstrip()),
                     ("max_revs", f"{revs} (0: 3)" if revs == 0 else str(revs)),
                     ("fill", str(fill))]
+        if cmd in (CMD_WRITE_SECTORS, CMD_WRITE_SECTORS_FDC):
+            preset, c, h, first, count, flags, revs, _fill = _PRESET_REQ.unpack(args)
+            return [("preset", str(preset)), ("cyl", str(c)), ("head", str(h)),
+                    ("first (position)", str(first)), ("count", str(count)),
+                    ("flags", f"0x{flags:02x} {_flag_names(flags)}".rstrip()),
+                    ("max_revs", f"{revs} (0: 3)" if revs == 0 else str(revs))]
+        if cmd == CMD_WRITE_TRACK:
+            enc, flags, rate, nr, n, g4a, g1, g2, g3, gb = _WRITE_TRACK.unpack(args)
+            return [("encoding", f"{enc} ({LENC_NAMES.get(enc, '?')})"),
+                    ("flags", f"0x{flags:02x}" + (" IAM" if flags & WFLAG_IAM else "")),
+                    ("rate_kbps", f"{rate} (0: default)" if rate == 0 else str(rate)),
+                    ("nr_sectors", str(nr)), ("size_code", f"{n} ({128 << n} bytes)"),
+                    ("gap4a", str(g4a)), ("gap1", str(g1)), ("gap2", str(g2)),
+                    ("gap3", str(g3)), ("gap_byte", f"0x{gb:02x}")]
         if cmd == CMD_SEEK:
             return [("cyl", str(struct.unpack("<b" if len(args) == 1 else "<h", args)[0]))]
         if cmd == CMD_HEAD:
@@ -585,9 +676,17 @@ def describe_request(cmd, args):
     return []
 
 
-def describe_result(raw_hex):
-    """A read reply's 20-byte header, field by field (from its hex)."""
+def describe_result(raw_hex, cmd=None):
+    """A reply's header, field by field (from its hex): the 20-byte result
+    of the reads and preset writes, or Write Track's 16 bytes."""
     raw = bytes.fromhex(raw_hex)
+    if cmd == CMD_WRITE_TRACK:
+        if len(raw) < _WRITE_RESULT.size:
+            return []
+        status, nr, track_bytes, index_us, elapsed_us = _WRITE_RESULT.unpack_from(raw)
+        return [("status", f"{status} ({ACK_NAMES.get(status, '?')})"), ("nr_sectors", str(nr)),
+                ("track_bytes", str(track_bytes)), ("index_us", str(index_us)),
+                ("elapsed_us", str(elapsed_us))]
     if len(raw) < _RESULT.size:
         return []
     (status, nr, good, cached, revs, last_c, last_h, enc, index_us, elapsed_us,
@@ -602,5 +701,6 @@ def describe_result(raw_hex):
 
 def _flag_names(flags):
     names = [n for bit, n in ((FLAG_ANY_CYL, "ANY_CYL"), (FLAG_ANY_HEAD, "ANY_HEAD"),
-                              (FLAG_NO_CACHE, "NO_CACHE")) if flags & bit]
+                              (FLAG_NO_CACHE, "NO_CACHE"), (PFLAG_DELETED, "DELETED"),
+                              (PFLAG_VERIFY, "VERIFY")) if flags & bit]
     return "|".join(names)

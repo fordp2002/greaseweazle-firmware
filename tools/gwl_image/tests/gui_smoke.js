@@ -148,25 +148,78 @@ async function main()
 		check("read again through the FDC engine (82)", (await page.textContent("#track-body .cmdname")).startsWith("Read Sectors FDC (82)"), await page.textContent("#track-body .cmdname"));
 		await page.click(".logrow.logical >> nth=0");
 		check("log entry decoded", (await page.textContent("#log-detail")).includes("nr_sectors"));
-		// The write modes: shown, marked not yet supported, nothing usable.
+		// Format and write: open the demo disc's own image and write it back.
+		const writeDone = () => page.waitForFunction(() => /good|warn|bad/.test(document.querySelector("#write-banner").className), null, { timeout: 60000 });
 		await page.check('#mode-bar input[value="format"]');
 		check("Format and write swaps steps 3 and 4", await page.isVisible("#step-open") && await page.isVisible("#step-write") && !(await page.isVisible("#step-read")) && !(await page.isVisible("#step-save")));
-		check("writing is marked not yet supported", (await page.textContent("#write-banner")).includes("isn't supported yet"));
-		check("the write buttons can't be used", await page.isDisabled("#btn-open") && await page.isDisabled("#btn-write") && await page.isDisabled("#chk-verify") && await page.isChecked("#chk-verify"));
+		check("the write map starts empty", await page.locator(".cell.good, .cell.bad").count() === 0);
 		check("Open names the file type", (await page.textContent("#btn-open")) === "Open .img file…", await page.textContent("#btn-open"));
+		check("Write waits for a file", await page.isDisabled("#btn-write"));
 		check("Format and write offers 75 and 66", await page.isVisible('#write-cmd-list input[value="sectors"]') && await page.isVisible('#write-cmd-list input[value="track"]') && !(await page.isVisible('#write-cmd-list input[value="fdc"]')));
+		await page.setInputFiles("#file-open", demo);
+		await page.waitForFunction(() => /good|bad/.test(document.querySelector("#open-banner").className));
+		check("the file is opened and checked", (await page.textContent("#open-banner")).includes("737,280 bytes"), await page.textContent("#open-banner"));
+		await page.waitForFunction(() => document.querySelector("#drive-banner").textContent.includes("ready to write") && !document.querySelector("#btn-write").disabled);
+		check("the drive check says ready to write", (await page.textContent("#drive-banner")).includes("ready to write"), await page.textContent("#drive-banner"));
+		check("the write line names the command and the check", (await page.textContent("#write-using")).startsWith("Writes with Write Sectors (75), every track, then reads each track back"), await page.textContent("#write-using"));
+		await page.click("#btn-write");
+		check("Write asks first", await page.isVisible("#confirm-dialog") && (await page.textContent("#confirm-text")).includes("everything on the disc now is lost") && (await page.textContent("#confirm-note")).includes("Gotek"), await page.textContent("#confirm-text"));
+		await page.click("#btn-confirm-cancel");
+		check("Cancel writes nothing", !(await page.isVisible("#confirm-dialog")) && await page.locator('.logrow:has-text("Write Sectors")').count() === 0);
+		await page.click("#btn-write");
+		await page.click("#btn-confirm-write");
+		await writeDone();
+		check("written and checked", (await page.textContent("#write-banner")).includes("Written and checked") && (await page.textContent("#write-banner")).includes("1440 of 1440"), await page.textContent("#write-banner"));
+		check("160 tracks written and checked on the map", await page.locator(".cell.good").count() === 160);
+		await page.click("#cell-3-0");
+		check("a written track shows the command's reply", (await page.textContent("#track-body .cmdname")).startsWith("Write Sectors (75)") && (await page.textContent("#track-body")).includes("checked"), await page.textContent("#track-body"));
+		// Write Track (66), two cylinders, without the check.
+		await page.check('#write-cmd-list input[value="track"]');
+		await page.fill("#in-cyls", "0-1");
+		await page.uncheck("#chk-verify");
+		check("the write line follows the options", (await page.textContent("#write-using")).startsWith("Writes with Write Track (66); only cylinders 0-1, heads all, not read back"), await page.textContent("#write-using"));
+		await page.click("#btn-write");
+		check("Write asks again, naming the tracks", (await page.textContent("#confirm-text")).includes("cylinders 0-1"));
+		await page.click("#btn-confirm-write");
+		await writeDone();
+		check("Write Track wrote 4 tracks, not checked", (await page.textContent("#write-banner")).includes("Not read back") && await page.locator(".cell.written").count() === 4, await page.textContent("#write-banner"));
+		await page.fill("#in-cyls", "");
+		await page.check("#chk-verify");
+		await page.check('#write-cmd-list input[value="sectors"]');
+		// Write by sectors over it.
 		await page.check('#mode-bar input[value="sectors"]');
 		check("Write by sectors says the disc must be formatted", (await page.textContent("#write-what")).startsWith("The disc must already be formatted"));
 		check("Write by sectors offers 83 only", await page.isVisible('#write-cmd-list input[value="fdc"]') && !(await page.isVisible('#write-cmd-list input[value="sectors"]')));
+		await page.waitForFunction(() => document.querySelector("#drive-banner").classList.contains("good") && !document.querySelector("#btn-write").disabled);
+		await page.click("#btn-write");
+		check("Write by sectors asks first", (await page.textContent("#confirm-text")).includes("Each sector's data is replaced"));
+		await page.click("#btn-confirm-write");
+		await writeDone();
+		check("written by sectors and checked", (await page.textContent("#write-banner")).includes("Written and checked"), await page.textContent("#write-banner"));
+		await page.click("#cell-5-1");
+		check("the track shows Write Sectors FDC (83)", (await page.textContent("#track-body .cmdname")).startsWith("Write Sectors FDC (83)"));
+		await page.click('.logrow:has-text("Write Sectors FDC") >> nth=0');
+		check("the write's log entry is decoded", (await page.textContent("#log-detail")).includes("VERIFY"), await page.textContent("#log-detail"));
+		check("the log says what a write sent", (await page.textContent("#log-detail")).includes("4608 bytes: the data of 9 sectors") && (await page.textContent('.logrow:has-text("Write Sectors FDC") >> nth=0')).includes("written 9/9, sent 4608"), await page.textContent("#log-detail"));
 		if (process.env.GWL_SHOT)
 		{
 			await page.screenshot({ path: process.env.GWL_SHOT + "-write.png" });
 		}
+		// Read it back: the demo disc's three faults were written over.
+		await page.check('#mode-bar input[value="read"]');
+		check("back to reading", await page.isVisible("#step-read") && !(await page.isVisible("#step-write")));
+		await page.check('#cmd-list input[value="track"]');
+		await page.waitForFunction(() => document.querySelector("#drive-banner").classList.contains("good"));
+		await page.click("#btn-read");
+		await page.waitForFunction(() => /good|warn|bad/.test(document.querySelector("#read-banner").className), null, { timeout: 60000 });
+		check("the rewritten disc reads well", (await page.textContent("#read-banner")).includes("1440 of 1440"), await page.textContent("#read-banner"));
+		await page.setInputFiles("#file-compare", demo);
+		await page.waitForFunction(() => /differ|Same/.test(document.querySelector("#status").textContent));
+		check("and is the same as the file", (await page.textContent("#status")).startsWith("Same as"), await page.textContent("#status"));
+		await page.check('#mode-bar input[value="sectors"]');
 		await page.reload();
 		await page.waitForFunction(() => document.getElementById("version").textContent !== "");
 		check("the mode is remembered", await page.isChecked('#mode-bar input[value="sectors"]') && await page.isVisible("#step-open"));
-		await page.check('#mode-bar input[value="read"]');
-		check("back to reading", await page.isVisible("#step-read") && !(await page.isVisible("#write-banner")));
 		if (process.env.GWL_SHOT)
 		{
 			await page.screenshot({ path: process.env.GWL_SHOT + "-details.png" });

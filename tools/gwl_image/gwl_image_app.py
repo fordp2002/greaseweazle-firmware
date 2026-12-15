@@ -35,7 +35,9 @@ from pathlib import Path
 
 import gw_link as gl
 import sim_gw
+import disc_writer
 from disc_formats import EXTENSIONS, FORMATS
+from disc_writer import DiscWriter, WriteOptions, check_image, check_mode
 from disc_reader import (COMMANDS, DRIVES, NO_DRIVE, DiscReader, ReadOptions, UsageError,
                          check_commands, check_firmware, command_name, compare_image,
                          parse_list)
@@ -140,6 +142,9 @@ class Session:
         self._fmt = None
         self._options = None
         self._image = None
+        self._mode = "read"            # what the last job did: read or write
+        self._wfile = None             # the image to write: {"name", "fmt", "data", "padded"}
+        self._writes = {}              # (cyl, head) -> TrackWrite
         self._started = 0.0
         self._elapsed = 0.0
         self._window = None            # pywebview window, for its file dialogs
@@ -150,9 +155,10 @@ class Session:
         entry["t"] = round((time.monotonic() - self._t0) * 1000)
         entry["logical"] = entry["cmd"] in gl.LOGICAL_COMMANDS
         if entry["logical"] and entry["reply"]:
-            entry["reply_fields"] = gl.describe_result(entry["reply"])
-            nr = int(entry["reply"].split()[1], 16) if len(entry["reply"]) > 5 else 0
-            entry["entries"] = describe_entries(entry["reply"], nr)
+            entry["reply_fields"] = gl.describe_result(entry["reply"], entry["cmd"])
+            if entry["cmd"] != gl.CMD_WRITE_TRACK:
+                nr = int(entry["reply"].split()[1], 16) if len(entry["reply"]) > 5 else 0
+                entry["entries"] = describe_entries(entry["reply"], nr)
         with self._lock:
             self._log_seq += 1
             entry["seq"] = self._log_seq
@@ -371,12 +377,13 @@ class Session:
         with self._lock:
             self._require()
             self._checking = True
+        mode = params.get("mode") or "read"
         try:
-            return self._check_drive(fmt, drive)
+            return self._check_drive(fmt, drive, mode)
         finally:
             self._checking = False
 
-    def _check_drive(self, fmt, drive):
+    def _check_drive(self, fmt, drive, mode="read"):
         gw = self._gw
         bus, unit = DRIVES[drive]
         gw.set_bus_type(bus)
@@ -404,6 +411,10 @@ class Session:
             flags = gl.FLAG_NO_CACHE | (gl.FLAG_ANY_HEAD if fmt.any_head else 0)
             r = gw.read_track(fmt.encoding, 0, 0, fmt.first_id, 1, fmt.sector_size, flags,
                               fmt.rate_kbps, 2)
+            wrprot = False
+            if mode != "read" and r.status != gl.ACK_NO_INDEX:
+                # Probe Drive reads the write-protect line (and leaves the motor be).
+                wrprot = bool(gw.probe_drive(unit, 0, 250).flags & gl.PROBE_F_WRPROT)
         finally:
             try:
                 gw.motor(unit, False)
@@ -414,7 +425,10 @@ class Session:
             return {"level": "bad", "title": f"Found a {kind} as drive {drive}, but no disc",
                     "text": "No index pulses: no disc in the drive (or no image loaded on a "
                     "Gotek), or its motor isn't turning."}
-        if r.sectors[0].good:
+        formatted = r.sectors[0].good
+        if mode != "read":
+            return self._ready_to_write(fmt, drive, mode, kind, gotek, formatted, wrprot, about)
+        if formatted:
             return {"level": "good", "title": f"Drive {drive} is ready" + (" (a Gotek)"
                                                                           if gotek else ""),
                     "text": f"A disc is turning, and track 0 has {fmt.description} sectors."
@@ -422,6 +436,36 @@ class Session:
         return {"level": "warn", "title": f"Found a {kind} and a disc as drive {drive}",
                 "text": f"But track 0 has no sector {fmt.first_id} of {fmt.sector_size} bytes "
                 f"in {gl.LENC_NAMES[fmt.encoding]}: is the disc format right?"}
+
+    @staticmethod
+    def _ready_to_write(fmt, drive, mode, kind, gotek, formatted, wrprot, about):
+        """The drive check's answer in the write modes."""
+        title = f"Drive {drive} is ready to write" + (" (a Gotek)" if gotek else "")
+        if wrprot:
+            return {"level": "bad", "title": f"The disc in drive {drive} is write protected",
+                    "text": "Nothing can be written to it. Slide its write-protect tab closed "
+                    "(or, on a Gotek, choose an image that isn't read-only)."}
+        if mode == "sectors" and not gotek:
+            return {"level": "bad", "title": f"Write by sectors isn't allowed on a real drive yet",
+                    "text": f"Drive {drive} is a real {kind}, not a Gotek. Write Sectors FDC "
+                    "waits for the owner's go-ahead on real discs (docs/ISSUES.md no. 5). "
+                    "Format and write can be used."}
+        if mode == "sectors" and not formatted:
+            return {"level": "bad", "title": f"The disc in drive {drive} isn't in this format",
+                    "text": f"Track 0 has no {fmt.description} sectors. Write by sectors only "
+                    "replaces sectors already on the disc: use Format and write for a blank disc "
+                    "or another format."}
+        if mode == "sectors":
+            return {"level": "good", "title": title,
+                    "text": f"Track 0 has {fmt.description} sectors; their data will be "
+                    "replaced." + about}
+        if formatted:
+            return {"level": "good", "title": title,
+                    "text": f"Track 0 has {fmt.description} sectors now. Format and write "
+                    "replaces every track." + about}
+        return {"level": "good", "title": title,
+                "text": f"Track 0 isn't in {fmt.description} now (a blank disc, or another "
+                "format). Format and write lays every track out afresh." + about}
 
     @api
     def start(self, params):
@@ -452,13 +496,14 @@ class Session:
             heads = parse_list(params.get("heads"), fmt.heads, "head")
         check_firmware(self._gw, fmt, commands, fdc)
         with self._lock:
-            if not only:
+            if not only or self._mode != "read":
                 self._epoch += 1
                 self._tracks = []
                 self._reads = {}
                 self._image = bytearray(fmt.image_bytes)
                 self._fmt = fmt
                 self._elapsed = 0.0
+            self._mode = "read"
             self._options = options
             self._state = "reading"
             self._message = ""
@@ -482,14 +527,154 @@ class Session:
             log = [e for e in self._log if e["seq"] > log_after]
             tracks = self._tracks[track_from:]
             elapsed = self._elapsed + (time.monotonic() - self._started
-                                       if self._state == "reading" else 0)
-            good = sum(t.good for t in self._reads.values())
-            total = len(self._reads) * (self._fmt.sectors if self._fmt else 0)
+                                       if self._state in ("reading", "writing") else 0)
+            done = self._reads if self._mode == "read" else self._writes
+            good = sum(t.good for t in done.values())
+            total = len(done) * (self._fmt.sectors if self._fmt else 0)
             return {"state": self._state, "message": self._message, "epoch": self._epoch,
-                    "log": log, "tracks": tracks, "track_next": len(self._tracks),
+                    "mode": self._mode, "log": log, "tracks": tracks,
+                    "track_next": len(self._tracks),
                     "summary": {"format": self._fmt.name if self._fmt else None,
-                                "tracks": len(self._reads), "good": good, "total": total,
-                                "elapsed_s": round(elapsed, 1)}}
+                                "tracks": len(done), "good": good, "total": total,
+                                "elapsed_s": round(elapsed, 1),
+                                "verified": sum(1 for t in self._writes.values() if t.verified)
+                                if self._mode == "write" else 0}}
+
+    # --- Writing ------------------------------------------------------------
+
+    @api
+    def open_image(self, params):
+        """Check an image file (sent as base64) against the format, and keep
+        it to write. A short .ssd or .dsd is padded with zeros. A file of
+        another size names the formats it would fit."""
+        fmt = FORMATS.get(params.get("format"))
+        if fmt is None:
+            raise UsageError("Choose a format")
+        name = os.path.basename(str(params.get("name") or "image"))
+        data = base64.b64decode(params.get("b64") or "")
+        try:
+            image, padded = check_image(fmt, data)
+        except UsageError as exc:
+            fits = [f for f in FORMATS.values() if f.image_bytes == len(data)]
+            hint = ""
+            if fits:
+                hint = " It fits " + " or ".join(f"{f.platform} {f.label}" for f in fits) + "."
+            with self._lock:
+                self._wfile = None
+            raise UsageError(f"{name}: {exc}.{hint}") from None
+        with self._lock:
+            self._wfile = {"name": name, "fmt": fmt, "data": image, "padded": padded}
+        return {"name": name, "bytes": len(data), "padded": padded, "format": fmt.name,
+                "description": fmt.description}
+
+    @api
+    def start_write(self, params):
+        """Write the image opened with open_image to the disc. params: mode
+        (format or sectors), command (sectors, track or fdc), verify,
+        drive, format, double_step, cyls, heads. The page asks the user to
+        confirm first, and says so with confirmed: true."""
+        self._require()
+        if self._busy():
+            raise UsageError("Wait for the read (or the drive check) to finish")
+        if not params.get("confirmed"):
+            raise UsageError("Confirm the write first")
+        fmt = FORMATS.get(params.get("format"))
+        wfile = self._wfile
+        if fmt is None:
+            raise UsageError("Choose a format")
+        if wfile is None or wfile["fmt"] is not fmt:
+            raise UsageError("Open an image file in this format first")
+        drive = str(params.get("drive", "A")).upper()
+        if drive not in DRIVES:
+            raise UsageError(f"Drive must be one of {', '.join(DRIVES)}")
+        mode = params.get("mode") or "format"
+        command = params.get("command") or disc_writer.MODE_COMMANDS.get(mode, ("",))[0]
+        check_mode(mode, command)
+        options = WriteOptions(mode, command, bool(params.get("verify", True)),
+                               bool(params.get("double_step")), int(params.get("revs") or 0))
+        if mode == "sectors" and self._found.get(drive, {}).get("kind") != "Gotek":
+            raise UsageError("Write by sectors is only allowed on a Gotek for now "
+                             "(docs/ISSUES.md no. 5)")
+        cyls = parse_list(params.get("cyls"), fmt.cyls, "cylinder")
+        heads = parse_list(params.get("heads"), fmt.heads, "head")
+        disc_writer.check_firmware(self._gw, fmt, options)
+        with self._lock:
+            self._epoch += 1
+            self._tracks = []
+            self._reads = {}
+            self._writes = {}
+            self._image = None
+            self._fmt = fmt
+            self._mode = "write"
+            self._elapsed = 0.0
+            self._state = "writing"
+            self._message = ""
+            self._stop = False
+            self._started = time.monotonic()
+        self._job = threading.Thread(target=self._run_write,
+                                     args=(fmt, drive, cyls, heads, options, wfile["data"]),
+                                     daemon=True)
+        self._job.start()
+        return {"ok": True, "epoch": self._epoch}
+
+    def _write_dict(self, tw):
+        fmt = self._fmt
+        if tw.failed:
+            state = "bad"
+        elif tw.verified:
+            state = "good"
+        else:
+            state = "written"
+        return {"cyl": tw.cyl, "head": tw.head, "good": tw.good, "total": fmt.sectors,
+                "state": state, "problems": tw.problems, "mismatches": [], "write": True,
+                "how": tw.how, "name": disc_writer.command_name(tw.how), "verified": tw.verified,
+                "status": tw.status, "status_name": gl.ACK_NAMES.get(tw.status, "?"),
+                "detail": tw.detail,
+                "sectors": [{"pos": p, "r": fmt.first_id + p, "status": st,
+                             "status_name": gl.LSEC_NAMES.get(st, "?"),
+                             "good": st == gl.LSEC_OK} for p, st in enumerate(tw.statuses)]}
+
+    def _run_write(self, fmt, drive, cyls, heads, options, image):
+        gw = self._gw
+        bus, unit = DRIVES[drive]
+        state, message = "done", ""
+        try:
+            gw.set_bus_type(bus)
+            writer = DiscWriter(gw, fmt, options, image)
+            for cyl in cyls:
+                if self._stop:
+                    break
+                # Select and start the motor for every cylinder: the firmware's
+                # watchdog stops it after 10 s without a command.
+                gw.select(unit)
+                gw.motor(unit, True)
+                writer.seek_cyl(cyl)
+                for head in heads:
+                    if self._stop:
+                        break
+                    tw = writer.write_track(cyl, head)
+                    with self._lock:
+                        self._writes[(cyl, head)] = tw
+                        self._tracks.append(self._write_dict(tw))
+                    if tw.failed:
+                        raise UsageError("Stopped at the first failure. " + tw.problems[0])
+            if self._stop:
+                state, message = "stopped", "Stopped"
+        except (UsageError, gl.GwError) as exc:
+            state, message = "error", str(exc)
+        except Exception as exc:
+            traceback.print_exc()
+            state, message = "error", f"Internal error: {exc!r}"
+        finally:
+            try:
+                gw.motor(unit, False)
+                gw.deselect()
+            except gl.GwError:
+                pass
+            with self._lock:
+                self._elapsed += time.monotonic() - self._started
+                self._state = state
+                self._message = message
 
     @api
     def sector(self, cyl, head, k, pos):
@@ -710,7 +895,7 @@ def main(argv=None):
         print("gwl_image_app: pywebview isn't installed. Install it (see README.md), or "
               "run with --browser", file=sys.stderr)
         return 2
-    window = webview.create_window("Greaseweazle Logical: image reader",
+    window = webview.create_window("Greaseweazle Logical: disc images",
                                    (GUI / "index.html").as_uri(), js_api=session,
                                    width=1440, height=920, min_size=(1100, 700),
                                    background_color="#0E1014")

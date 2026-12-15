@@ -7,15 +7,15 @@
 
 	Three modes (read, format and write, write by sectors), each in four
 	steps: Greaseweazle and drive and disc are shared; then read and save,
-	or open the image file and write it. Writing is planned, not built
-	(docs/WRITING_PLAN.md): its steps are shown, greyed out. Everything
-	marked "detail-only" (the developer views) shows only with "Show details".
+	or open the image file and write it (docs/WRITING_PLAN.md). The track
+	map moves to the step that uses it. Everything marked "detail-only"
+	(the developer views) shows only with "Show details".
 -->
 <html lang="en-GB">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Greaseweazle Logical: image reader</title>
+<title>Greaseweazle Logical: disc images</title>
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -25,7 +25,7 @@
 	<div class="brand">
 		<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"></path><path d="M7 3v5h8V3"></path><rect x="7" y="13" width="10" height="8" rx="1"></rect></svg>
 		<span>Greaseweazle Logical</span>
-		<span class="brand-sub">disc image reader</span>
+		<span class="brand-sub">disc images: read and write</span>
 	</div>
 	<div class="spacer"></div>
 	<label class="check switch" title="Show the commands, the replies, the sectors in hex and the protocol log"><input type="checkbox" id="chk-details"> Show details for developers</label>
@@ -40,7 +40,6 @@
 		<label class="mode" title="Write every track whole, in the format's own layout: the disc needn't be formatted"><input type="radio" name="mode" value="format"> Format and write</label>
 		<label class="mode" title="Replace only the sectors' data on a disc already formatted in this format"><input type="radio" name="mode" value="sectors"> Write by sectors</label>
 	</div>
-	<div class="banner warn write-only" id="write-banner"><b>Writing isn't supported yet</b>This shows how it will work; nothing can be written. The plan is in docs/WRITING_PLAN.md.</div>
 
 	<section class="step" id="step-gw">
 		<h2><span class="num">1</span>Greaseweazle</h2>
@@ -90,14 +89,25 @@
 		</div>
 		<div class="small muted" id="read-using"></div>
 		<div class="banner" id="read-banner" hidden></div>
-		<div class="meter"><div id="meter"></div></div>
-		<div class="trackmap" id="trackmap"></div>
-		<div class="legend">
-			<span><i class="sw good"></i>read well</span>
-			<span><i class="sw bad"></i>sectors not read</span>
-			<span class="detail-only"><i class="sw cmp"></i>differs from file</span>
-			<span><i class="sw pending"></i>not read yet</span>
-			<span class="detail-only muted">Click a track to see what each command returned.</span>
+		<div id="map-read">
+			<div id="mapbox">
+				<div class="meter"><div id="meter"></div></div>
+				<div class="trackmap" id="trackmap"></div>
+				<div class="legend read-only">
+					<span><i class="sw good"></i>read well</span>
+					<span><i class="sw bad"></i>sectors not read</span>
+					<span class="detail-only"><i class="sw cmp"></i>differs from file</span>
+					<span><i class="sw pending"></i>not read yet</span>
+					<span class="detail-only muted">Click a track to see what each command returned.</span>
+				</div>
+				<div class="legend write-only">
+					<span><i class="sw good"></i>written and checked</span>
+					<span><i class="sw written"></i>written, not checked</span>
+					<span><i class="sw bad"></i>failed</span>
+					<span><i class="sw pending"></i>not written yet</span>
+					<span class="detail-only muted">Click a track to see the command's reply.</span>
+				</div>
+			</div>
 		</div>
 	</section>
 
@@ -114,9 +124,11 @@
 	<section class="step write-only" id="step-open">
 		<h2><span class="num">3</span>Open the image file</h2>
 		<div class="row">
-			<button type="button" class="btn primary big" id="btn-open" disabled>Open image file…</button>
+			<button type="button" class="btn primary big" id="btn-open">Open image file…</button>
+			<input type="file" id="file-open" hidden>
 		</div>
-		<div class="small muted" id="open-hint">The file must be the size of the disc format chosen in step 2. It is checked before anything can be written.</div>
+		<div class="small muted" id="open-hint">The file must be the size of the disc format chosen in step 2 (a short .ssd or .dsd is padded with zeros). It is checked before anything can be written.</div>
+		<div class="banner" id="open-banner" hidden></div>
 	</section>
 
 	<section class="step write-only" id="step-write">
@@ -125,27 +137,32 @@
 		<div class="row">
 			<button type="button" class="btn primary big" id="btn-write" disabled>Write disc</button>
 			<button type="button" class="btn" id="btn-write-stop" disabled title="Stop after the track being written">Stop</button>
+			<div class="spacer"></div>
+			<div class="mono small muted" id="write-summary"></div>
 		</div>
 		<div class="row">
-			<label class="check"><input type="checkbox" id="chk-verify" checked disabled> Read each track back to check it</label>
+			<label class="check"><input type="checkbox" id="chk-verify" checked> Read each track back to check it</label>
 		</div>
-		<div class="small muted">You'll be asked to confirm before anything is written.</div>
+		<div class="small muted" id="write-using"></div>
+		<div class="banner" id="write-banner" hidden></div>
+		<div id="map-write"></div>
 	</section>
 
 	<section class="step detail-only write-only" id="step-write-options">
 		<h2>Write with</h2>
 		<div id="write-cmd-list" role="radiogroup" aria-label="Write with">
-			<label class="check" data-mode="format"><input type="radio" name="write-with" value="sectors" checked disabled> Write Sectors <span class="num">75</span></label>
-			<label class="check" data-mode="format"><input type="radio" name="write-with" value="track" disabled> Write Track <span class="num">66</span></label>
-			<label class="check" data-mode="sectors"><input type="radio" name="write-with" value="fdc" checked disabled> Write Sectors FDC <span class="num">83</span></label>
+			<label class="check" data-mode="format"><input type="radio" name="write-with-format" value="sectors" checked> Write Sectors <span class="num">75</span></label>
+			<label class="check" data-mode="format"><input type="radio" name="write-with-format" value="track"> Write Track <span class="num">66</span></label>
+			<label class="check" data-mode="sectors"><input type="radio" name="write-with-sectors" value="fdc" checked> Write Sectors FDC <span class="num">83</span></label>
 		</div>
 		<div class="small muted hint" id="write-cmd-hint"></div>
 	</section>
 
-	<section class="step detail-only read-only" id="step-options">
-		<h2>Read with</h2>
-		<div id="cmd-list" role="radiogroup" aria-label="Read with"></div>
-		<div class="small muted hint">Read Track asks for a whole track at once, Read Sector for one sector at a time. Read Sectors names the format by its preset and leaves the layout to the firmware; the FDC form goes through the FDC engine.</div>
+	<section class="step detail-only" id="step-options">
+		<h2 class="read-only">Read with</h2>
+		<h2 class="write-only">Which tracks</h2>
+		<div id="cmd-list" class="read-only" role="radiogroup" aria-label="Read with"></div>
+		<div class="small muted hint read-only">Read Track asks for a whole track at once, Read Sector for one sector at a time. Read Sectors names the format by its preset and leaves the layout to the firmware; the FDC form goes through the FDC engine.</div>
 		<div class="grid3">
 			<label class="field">Cylinders
 				<input type="text" id="in-cyls" placeholder="all" spellcheck="false" title="For example 0-9 or 0,40,79">
@@ -153,13 +170,13 @@
 			<label class="field">Heads
 				<input type="text" id="in-heads" placeholder="all" spellcheck="false" title="0, 1 or 0,1">
 			</label>
-			<label class="field">Retries
+			<label class="field read-only">Retries
 				<input type="number" id="in-retries" value="2" min="0" max="20" title="Times to ask again for sectors not read well">
 			</label>
-			<label class="field">Revolutions
+			<label class="field read-only">Revolutions
 				<input type="number" id="in-revs" value="0" min="0" max="10" title="Revolutions the firmware may try each request for (0: its default, 3)">
 			</label>
-			<label class="field">Rate, kbit/s
+			<label class="field read-only">Rate, kbit/s
 				<input type="number" id="in-rate" value="0" min="0" max="1000" title="Data rate for Read Track and Read Sector (0: the format's). Read Sectors always uses the preset's">
 			</label>
 			<div class="field"><span>&nbsp;</span><button type="button" class="btn" id="btn-defaults" title="Read Track, all tracks, 2 retries">Back to the usual</button></div>
@@ -199,6 +216,16 @@
 		<div class="logdetail" id="log-detail"><div class="small muted">Click a command to see its request and reply, field by field.</div></div>
 	</div>
 </section>
+
+<dialog id="confirm-dialog" aria-labelledby="confirm-title">
+	<h2 id="confirm-title">Write to the disc?</h2>
+	<p id="confirm-text"></p>
+	<p class="small muted" id="confirm-note"></p>
+	<div class="row end">
+		<button type="button" class="btn" id="btn-confirm-cancel">Cancel</button>
+		<button type="button" class="btn primary" id="btn-confirm-write">Write</button>
+	</div>
+</dialog>
 
 <footer class="statusbar">
 	<span id="status">Starting…</span>

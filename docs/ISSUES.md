@@ -390,3 +390,68 @@ The owner asked whether step time or writing soon after spin-up was the cause. R
 - Every write today came a few seconds after motor-on: each `disc_tests.py` command starts the motor, reads the track, then writes. Whether a cold drive also *records* worse is not yet known: C79/H0 (the 14:50 logical rewrite) now decodes in every revolution, cold and warm, though the check just after the write found three bad CRCs.
 - `disc_tests.py --warm N` now keeps the drive reading for N seconds before a step starts.
 - **Next (needs real-disc writes and the owner's go-ahead):** a warm logical write of C79/H0, then a warm Write Sectors FDC of R=8, one command each, compared with the cold ones.
+
+## 8. FlashFloppy `3.44-d5` loses sectors, then hangs, under repeated Write Sectors FDC
+
+Found 15 December 2026 with gwl_image's Write by sectors. The Greaseweazle Next ran Greaseweazle Logical 2.10 (FDC image), and the Gotek ran our FlashFloppy build `3.44-d5` (`write-drain = background`, `docs/FLASHFLOPPY_CHANGES.md` §9). Everything was on scratch slot 441 (`ibm.1200`, 15 × 512 bytes, MFM 500 kbit/s, 360 rpm).
+
+### 8.1 First seen: a whole-disc write
+
+Write Sectors FDC (83) with `PFLAG_VERIFY`, the whole track each time:
+
+| Run | Failed | Status | Command time | Tracks before it |
+|---|---|---|---|---|
+| 14:55 | C9 H1 R6 | `LSEC_VERIFY_FAIL`, the rest of the track `LSEC_OK` | 979 ms | 19 good, 335–341 ms each |
+| 14:57 | C5 H1 R7 | the same; result `ACK_OKAY`, 6 revolutions, index 166,531 µs | 958 ms | 11 good |
+
+- **The sector was not stored.** A read-back of the whole disc afterwards (Read Track, 64: 2400/2400 good) showed the failed sector still holding its old data, byte for byte, and every sector before it the new data. Nothing was written over a neighbour, unlike no. 5.
+- **Only 1.2M was affected.** The same run wrote DFS 80 SS and DS, ADFS L and PC 720K cleanly with 83 (393–418 ms a track). Format and write (75 and 66) wrote all six formats cleanly, 1.2M included. 83 on 1.44M was not reached.
+
+### 8.2 What the firmware did (from the code)
+
+In `fdc_ctrl.c` (`job_write_sector`), `LSEC_VERIFY_FAIL` means the sector reached `WS_WRITTEN`:
+
+- its ID was found;
+- the write gate went on before the never-write-late deadline (no. 5's guard, which would have held it back and counted `late_writes`);
+- the whole field went out with no underflow.
+
+Verify then never read the new data back. After `max_revs` (3) revolutions with no progress the job gave up, which explains the time: 2–3 revolutions of writing plus 3 of waiting is about 6 × 166.5 ms ≈ 960 ms. So **the Greaseweazle sent the field, and the Gotek didn't keep it.**
+
+### 8.3 Narrowed down (same day, `tests/hardware/tools/repeat_fdc_write.py`)
+
+| Test | Sectors | Written and read back | Verify failed | Not found |
+|---|---|---|---|---|
+| One sector a command (count 1), 25 times each: C5 H1 R7, C9 H1 R6, C5 H0 R7, C5 H1 R1 | 100 | **100** | 0 | 0 |
+| C5 H1, the whole track a command, 40 rounds | 600 | 525 | **9** | **66** (rounds 35–39) |
+
+- **The position doesn't matter.** The two sectors that had failed wrote cleanly 25 times each on their own.
+- **Bursts do.** Writing the same track whole, again and again, lost 9 sectors in 35 rounds (each `LSEC_VERIFY_FAIL`, attempts 1). Unlike in 8.1, the read-back straight after held neither the new data nor the previous round's. It may have been a data CRC error, but the read-back's status wasn't kept (the script now logs it). Then the Gotek stopped answering:
+  - every sector was "not found", on writing and on reading;
+  - then Track 0 was never found, though index pulses came at 360 rpm;
+  - Probe Drive (78) gave `gotek_doubts` 4.
+- **The display was frozen on `DSKA0441 W T:05.1`:** image 441, track 5 side 1, **W** = in a write. It needed a power cycle.
+- **What reached the stick** (the whole slot read after the power cycle; every track good, only C5 H1 changed; the seeded data names the round of each sector):
+  - R13–R15 and R1–R5 hold round 35's data. That round's write began at R13 and went past the index to R5.
+  - R6–R12 still hold round 34's data.
+  - Rounds 36–39 left nothing.
+
+  So FlashFloppy hung straight after the 8th sector of a burst, and nothing it took after that point was saved.
+
+### 8.4 Where to look in FlashFloppy
+
+`src/background.c` in `../flashfloppy-background` (`fbddd7c`): after a write, the read stream stays off until `bg_write_room()` is true. That needs fewer queued writes than `image->write` holds and room in `bufs.write_bc`, and both are freed only as writes are saved to the stick.
+
+- If a save never completes, the disc stays unreadable for good, which explains the "not found" everywhere and the stuck **W**.
+- That doesn't explain losing Track 0, which suggests the main loop or an interrupt hung as well.
+- The 9 sectors lost before the hang suggest a write can still be dropped when the queue or buffer is nearly full, as in `dans2` (§9.1 there).
+
+1.2M at 360 rpm is the hardest case so far: about 90 sectors a second, each followed by FlashFloppy's index pulse after a write (§9 there).
+
+### 8.5 To do
+
+1. **Find where it hangs:** connect the Gotek's serial console (USART1: PA9 TX, PA10 RX, 3.3 V, 2 Mbaud) and reproduce with `repeat_fdc_write.py --slot 441 --cyl 5 --head 1 --rounds 60`. Then send a byte: FlashFloppy's `console.c` prints a crash dump, and the program counter and stack can be mapped to the `3.44-d5` build.
+2. **Prove it is the background build:** repeat the same test with `write-drain = realtime` in FF.CFG (the stick out briefly). No losses and no hang would clear the Greaseweazle.
+3. **Also try:** 83 on 1.44M (slot 442), which wasn't reached; and the whole-track test on DD, to see whether rate or rpm matters.
+4. **Fix it in `background.c`,** add a PC test for the case (`background_slow_usb_drive` is the nearest), and run thousands of 1.2M sectors with none lost before trusting the build again.
+
+Until then, **no unattended or long 83 runs on the Gotek**, and Format and write is unaffected. gwl_image's Write by sectors reports the loss and stops at the first failure, as designed. After a hang: power-cycle the Gotek, read the slot whole and record its state (`hwtest/state.py`) before the next test.

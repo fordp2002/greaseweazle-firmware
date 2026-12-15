@@ -5,9 +5,10 @@ SPDX-License-Identifier: MIT
 
 FakeSerial stands in for the pyserial port. It answers the commands
 gw_link sends as the firmware does (inc/cdc_acm_protocol.h): the stock
-ones it needs, and Read Track (64), Read Sector (65) and Read Sectors
-(74, 82), with the firmware's argument checks, from a FakeDisc. It has no
-sector cache, so nr_cached is always 0. It is a model written from the
+ones it needs, Read Track (64), Read Sector (65) and Read Sectors (74,
+82), and the writes, Write Track (66) and Write Sectors (75, 83), with the
+firmware's argument checks, from and to a FakeDisc. It has no sector
+cache, so nr_cached is always 0. It is a model written from the
 protocol header, not the firmware: real hardware has the last word.
 """
 
@@ -16,7 +17,7 @@ import struct
 import time
 
 import gw_link as gl
-from disc_formats import FORMATS
+from disc_formats import FORMATS, LAYOUTS, sector_order
 
 MISSING = b"MISSING SECTOR:"
 PRESETS = {f.preset: f for f in FORMATS.values()}
@@ -58,7 +59,7 @@ class FakeDisc:
 class FakeSerial:
     def __init__(self, disc, logical=True, presets=True, fdc=False, buf_bytes=256 * 1024,
                  api_version=2, rev_s=0.0, drive=True, drive_unit=1, gotek=True,
-                 fork_minor=10):
+                 fork_minor=10, wrprot=False):
         """rev_s: seconds a read takes (one revolution), to look like a drive.
         drive False: no drive answers (a seek finds no track 0). disc None:
         a drive with no disc in it (reads end with no index).
@@ -67,7 +68,11 @@ class FakeSerial:
         Shugart unit `drive_unit` (as on the bench); gotek True makes it a
         Gotek (it turns with its motor off). The board has three drive
         selects, as the Greaseweazle Next. fork_minor: the firmware reports
-        Greaseweazle Logical 2.<fork_minor>."""
+        Greaseweazle Logical 2.<fork_minor>.
+
+        Writes: wrprot makes every write ACK_WRPROT. write_faults maps
+        (physical cylinder, head) to an ACK the write of that track ends
+        with; corrupt holds tracks whose written data reads back wrong."""
         self.disc = disc
         self.drive = drive
         self.drive_unit = drive_unit
@@ -78,6 +83,12 @@ class FakeSerial:
         self.presets = presets
         self.fdc = fdc
         self.buf_bytes = buf_bytes
+        self.wrprot = wrprot
+        self.write_faults = {}
+        self.corrupt = set()
+        self.writes = []       # (cmd, physical cylinder, head) of every track written
+        self.pending = None    # a write's data still to come: (bytes needed, finish)
+        self.inbuf = bytearray()
         self.api_version = api_version
         self.timeout = None
         self.baudrate = 9600
@@ -110,6 +121,16 @@ class FakeSerial:
         return data
 
     def write(self, packet):
+        if self.pending is not None:
+            # A write command's data block, after its ACK.
+            need, finish = self.pending
+            self.inbuf += packet
+            if len(self.inbuf) >= need:
+                data = bytes(self.inbuf[:need])
+                self.inbuf.clear()
+                self.pending = None
+                self.out += finish(data)
+            return len(packet)
         cmd, length = packet[0], packet[1]
         assert length == len(packet), f"length byte {length} != {len(packet)}"
         args = bytes(packet[2:])
@@ -156,6 +177,12 @@ class FakeSerial:
             return self.read_preset(args)
         if self.logical and self.fdc and cmd == gl.CMD_READ_SECTORS + gl.CMD_FDC_OFFSET:
             return self.read_preset(args)
+        if self.logical and cmd == gl.CMD_WRITE_TRACK:
+            return self.write_track(args)
+        if self.logical and self.presets and cmd == gl.CMD_WRITE_SECTORS:
+            return self.write_preset(args, fdc=False)
+        if self.logical and self.fdc and cmd == gl.CMD_WRITE_SECTORS_FDC:
+            return self.write_preset(args, fdc=True)
         if self.fork_minor >= 10 and cmd in (gl.CMD_PROBE_DRIVE, gl.CMD_DETECT_GOTEK):
             return self.probe_or_detect(cmd, args)
         return gl.ACK_BAD_COMMAND, b""
@@ -184,6 +211,8 @@ class FakeSerial:
         flags = 0
         if here and max_steps:
             flags |= gl.PROBE_F_RECAL_OK | gl.PROBE_F_TRK0
+        if here and self.wrprot and self.disc is not None:
+            flags |= gl.PROBE_F_WRPROT
         drive = gl.PROBE_DRIVE_NONE
         motor = self.motor_on
         if whole:
@@ -295,6 +324,120 @@ class FakeSerial:
         head = struct.pack("<8BIIHxx", 0, len(rs), good, 0, 1, self.cyl, self.head, enc,
                            200_000, 200_000, 1000)
         return head + entries + data
+
+
+    # --- Writes -------------------------------------------------------------
+
+    def _written(self, cmd, sectors):
+        """Put the track's sectors on the disc; returns the overall status."""
+        assert self.motor_on and self.unit is not None, "write with no drive running"
+        if self.rev_s:
+            time.sleep(2 * self.rev_s)  # to the index, then a revolution
+        key = (self.cyl, self.head)
+        self.writes.append((cmd, self.cyl, self.head))
+        if self.disc is None:
+            return gl.ACK_NO_INDEX
+        fault = self.write_faults.get(key, gl.ACK_OKAY)
+        if fault != gl.ACK_OKAY:
+            return fault
+        if key in self.corrupt:
+            for sec in sectors:
+                sec["data"] = bytes(b ^ 0xFF for b in sec["data"])
+        self.disc.tracks[key] = sectors
+        # A track written afresh loses the old one's faults.
+        for k in [k for k in self.disc.flaky if k[:2] == key]:
+            del self.disc.flaky[k]
+        return gl.ACK_OKAY
+
+    def write_track(self, args):
+        enc, flags, rate, nr, n, _g4a, _g1, _g2, _g3, _gb = struct.unpack("<BBHBBBBBBBx", args)
+        if enc not in RATES:
+            return 16, b""  # ACK_NOT_IMPLEMENTED
+        lo, hi = RATES[enc]
+        if rate and not lo <= rate <= hi:
+            return 17, b""  # ACK_BAD_RATE
+        size = 128 << n
+        if nr == 0 or nr * (8 + size) > self.buf_bytes:
+            return 15, b""  # ACK_BAD_LOGICAL_ARGS
+        if self.wrprot:
+            return gl.ACK_WRPROT, b""
+
+        def finish(data):
+            sectors = []
+            for i in range(nr):
+                c, h, r, sn, wflags = struct.unpack_from("<5B3x", data, i * 8)
+                sectors.append({"c": c, "h": h, "r": r, "n": sn,
+                                "status": gl.LSEC_DELETED if wflags & 1 else gl.LSEC_OK,
+                                "data": data[nr * 8 + i * size:nr * 8 + (i + 1) * size]})
+            status = self._written(gl.CMD_WRITE_TRACK, sectors)
+            return struct.pack("<BBHII4x", status, nr, 3000 if status == 0 else 0,
+                               200_000, 400_000)
+
+        self.pending = (nr * (8 + size), finish)
+        return gl.ACK_OKAY, b""
+
+    def write_preset(self, args, fdc):
+        preset, cyl, head, first, count, flags, _revs, _fill = struct.unpack("<HBBBBBBB", args)
+        fmt = PRESETS.get(preset)
+        if fmt is None:
+            return 20, b""  # ACK_BAD_PRESET
+        if cyl >= fmt.cyls or head >= fmt.heads:
+            return 21, b""  # ACK_PRESET_NO_TRACK
+        if count == 0 or first + count > fmt.sectors:
+            return 15, b""
+        if not fdc and (first != 0 or count != fmt.sectors or flags & ~gl.PFLAG_DELETED):
+            return gl.ACK_NOT_SUPPORTED, b""  # logical: whole tracks only
+        if self.wrprot:
+            return gl.ACK_WRPROT, b""
+        size = fmt.sector_size
+        n = gl.size_code(size)
+
+        def reply(status, statuses):
+            good = sum(1 for st in statuses if st == gl.LSEC_OK)
+            head_bytes = struct.pack("<8BIIHxx", status, count, good, 0, 1, self.cyl, self.head,
+                                     fmt.encoding, 200_000, 400_000, 0)
+            return head_bytes + b"".join(
+                struct.pack("<6BH", st, cyl, head, fmt.first_id + first + i, n, 1, 0)
+                for i, st in enumerate(statuses))
+
+        def finish_logical(data):
+            lay = LAYOUTS[fmt.name]
+            h = head if lay.fixed_h is None else lay.fixed_h
+            st = gl.LSEC_DELETED if flags & gl.PFLAG_DELETED else gl.LSEC_OK
+            sectors = [{"c": cyl, "h": h, "r": fmt.first_id + i, "n": n, "status": st,
+                        "data": data[i * size:(i + 1) * size]}
+                       for i in sector_order(fmt.sectors, lay, cyl, head)]
+            status = self._written(gl.CMD_WRITE_SECTORS, sectors)
+            ok = gl.LSEC_OK if status == gl.ACK_OKAY else gl.LSEC_NOT_WRITTEN
+            return reply(status, [ok] * count)
+
+        def finish_fdc(data):
+            assert self.motor_on and self.unit is not None, "write with no drive running"
+            if self.rev_s:
+                time.sleep(2 * self.rev_s)
+            self.writes.append((gl.CMD_WRITE_SECTORS_FDC, self.cyl, self.head))
+            if self.disc is None:
+                return reply(gl.ACK_NO_INDEX, [gl.LSEC_NOT_WRITTEN] * count)
+            statuses = []
+            for i in range(count):
+                sec = self.disc.sector(self.cyl, self.head, fmt.first_id + first + i)
+                if (sec is None or sec["c"] != cyl or sec["n"] != n
+                        or not (flags & gl.FLAG_ANY_HEAD or sec["h"] == head)):
+                    statuses.append(gl.LSEC_NOT_FOUND)
+                    continue
+                sec["data"] = data[i * size:(i + 1) * size]
+                sec["status"] = gl.LSEC_OK
+                self.disc.flaky.pop((self.cyl, self.head, sec["r"]), None)
+                if (self.cyl, self.head) in self.corrupt:
+                    sec["data"] = bytes(b ^ 0xFF for b in sec["data"])
+                    statuses.append(gl.LSEC_VERIFY_FAIL if flags & gl.PFLAG_VERIFY
+                                    else gl.LSEC_OK)
+                else:
+                    statuses.append(gl.LSEC_OK)
+            return reply(gl.ACK_OKAY, statuses)
+
+        self.pending = (count * size, finish_fdc if fdc else finish_logical)
+        return gl.ACK_OKAY, b""
 
 
 def demo_disc(fmt, seed=1):
