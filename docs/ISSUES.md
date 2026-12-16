@@ -393,7 +393,7 @@ The owner asked whether step time or writing soon after spin-up was the cause. R
 
 ## 8. FlashFloppy `3.44-d5` loses sectors, then hangs, under repeated Write Sectors FDC
 
-**Hang: cause found and fixed on 16 December 2026 (§8.6). The nine lost sectors are not explained yet.** §8.4's suspicion of the save queue was wrong, and §8.5's crash dump needs a debug build: production builds have no serial console.
+**Both faults found and fixed on 16 December 2026: the hang (§8.6, `3.44-d6`) and the lost sectors (§8.7, `3.44-d7`).** §8.4's suspicion of the save queue was wrong, and §8.5's crash dump needs a debug build: production builds have no serial console.
 
 Found 15 December 2026 with gwl_image's Write by sectors. The Greaseweazle Next ran Greaseweazle Logical 2.10 (FDC image), and the Gotek ran our FlashFloppy build `3.44-d5` (`write-drain = background`, `docs/FLASHFLOPPY_CHANGES.md` §9). Everything was on scratch slot 441 (`ibm.1200`, 15 × 512 bytes, MFM 500 kbit/s, 360 rpm).
 
@@ -464,7 +464,22 @@ Verify then never read the new data back. After `max_revs` (3) revolutions with 
 - **Proof:** `3.44-d6g` (the fix, and a log line for each zero) wrote 67,500 sectors, all read back correctly. It read 0 at that line 19 times.
 - **Upstream:** [keirf/flashfloppy#1133](https://github.com/keirf/flashfloppy/pull/1133), one commit on `fix-dma-ring-end` in the owner's fork.
 - **Builds and logs:** `~/fordp2002/gotek-tests/update-3.44-d6` (production), `-d6g`, `-d5g`, and `issue8-2026-12-16`.
-- **Still open:** the nine sectors lost on 15 December, a fault not seen again in about 85,000 sectors on 16 December.
-- **`3.44-d6` is on the Gotek** (16 December 2026): the 41 library slots checked pass, and whole-track 83 wrote 4,500 sectors on 1.2M (slot 441) and 5,400 on 1.44M (slot 442, C5 H1), all read back correctly.
+- **Not cured by this:** the lost sectors. Writing one track over and over (about 85,000 sectors) didn't show them, but a whole disc did, on `d6` (§8.7).
+- **`3.44-d6` on the Gotek** (16 December 2026): the 41 library slots checked pass, and whole-track 83 wrote 4,500 sectors on 1.2M (slot 441) and 5,400 on 1.44M (slot 442, C5 H1), all read back correctly.
 
-On builds before `d6`, **no unattended or long 83 runs on the Gotek**, and Format and write is unaffected. gwl_image's Write by sectors reports the loss and stops at the first failure, as designed. After a hang: power-cycle the Gotek, read the slot whole and record its state (`hwtest/state.py`) before the next test.
+### 8.7 The lost sectors: cause and fix (16 December 2026)
+
+- **Reproduced on `d6`** (1.2M, whole disc, 83 with verify): the first sector written after a side change sometimes failed verify, on 9 to 15 of 320 tracks. Raw flux showed its data 0.95 to 1.36 ms late, over the old data field. FlashFloppy then couldn't tell which sector it was ("Bad Wr.Off", "DAM Unknown") and didn't save it.
+- **Cause:** our background code, not Keir's. When WGATE goes on, `IRQ_wdata_dma()` (priority 7) empties the RDATA ring. It could preempt `IRQ_rdata_dma()` (priority 8) part-way through a refill. The refill then resumed and added its samples to the emptied ring. If the track was still loading, it was loaded again after the write, behind about 512 stale samples: 1.3 ms. The next write was placed by the index, and the host had placed it by the late stream.
+- **It could also corrupt memory:** a refill resumed at the wrong moment ran past the end of the RDATA ring into the WDATA ring's state. A debug build stopped there once, on an ASSERT (`dma_wr->state` was 0x8F, a flux sample), and restarted. `d4`, `d5` and `d6` have the same fault.
+- **Fix:** `IRQ_rdata_dma()` holds off the WDATA interrupt for the length of a refill while the track is in RAM (`src/floppy_generic.c` in `../flashfloppy-background`, `87c61e9`).
+- **Proof**, at production optimisation (`3.44-d7s`, the same code as `d7` with SWD left on):
+  - whole-disc 83, read back after every pass: 1.2M 10 passes (24,000 sectors) and 1.44M 5 passes (14,400), none lost;
+  - heads in the order 1, 0, and a 0.4 s wait before each side change: 800 tracks, none failed (21 of 800 before the fix);
+  - with tracing, 0 late streams in 544 first writes (9 to 12 before).
+- **No PC test covers it:** the harness runs interrupts one after another and can't preempt one. The 64 existing tests pass.
+- **The nine of 15 December (§8.3)** were probably this fault too ⚠. They were on one track with no side change, and were not reproduced.
+- **After the crash** the Gotek restarted on slot 0, a library image, while the test was still sending 83. Slot 0 was read whole afterwards and is unchanged. A long test must stop when a whole track fails.
+- **Tools:** `tests/hardware/tools/whole_disc_fdc_write.py`; SWD flashing in `~/fordp2002/gotek-tests/swd-flash` (OpenOCD here doesn't know the AT32F435RGT7, so a small RAM routine does the writing); a backup of the Gotek's whole flash in `gotek-flash-backup-2026-12-16`; logs in `issue8-2026-12-16/lost-sectors`.
+
+On builds before `d7`, **no unattended or long 83 runs on the Gotek**, and Format and write is unaffected. gwl_image's Write by sectors reports the loss and stops at the first failure, as designed. After a hang: power-cycle the Gotek, read the slot whole and record its state (`hwtest/state.py`) before the next test.
