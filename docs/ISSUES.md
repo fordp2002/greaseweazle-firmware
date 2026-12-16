@@ -393,6 +393,8 @@ The owner asked whether step time or writing soon after spin-up was the cause. R
 
 ## 8. FlashFloppy `3.44-d5` loses sectors, then hangs, under repeated Write Sectors FDC
 
+**Hang: cause found and fixed on 16 December 2026 (§8.6). The nine lost sectors are not explained yet.** §8.4's suspicion of the save queue was wrong, and §8.5's crash dump needs a debug build: production builds have no serial console.
+
 Found 15 December 2026 with gwl_image's Write by sectors. The Greaseweazle Next ran Greaseweazle Logical 2.10 (FDC image), and the Gotek ran our FlashFloppy build `3.44-d5` (`write-drain = background`, `docs/FLASHFLOPPY_CHANGES.md` §9). Everything was on scratch slot 441 (`ibm.1200`, 15 × 512 bytes, MFM 500 kbit/s, 360 rpm).
 
 ### 8.1 First seen: a whole-disc write
@@ -454,4 +456,15 @@ Verify then never read the new data back. After `max_revs` (3) revolutions with 
 3. **Also try:** 83 on 1.44M (slot 442), which wasn't reached; and the whole-track test on DD, to see whether rate or rpm matters.
 4. **Fix it in `background.c`,** add a PC test for the case (`background_slow_usb_drive` is the nearest), and run thousands of 1.2M sectors with none lost before trusting the build again.
 
-Until then, **no unattended or long 83 runs on the Gotek**, and Format and write is unaffected. gwl_image's Write by sectors reports the loss and stops at the first failure, as designed. After a hang: power-cycle the Gotek, read the slot whole and record its state (`hwtest/state.py`) before the next test.
+### 8.6 The hang: cause and fix (16 December 2026)
+
+- **Cause:** at the end of its 1024-entry ring, a DMA channel's CNDTR can be read as 0 before it reloads. `IRQ_wdata_dma()` then waits for index 1024, which never comes, and loops for ever. That blocks the main loop, the display, head steps and RDATA; the index timer has a higher priority and goes on. The code is Keir's own, and `master` has it too.
+- **Evidence:** it hung after 5,625 sectors on `d5` and 2,220 on `3.44-d5g` (`d5` with the serial console). The crash dump from `d5g` was inside that loop, with `bc_prod` at 16 million bitcells.
+- **Fix:** `dma_ring_idx()` takes 0 as the start of the ring, in all eight places (`../flashfloppy-background`, `056e6aa`). The PC test `background_dma_count_of_zero` never ends without it.
+- **Proof:** `3.44-d6g` (the fix, and a log line for each zero) wrote 67,500 sectors, all read back correctly. It read 0 at that line 19 times.
+- **Upstream:** [keirf/flashfloppy#1133](https://github.com/keirf/flashfloppy/pull/1133), one commit on `fix-dma-ring-end` in the owner's fork.
+- **Builds and logs:** `~/fordp2002/gotek-tests/update-3.44-d6` (production), `-d6g`, `-d5g`, and `issue8-2026-12-16`.
+- **Still open:** the nine sectors lost on 15 December, a fault not seen again in about 85,000 sectors on 16 December.
+- **`3.44-d6` is on the Gotek** (16 December 2026): the 41 library slots checked pass, and whole-track 83 wrote 4,500 sectors on 1.2M (slot 441) and 5,400 on 1.44M (slot 442, C5 H1), all read back correctly.
+
+On builds before `d6`, **no unattended or long 83 runs on the Gotek**, and Format and write is unaffected. gwl_image's Write by sectors reports the loss and stops at the first failure, as designed. After a hang: power-cycle the Gotek, read the slot whole and record its state (`hwtest/state.py`) before the next test.
