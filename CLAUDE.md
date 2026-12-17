@@ -28,7 +28,7 @@ This is a fork of Keir Fraser's Greaseweazle firmware (`origin` = keirf/greasewe
 
 | Doc | What |
 |---|---|
-| `tests/hardware/README.md` | **Hardware test suite** (pytest): Greaseweazle + Gotek/FlashFloppy, image catalogue, USB stick builder, Direct Access image selection. How to add images (`staging-images/`) and run the tests |
+| `tests/hardware/README.md` | **Hardware test suite** (pytest): Greaseweazle + Gotek/FlashFloppy, image catalogue, builder for the **two USB sticks** (tests, and Tricky's menu; split and renumbered 17 Dec 2026, old-to-new table there: scratch slots are now 9xx), Direct Access image selection. How to add images (`staging-images/`) and run the tests |
 | `docs/ISSUES.md` | **Issue log**: problems found in testing, to revisit (no. 1: a disc change goes unnoticed and writes go to the wrong disc) |
 | `docs/PRESET_COMMANDS_MANUAL.md` | **User manual for the new disc-format commands** (draft for the owner to check; §11 lists open points) |
 | `docs/FORMAT_PRESETS.md` | The preset table and the six preset commands: request, flags, error rule, generator |
@@ -43,7 +43,8 @@ This is a fork of Keir Fraser's Greaseweazle firmware (`origin` = keirf/greasewe
 | `docs/LOGICAL_MODE.md` | Logical mode protocol |
 | `tools/gwl_image/README.md` | **gwl_image**: reads and writes SSD, DSD, ADFS and PC images with the logical commands (reads 64, 65, 74/82; writes 75, 66, 83) and compares them. A command line (pyserial only) and a window for emulator developers (pywebview, VintageMatrix style; `--browser`, `--simulate`) with a track map, sector hex and a decoded protocol log. Since 15 Dec 2026 it has three modes: Read, Format and write (75 or 66) and Write by sectors (83, Gotek only), described in `tools/gwl_image/docs/WRITING_PLAN.md`. Tested on the Gotek's scratch slots 437–442 (75 and 66 on all six; 83 on four, not yet 1.44M); 83 on 1.2M loses sectors through our FlashFloppy build (`docs/ISSUES.md` no. 8) |
 | `docs/GCR_LOGICAL_MODE.md` | **Plan (15 Dec 2026):** the Commodore 1541 and the Apple II in logical mode (reserved encodings, Keir's public-domain host codecs as the reference, protocol mapping, tests). Owner: add at least these two; the Amiga stays flux |
-| `tools/gwl_image/docs/PLATFORMS_PLAN.md` | **Plan (15 Dec 2026):** more platforms for gwl_image, the ZX Spectrum next (+3 EDSK, +D, TR-DOS, Opus), then the other presets |
+| `tools/gwl_image/docs/PLATFORMS_PLAN.md` | **Plan (15 Dec 2026):** more platforms for gwl_image. The ZX Spectrum (+3 and PCW `.dsk`, +D, TR-DOS, Opus and the rest) is built (17 Dec 2026); the other presets are next |
+| `docs/FUSE_STUDY.md` | **Study (17 Dec 2026):** real discs in the Fuse Spectrum emulator through Greaseweazle Logical. The owner chose Fuse as the first Spectrum emulator |
 | `docs/MIXED_ENCODING_DISCS.md` | Discs with FM and MFM on the same disc (System/34, PC-98, TRS-80, M20, RX02...), Acorn 40/80-track dual-format discs, and the test plans for both |
 | `docs/REQUIREMENTS.md` | Requirements across all phases (an older copy; the claude.ai Project holds the latest) |
 | `hardware/next-fdc/fdc_engine/DESIGN.md` | FDC engine design |
