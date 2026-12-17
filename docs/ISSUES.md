@@ -80,7 +80,7 @@ The test scripts are in `~/fordp2002/gotek-tests/`.
 
 **C. READY dropping (Shugart drives with READY on pin 34).** Similar to B, but uses READY. A latched "READY went inactive" bit, set in the index or pin-change interrupt, would catch a short drop that polling misses.
 
-**D. The host checks the disc (workaround, any drive).** The host software can check the disc's identity before writing: the catalogue (title, sequence number, sector count), plus a checksum of a track or two. It checks again after writing. This is what the hands-off test scripts should do in any case. py8dis's write path could do the same.
+**D. The host checks the disc (workaround, any drive).** The host software can check the disc's identity before writing: the catalogue (title, sequence number, sector count), plus a checksum of a track or two. It checks again after writing. This is what the hands-off test scripts should do in any case.
 
 ### 1.4 To do when this is revisited
 

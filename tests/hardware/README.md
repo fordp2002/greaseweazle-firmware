@@ -98,7 +98,7 @@ FlashFloppy picks a `.img` file's geometry from its exact size (its generic PC t
 
 ## Running the tests
 
-Use the Python that has the Greaseweazle host software (pytest has been added to it with `pipx inject greaseweazle pytest`). The protocol 2 client, `gw_logical.py`, comes from py8dis: set `GW_LOGICAL_PATH` if it isn't at `~/fordp2002/py8dis-p2/py8dis`.
+Use the Python that has the Greaseweazle host software (pytest has been added to it with `pipx inject greaseweazle pytest`). The protocol 2 client, `gw_logical.py`, is in this folder.
 
 ```bash
 cd tests/hardware

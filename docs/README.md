@@ -18,4 +18,5 @@ The `logical-tools` branch is the `gw-next` firmware branch plus the files below
 - These are working documents. They mention some files, folders and logs that are not published.
 - The catalogue of a second USB stick of games, `tricky.toml`, is left out. Its tests skip.
 - No disc images are included. The test catalogues hold only their names and checksums.
-- The hardware tests need a newer `gw_logical.py` than the one on GitHub in py8dis, so for now they can't be run from this branch alone. gwl_image doesn't need it.
+- [gw_logical.py](../tests/hardware/gw_logical.py) is a small Python client for the protocol, for anyone writing a host.
+- The hardware tests need your own disc images, at the paths in `catalogue.toml`.

@@ -62,7 +62,7 @@ first_sector = 0
 extension = "SSD"
 file_layout = "sequential"
 min_firmware = "2.00"
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 16
 write_gap1 = 0
 write_gap2 = 11
@@ -88,7 +88,7 @@ file_layout = "interleaved"
 min_firmware = "2.00"
 id_head = 0              # Acorn DFS: head 0 in the IDs on both sides (gw's h = 0)
 gotek_diskdef = "dfs.ds80.flashfloppy"   # FlashFloppy shows head 1 on side 1
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 16
 write_gap1 = 0
 write_gap2 = 11
@@ -112,7 +112,7 @@ first_sector = 0
 extension = "ADL"
 file_layout = "interleaved"
 min_firmware = "2.01"
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 60
 write_gap1 = 0
 write_gap2 = 22
@@ -136,7 +136,7 @@ first_sector = 1
 extension = "IMG"
 file_layout = "interleaved"
 min_firmware = "2.01"
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 80
 write_gap1 = 50
 write_gap2 = 22
@@ -160,7 +160,7 @@ first_sector = 1
 extension = "IMG"
 file_layout = "interleaved"
 min_firmware = "2.02"
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 80
 write_gap1 = 50
 write_gap2 = 22
@@ -184,7 +184,7 @@ first_sector = 1
 extension = "IMG"
 file_layout = "interleaved"
 min_firmware = "2.02"
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 80
 write_gap1 = 50
 write_gap2 = 22
@@ -209,7 +209,7 @@ extension = "HFE"
 file_layout = "sequential"
 min_firmware = "2.00"
 gotek_diskdef = "dfs.ss80.hfe"
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 16
 write_gap1 = 0
 write_gap2 = 11
@@ -235,7 +235,7 @@ file_layout = "interleaved"
 min_firmware = "2.00"
 gotek_diskdef = "dfs.ds80.hfe"
 id_head = 0              # Acorn DFS: head 0 in the IDs on both sides (gw's h = 0)
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 16
 write_gap1 = 0
 write_gap2 = 11
@@ -260,7 +260,7 @@ extension = "HFE"
 file_layout = "interleaved"
 min_firmware = "2.01"
 gotek_diskdef = "adfs.l.hfe"
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 60
 write_gap1 = 0
 write_gap2 = 22

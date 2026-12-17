@@ -24,8 +24,7 @@ inc/da.h, inc/floppy.h in_da_mode(); FF.CFG max-cyl must be 255):
 - Stepping back below 254 leaves DA mode: FlashFloppy re-reads its config
   and mounts the selected image.
 
-gw_logical.py (the protocol 2 client) lives in py8dis; set GW_LOGICAL_PATH
-to its folder if it isn't importable (default ~/fordp2002/py8dis-p2/py8dis).
+gw_logical.py (the protocol 2 client) is in tests/hardware, beside hwtest.
 """
 
 import contextlib
@@ -34,15 +33,11 @@ import struct
 import sys
 import time
 
-try:
-    import gw_logical as gl
-except ImportError:
-    sys.path.insert(0, os.path.expanduser(
-        os.environ.get("GW_LOGICAL_PATH", "~/fordp2002/py8dis-p2/py8dis")))
-    import gw_logical as gl
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import gw_logical as gl  # noqa: E402
 
-from greaseweazle import usb
-from greaseweazle.tools import util
+from greaseweazle import usb  # noqa: E402
+from greaseweazle.tools import util  # noqa: E402
 
 DA_CYL = 254
 DA_SIZE_CODE = 2
