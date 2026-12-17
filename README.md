@@ -9,27 +9,63 @@
 This repository contains the Greaseweazle device firmware and its binary
 releases. Find the tools repository [here][tools].
 
-### This fork: logical mode
+### This fork: Greaseweazle Logical
 
-This fork (`fordp2002/greaseweazle-firmware`) adds **logical mode** to the
-firmware for every board (F1, F7, V4/V4.1). Four commands work with sectors
-on the Greaseweazle itself, with the encoding as a parameter:
+This branch (`gw-next` of `fordp2002/greaseweazle-firmware`) holds
+**Greaseweazle Logical 2.10**, based on Greaseweazle firmware 1.8. It adds
+sector-level access to a floppy drive, for programs such as emulators that
+want to use a real disc live. It is a hobby project, separate from the
+official firmware, and no hardware is sold.
 
-* **Read Track** and **Read Sector**: decode sectors and return only their
-  data over USB
-* **Write Track**: write a whole formatted track from a list of sectors
-* **Write Sector**: reserved (answers "not implemented")
+It takes Greaseweazle in a different direction, and replaces nothing. The
+existing commands behave as before, and the stock host tools work unchanged.
+Flux mode is still the way to image, preserve and analyse discs, and the only
+way to handle copy-protected and other non-standard ones.
 
-FM (e.g. Acorn DFS) is implemented on branch `logical-v2-fm`, and MFM (e.g.
-Acorn ADFS, PC 360K) as well on `logical-v2-mfm`. Further encodings (Apple
-II, Commodore, Amiga and others) are defined in the protocol and answered
-"not implemented". Any sector size the USB buffer allows can be used. A
-sector cache answers repeated reads of the same track without waiting for
-the disc. All existing commands are unchanged, and stock host tools work as
-normal. See [docs/LOGICAL_MODE.md](docs/LOGICAL_MODE.md) for the protocol,
-building and flashing, and the tests (`make -C tests/logical test`).
-[py8dis](https://github.com/fordp2002/py8dis) uses logical mode from its DFS
-GUI.
+**Logical mode** runs on existing Greaseweazles (F1, F7, V4/V4.1) as a
+firmware update, and on the RP2350. The device decodes and encodes the
+sectors itself:
+
+* **Read Track**, **Read Sector**: return sector data, with a status for each
+  sector
+* **Write Track**: writes a whole formatted track from a list of sectors
+* **Read Sectors**, **Write Sectors**: the same, for a format named from a
+  table generated from the host tools' disk definitions. Writing is whole
+  tracks only
+* **Probe Drive**, **Detect Gotek**: what is connected, and is it safe to
+  treat as a Gotek?
+
+It works with properly formatted discs, in FM and MFM today. Other encodings
+are defined in the protocol and answered "not implemented".
+
+**FDC mode** needs an RP2350. A WD1770-style controller in software, on the
+second core, reads and writes single sectors and leaves the rest of the track
+alone. It only listens to the drive, except during an FDC write.
+
+**The RP2350 port** is for the Greaseweazle Next, a development board.
+
+| | Tested |
+|---|---|
+| V4.1 and RP2350 | On a Gotek, with our modified [FlashFloppy][ff] |
+| F1 and F7 | Built, not run |
+| Real 3.5 inch drive | Reading works. Writing has barely been tested: **don't write to discs you care about** |
+| FDC mode writes on a real disc | **Don't.** One sector was tried three times: twice it came out unreadable, once only just readable. The drive had not warmed up, so the cause isn't settled. Separately, one sector was once written late on the Gotek; the firmware now guards against that, but the cause isn't known |
+
+Documents: the [protocol](docs/LOGICAL_MODE.md), a
+[guide to writing discs](docs/WRITING_GUIDE.md), the
+[format table](tools/presets/presets.md) and the
+[FDC engine](hardware/next-fdc/fdc_engine/DESIGN.md).
+
+To build, run `make` for the F1, F7 and V4 boards, or
+`scripts/rp2350/build.sh --board next` for the RP2350 (Pico SDK needed).
+`make -C tests/logical test` runs the logical mode tests on the PC.
+
+The [`logical-tools`][tools-branch] branch adds a disc image tool with a
+window, the hardware test suite and more documents. Much of this fork's code
+and text was written with Claude, an AI assistant.
+
+[ff]: https://github.com/fordp2002/flashfloppy/tree/background-writes
+[tools-branch]: https://github.com/fordp2002/greaseweazle-firmware/tree/logical-tools
 
 ### [Purchase a Greaseweazle][rmb]
 ### [Download the Greaseweazle software][Downloads]
