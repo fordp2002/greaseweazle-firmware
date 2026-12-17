@@ -165,6 +165,8 @@ static struct index {
 #define INDEX_TIMER_PERIOD time_ms(5000)
 static void index_timer(void *unused);
 
+#include "floppy_disc.c"
+
 /* A DMA buffer for running a timer associated with a floppy-data I/O pin. */
 static struct dma_ring {
     /* Indexes into the buf[] ring buffer. */
@@ -298,6 +300,7 @@ static void drive_deselect(void)
     ASSERT(rc == ACK_OKAY);
 
     unit_nr = -1;
+    disc_forget();
 }
 
 static uint8_t drive_select(uint8_t nr)
@@ -336,6 +339,7 @@ static uint8_t drive_select(uint8_t nr)
         return ACK_BAD_UNIT;
 
     unit_nr = nr;
+    disc_forget();
     delay_us(delay_params.select_delay);
 
     return ACK_OKAY;
@@ -375,6 +379,7 @@ static uint8_t drive_motor(uint8_t nr, bool_t on)
         return ACK_BAD_UNIT;
 
     unit[nr].motor = on;
+    disc_forget();
     if (on)
         delay_ms(delay_params.motor_delay);
 
@@ -959,6 +964,14 @@ static void floppy_read(void)
             floppy_flux_end();
             floppy_state = ST_read_flux_drain;
 
+        } else if (disc_gone()) {
+
+            /* The disc has been taken out: don't go on with the next. */
+            floppy_flux_end();
+            flux_op.status = ACK_DISC_CHANGED;
+            floppy_state = ST_read_flux_drain;
+            u_cons = u_prod = avail = 0;
+
         } else if ((index.count == 0)
                    && (read.max_index != INT_MAX)
                    && (time_since(flux_op.start) > time_ms(2000))) {
@@ -1270,8 +1283,20 @@ static void floppy_write_wait_data(void)
     index.count = 0;
 }
 
+static void floppy_write_disc_gone(void)
+{
+    floppy_flux_end();
+    flux_op.status = ACK_DISC_CHANGED;
+    floppy_state = ST_write_flux_drain;
+}
+
 static void floppy_write_wait_index(void)
 {
+    if (disc_gone()) {
+        floppy_write_disc_gone();
+        return;
+    }
+
     if (write.cue_at_index && (index.count == 0)) {
         if (time_since(flux_op.start) > time_ms(2000)) {
             /* Timeout */
@@ -1321,6 +1346,11 @@ static void floppy_write(void)
     wdata_decode_flux();
     if (flux_op.status != ACK_OKAY)
         return;
+
+    if (disc_gone()) {
+        floppy_write_disc_gone();
+        return;
+    }
 
     /* Early termination on index pulse? */
     if (write.terminate_at_index && (index.count != 0))
@@ -1398,7 +1428,9 @@ static uint8_t floppy_erase_prep(const struct gw_erase_flux *ef)
 
 static void floppy_erase(void)
 {
-    if (time_since(flux_op.end) < 0)
+    if (disc_gone())
+        flux_op.status = ACK_DISC_CHANGED;
+    else if (time_since(flux_op.end) < 0)
         return;
 
     floppy_flux_end();
@@ -1614,6 +1646,8 @@ static void process_command(void)
         && (cmd != CMD_READ_SECTORS)
         && (cmd != CMD_GET_INFO) && (cmd != CMD_GET_FLUX_STATUS))
         lg_cache_invalidate();
+
+    disc_watch_start();
 
     switch (cmd) {
     case CMD_GET_INFO: {
@@ -2094,6 +2128,7 @@ static void index_changed(unsigned int cnt)
     if (delta < time_us(delay_params.index_mask))
         return;
     index.trigger_time = now;
+    disc_index(now);
 
     if (unlikely(index.hard_sector_thresh != 0)) {
         if (delta > index.hard_sector_thresh) {

@@ -170,6 +170,7 @@ static void fdc_run(void)
         fdc_job.buf = u_buf;
         fdc_job.reply_len = 0;
         fdc_job.abort = 0;
+        fdc_job.disc_gone = disc_gone();
         fdc.start = time_now();
         fdc.posted = TRUE;
         __sync_synchronize();
@@ -181,6 +182,8 @@ static void fdc_run(void)
         /* Core 1 is at work. It gives up on its own when there is no
          * index; this is the last resort. */
         watchdog_kick();
+        if (disc_gone())
+            fdc_job.disc_gone = 1;
         if (time_since(fdc.start) > time_ms(FDC_JOB_TIMEOUT_MS))
             fdc_job.abort = 1;
         return;

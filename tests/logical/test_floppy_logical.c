@@ -164,6 +164,7 @@ static void make_read_packet(unsigned int n)
 /* PARAMS_LOGICAL lives in floppy.c, which this test does not include. */
 static struct gw_params_logical logical_params = { 0, LOGICAL_PRECOMP_NS };
 
+#include "../../src/floppy_disc.c"
 #include "../../src/floppy_logical.c"
 #include "../../src/floppy_presets.c"
 
@@ -179,6 +180,8 @@ struct drive {
     uint64_t next_index;      /* sample time of next index pulse */
     int index_enabled;
     uint64_t index_off_at;    /* sample time the index stops (0: never) */
+    struct track *swap;       /* the disc comes out at index_off_at, and */
+    uint64_t swap_at;         /* this one is turning from swap_at */
     unsigned int ring_prod;
     /* Write head: on while the write timer runs with WGATE asserted. */
     int writing;
@@ -199,6 +202,8 @@ static void drive_init(struct drive *dr, struct track *t, unsigned int start)
     dr->next_index = sim_ticks
         + (uint64_t)(((t->nr_raw - dr->raw_pos) % t->nr_raw) * dr->cell);
     dr->index_enabled = 1;
+    disc_forget();
+    disc_watch_start(); /* process_command() does this */
 }
 
 /* Every interval the write timer has used, for the precomp test. */
@@ -235,8 +240,22 @@ static void drive_run(struct drive *dr, unsigned int usec)
         uint64_t t = (uint64_t)dr->next_t;
         if (dr->index_off_at && (t >= dr->index_off_at))
             dr->index_enabled = 0;   /* disc removed / changed */
+        if (dr->swap && (t >= dr->swap_at)) {
+            dr->t = dr->swap;
+            dr->raw_pos %= dr->t->nr_raw;
+            dr->next_index = t
+                + (uint64_t)((dr->t->nr_raw - dr->raw_pos) * dr->cell);
+            dr->index_enabled = 1;
+            dr->index_off_at = 0;
+            dr->swap = NULL;
+        }
+        if (dr->swap && !dr->index_enabled) {
+            dr->next_t += dr->cell; /* no disc: no flux */
+            continue;
+        }
         if (dr->index_enabled && (t >= dr->next_index)) {
             index.count++;
+            disc_index((time_t)(t / SAMPLE_MHZ));
             dr->next_index += (uint64_t)(dr->t->nr_raw * dr->cell);
         }
         if (dr->writing) {
@@ -475,8 +494,8 @@ static void test_no_index(void)
 }
 
 /* The index pulses stop part-way through a read (disc removed or changed,
- * e.g. FlashFloppy re-mounting): the read must end with ACK_NO_INDEX 2s
- * after the last pulse, returning what it has, not run forever. */
+ * e.g. FlashFloppy re-mounting): the read must end with ACK_DISC_CHANGED
+ * 1s after the last pulse, returning what it has. */
 static void test_index_stops_during_read(void)
 {
     static struct track t;
@@ -492,14 +511,65 @@ static void test_index_stops_during_read(void)
     dr.index_off_at = sim_ticks + (uint64_t)(1.5 * t.nr_raw * dr.cell);
     do_command(&dr, 0, &rq);
     CHECK(floppy_state != ST_read_logical, "stopidx: read never finished");
-    CHECK(reply_hdr()->status == ACK_NO_INDEX, "stopidx: status %u",
+    CHECK(reply_hdr()->status == ACK_DISC_CHANGED, "stopidx: status %u",
           reply_hdr()->status);
     CHECK(reply_hdr()->revs_used >= 1, "stopidx: %u pulses before stop",
           reply_hdr()->revs_used);
     CHECK(reply_hdr()->nr_good == 9, "stopidx: good %u", reply_hdr()->nr_good);
-    CHECK((sim_ticks - start) / SAMPLE_MHZ < 3000000, "stopidx: took %llu us",
+    CHECK((sim_ticks - start) / SAMPLE_MHZ < 1410000, "stopidx: took %llu us",
           (unsigned long long)((sim_ticks - start) / SAMPLE_MHZ));
     printf("  %-44s ok\n", "index stops during a read");
+}
+
+/* The disc is taken out part-way through a read, and another is turning
+ * 1.2s later: nothing of the new disc may be in the reply. @off and @start
+ * in revolutions; with off < 1 - start no index pulse comes first. */
+static void swap_read(double off, double start_at)
+{
+    static struct track t, t2;
+    struct drive dr;
+    struct gw_logical_req rq = RQ(2, 0, 0, 10, 1, 10, 0);
+    struct track_opts o = { 1, -1, -1 }; /* so it can't finish early */
+    uint64_t start;
+    unsigned int i;
+    fill_track(&t, 2, 0);
+    encode_track(&t, &o);
+    fill_track(&t2, 2, 0);
+    for (i = 0; i < 10; i++)
+        memset(t2.data[i], 0xa5, sizeof(t2.data[i]));
+    encode_track(&t2, &clean);
+    drive_init(&dr, &t, (unsigned int)(start_at * t.nr_raw));
+    if (off < 1 - start_at) {
+        /* It has been turning before the command. */
+        disc_index(time_now());
+        disc_watch_start();
+    }
+    start = sim_ticks;
+    dr.index_off_at = sim_ticks + (uint64_t)(off * t.nr_raw * dr.cell);
+    dr.swap = &t2;
+    dr.swap_at = dr.index_off_at + (uint64_t)1200000 * SAMPLE_MHZ;
+    do_command(&dr, 0, &rq);
+    CHECK(reply_hdr()->status == ACK_DISC_CHANGED, "swap: status %u",
+          reply_hdr()->status);
+    CHECK((sim_ticks - start) / SAMPLE_MHZ < off * 200000 + 1010000,
+          "swap: took %llu us",
+          (unsigned long long)((sim_ticks - start) / SAMPLE_MHZ));
+    for (i = 0; i < 10; i++) {
+        const uint8_t *d = usb_out + LG_HDR_SZ + 10 * LG_ENT_SZ + i * 256;
+        CHECK((d[0] != 0xa5) || (d[1] != 0xa5) || (d[255] != 0xa5),
+              "swap: sector %u is from the new disc", i);
+    }
+    CHECK(!lg_cache.valid, "swap: the old disc is still cached");
+}
+
+static void test_swap_during_read(void)
+{
+    double off;
+    for (off = 0.2; off < 2.2; off += 0.1)
+        swap_read(off, 0.0);
+    swap_read(0.3, 0.1);
+    swap_read(0.5, 0.4);
+    printf("  %-44s ok\n", "disc changed during a read");
 }
 
 static void test_bad_args(void)
@@ -722,7 +792,7 @@ static void test_info(void)
     CHECK(li.max_size_code == 4 && li.max_sectors == 29, "limits");
 #endif
     CHECK(li.buf_bytes == U_BUF_SZ, "buf bytes");
-    CHECK(li.fork_major == 2 && li.fork_minor == 10, "fork version");
+    CHECK(li.fork_major == 2 && li.fork_minor == 11, "fork version");
     CHECK(li.upstream_major == 1 && li.upstream_minor == 8, "upstream version");
     CHECK(sizeof(struct gw_logical_req) == 10, "request size");
     CHECK(sizeof(struct gw_write_track) == 12, "write track size");
@@ -1002,7 +1072,7 @@ static void test_write_pc360(void)
 }
 
 /* The index stops after the write has started: the write must stop with
- * ACK_NO_INDEX and WGATE released, not write forever. */
+ * ACK_DISC_CHANGED and WGATE released, not write forever. */
 static void test_write_index_stops(void)
 {
     static struct track t;
@@ -1019,11 +1089,56 @@ static void test_write_index_stops(void)
     len = make_write(10, 1, 0, 0, 0, 0, -1);
     CHECK(do_write(&dr, &wt, len) == ACK_OKAY, "wstop: ack");
     CHECK(floppy_state < ST_write_logical_data, "wstop: write never finished");
-    CHECK(wres()->status == ACK_NO_INDEX, "wstop: status %u", wres()->status);
+    CHECK(wres()->status == ACK_DISC_CHANGED, "wstop: status %u",
+          wres()->status);
     CHECK(!pins.wgate, "wstop: WGATE still asserted");
-    CHECK((sim_ticks - start) / SAMPLE_MHZ < 3000000, "wstop: took %llu us",
+    CHECK((sim_ticks - start) / SAMPLE_MHZ < 1110000, "wstop: took %llu us",
           (unsigned long long)((sim_ticks - start) / SAMPLE_MHZ));
     printf("  %-44s ok\n", "Write Track: index stops while writing");
+}
+
+/* The disc is taken out @off revolutions into a Write Track, and another is
+ * turning 1.2s later: nothing may be written to the new disc. @waiting: the
+ * old disc's pulses stop before the write has begun. */
+static void swap_write(double off, int waiting)
+{
+    static struct track t, t2, want;
+    struct drive dr;
+    struct gw_write_track wt = { LENC_FM, 0, 0, 10, 1, 16, 0, 11, 16, 0xff };
+    unsigned int len;
+    fill_track(&t, 0, 0);
+    encode_track(&t, &clean);
+    fill_track(&t2, 5, 0);
+    encode_track(&t2, &clean);
+    want = t2;
+    drive_init(&dr, &t, t.nr_raw / 2);
+    if (waiting) {
+        /* It has been turning before the command. */
+        disc_index(time_now());
+        disc_watch_start();
+    }
+    dr.index_off_at = sim_ticks + (uint64_t)(off * t.nr_raw * dr.cell);
+    dr.swap = &t2;
+    dr.swap_at = dr.index_off_at + (uint64_t)1200000 * SAMPLE_MHZ;
+    len = make_write(10, 1, 0, 0, 0, 0, -1);
+    CHECK(do_write(&dr, &wt, len) == ACK_OKAY, "wswap: ack");
+    CHECK(wres()->status == ACK_DISC_CHANGED, "wswap %.1f: status %u",
+          off, wres()->status);
+    CHECK(!pins.wgate, "wswap: WGATE still asserted");
+    drive_run(&dr, 2000000);
+    CHECK(dr.t == &t2, "wswap: not swapped");
+    CHECK(!memcmp(t2.raw, want.raw, sizeof(want.raw)),
+          "wswap %.1f: the new disc was written", off);
+}
+
+static void test_swap_during_write(void)
+{
+    double off;
+    for (off = 0.6; off < 1.45; off += 0.1)
+        swap_write(off, 0);
+    swap_write(0.2, 1);
+    swap_write(0.4, 1);
+    printf("  %-44s ok\n", "disc changed during a write");
 }
 
 static void test_write_too_long(void)
@@ -1581,7 +1696,7 @@ static void test_preset_info(void)
     lg_get_info(&li);
     CHECK(li.nr_presets == preset_count && preset_count >= 121,
           "pi: presets %u", li.nr_presets);
-    CHECK(li.fork_minor == 10, "pi: version");
+    CHECK(li.fork_minor == 11, "pi: version");
 }
 
 int main(void)
@@ -1597,6 +1712,7 @@ int main(void)
     test_deleted_and_id_crc();
     test_no_index();
     test_index_stops_during_read();
+    test_swap_during_read();
     test_bad_args();
     test_zlp();
     test_cache_after_track();
@@ -1613,6 +1729,7 @@ int main(void)
     test_write_pc360();
     test_write_too_long();
     test_write_index_stops();
+    test_swap_during_write();
     test_write_errors();
     test_not_implemented();
 #endif

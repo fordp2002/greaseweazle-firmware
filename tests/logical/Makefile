@@ -43,11 +43,13 @@ test_sector_encode: test_sector_encode.c $(DECODER) $(ENCODER) $(HDRS)
 	$(CC) $(CFLAGS) -o $@ test_sector_encode.c $(DECODER) $(ENCODER)
 
 test_floppy_logical: test_floppy_logical.c $(ROOT)/src/floppy_logical.c \
+		$(ROOT)/src/floppy_disc.c \
 		$(ROOT)/src/floppy_presets.c $(PRESETS) $(DECODER) $(ENCODER) $(HDRS)
 	$(CC) $(CFLAGS) -Wno-unused-function -o $@ test_floppy_logical.c \
 		$(DECODER) $(ENCODER) $(PRESETS)
 
 test_floppy_logical_128k: test_floppy_logical.c $(ROOT)/src/floppy_logical.c \
+		$(ROOT)/src/floppy_disc.c \
 		$(ROOT)/src/floppy_presets.c $(PRESETS) $(DECODER) $(ENCODER) $(HDRS)
 	$(CC) $(CFLAGS) -DU_BUF_SZ=131072 -Wno-unused-function -o $@ \
 		test_floppy_logical.c $(DECODER) $(ENCODER) $(PRESETS)

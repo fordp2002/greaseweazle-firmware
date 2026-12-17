@@ -5,7 +5,7 @@
 # never mistaken for Greaseweazle Classic
 # firmware (upstream 1.x). The upstream base is UPSTREAM_MAJOR.MINOR.
 export FW_MAJOR := 2
-export FW_MINOR := 10
+export FW_MINOR := 11
 export UPSTREAM_MAJOR := 1
 export UPSTREAM_MINOR := 8
 

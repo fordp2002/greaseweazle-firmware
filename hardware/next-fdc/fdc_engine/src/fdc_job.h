@@ -36,6 +36,7 @@
 #define FDC_ACK_NOT_IMPLEMENTED	16
 #define FDC_ACK_BAD_RATE		17
 #define FDC_ACK_TRACK_TOO_LONG	18
+#define FDC_ACK_DISC_CHANGED	27
 
 /* Encodings (LENC_*), as protocol 2. */
 #define FDC_LENC_FM				0
@@ -156,7 +157,7 @@ struct FDC_PACKED fdc_info
 };
 
 #define FDC_INFO_ENGINE_OK	(1u << 1)
-#define FDC_ENGINE_VERSION	0x0202	/* 2.2: never writes a data field late */
+#define FDC_ENGINE_VERSION	0x0203	/* 2.3: stops when the disc is taken out */
 
 /* Jobs. */
 #define FDC_OP_READ			1
@@ -171,6 +172,9 @@ typedef struct
 	volatile uint32_t seq;
 	volatile uint32_t done;
 	volatile uint32_t abort;
+	/* Core 0 keeps the disc watch, and sets this when the index pulses stop.
+	 * The job then ends at once with FDC_ACK_DISC_CHANGED. */
+	volatile uint32_t disc_gone;
 
 	/* The job. */
 	uint8_t op;

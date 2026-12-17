@@ -436,6 +436,12 @@ static void job_read(void)
 		{
 			break;
 		}
+		if (fdc_job.disc_gone)
+		{
+			/* Taken out: don't go on with the next disc. */
+			status = FDC_ACK_DISC_CHANGED;
+			break;
+		}
 		if ((idx.count == 0) && ((fdc_plat_time_us() - t0) > NO_INDEX_US))
 		{
 			status = FDC_ACK_NO_INDEX;
@@ -733,6 +739,12 @@ static void job_write_sector(void)
 		 * was written (each sector restarts the count). */
 		if ((idx.count - progress) > max_revs)
 		{
+			break;
+		}
+		if (fdc_job.disc_gone)
+		{
+			/* Taken out: don't go on with the next disc. */
+			status = FDC_ACK_DISC_CHANGED;
 			break;
 		}
 		if ((idx.count == 0) && ((fdc_plat_time_us() - t0) > NO_INDEX_US))

@@ -108,6 +108,13 @@ static uint32_t stall_from, stall_to;
 static uint32_t stall_ns;
 static bool stalled;
 
+/* The disc comes out at cell swap_out; another, disc2, is turning from cell
+ * swap_in. Core 0 sets disc_gone 1 s after the last index pulse. */
+static uint64_t swap_out;
+static uint64_t swap_in;
+static uint8_t disc2[MAX_REV_CELLS];
+static uint64_t last_pulse_ns;
+
 static bool reading;
 static uint64_t rx[4096];
 static int rx_n;
@@ -123,6 +130,25 @@ static void one_cell(uint64_t c)
 {
 	uint32_t pos = (uint32_t)(c % REV_CELLS);
 
+	if (swap_out && (c >= swap_out) && (c < swap_in))
+	{
+		if (pos == 0 || c == swap_out)
+		{
+			memset(disc, 0, sizeof(disc));
+		}
+	}
+	else if (swap_out && (c == swap_in))
+	{
+		memcpy(disc, disc2, sizeof(disc));
+	}
+	if (swap_out && (c < swap_out) && (pos == 0))
+	{
+		last_pulse_ns = now_ns;
+	}
+	if (swap_out && last_pulse_ns && ((now_ns - last_pulse_ns) > 1000000000u))
+	{
+		fdc_job.disc_gone = 1;
+	}
 	if (writing)
 	{
 		uint8_t bit = 0;
@@ -326,6 +352,10 @@ bool fdc_plat_index(void)
 	{
 		return true;
 	}
+	if (swap_out && (cells_done >= swap_out) && (cells_done < swap_in))
+	{
+		return false;
+	}
 	return index_on && ((uint32_t)(cells_done % REV_CELLS) < INDEX_CELLS);
 }
 
@@ -357,6 +387,7 @@ static void run(uint8_t op)
 	fdc_job.op = op;
 	fdc_job.buf = buf;
 	fdc_job.abort = 0;
+	fdc_job.disc_gone = 0;
 	fdc_job.seq++;
 	if (!fdc_ctrl_poll())
 	{
@@ -890,6 +921,68 @@ static void test_blank_and_no_index(void)
 	index_on = true;
 }
 
+/* The disc is changed part-way, quicker than NO_INDEX_US: the new disc is
+ * neither read nor written. */
+static void test_disc_changed(uint8_t op, int tenths)
+{
+	struct fdc_result *r = (struct fdc_result *)buf;
+	uint32_t size = 128u << f->size_code;
+	uint32_t diffs = 0;
+	uint64_t t0;
+	int k;
+	uint32_t i;
+
+	format(f->size_code, NR_SEC, 0, 0xff);
+	/* The new disc: the same layout, no data fields to be found intact. */
+	memcpy(disc2, disc, sizeof(disc2));
+	for (i = 0; i < REV_CELLS; i += 997)
+	{
+		disc2[i] ^= 1;
+	}
+	if (op == FDC_OP_READ)
+	{
+		/* One sector missing on the old disc, so that the read goes on. */
+		memset(disc, 0, REV_CELLS / (uint32_t)NR_SEC);
+	}
+	fill_req(0, NR_SEC, 0);
+	fdc_job.req.max_revs = 10;
+	if (op == FDC_OP_WRITE_SECTOR)
+	{
+		for (k = 0; k < NR_SEC; k++)
+		{
+			memset(buf + (uint32_t)k * size, 0x5a, size);
+		}
+	}
+	/* Start just before an index pulse. */
+	while ((cells_done % REV_CELLS) < (REV_CELLS - 100))
+	{
+		advance(1000);
+	}
+	swap_out = cells_done + 100 + (uint64_t)REV_CELLS * (uint64_t)tenths / 10u;
+	swap_in = swap_out + REV_CELLS * 15u / 2u;
+	last_pulse_ns = 0;
+	t0 = now_ns;
+	run(op);
+	CHECK(r->status == FDC_ACK_DISC_CHANGED, "op %u at %d: status %u", op, tenths, r->status);
+	CHECK((now_ns - t0) < 1300000000u, "took %u ms", (unsigned)((now_ns - t0) / 1000000u));
+	CHECK(cells_done < swap_in, "still running when the new disc turns");
+	if (op == FDC_OP_WRITE_SECTOR)
+	{
+		CHECK(entry(NR_SEC - 1)->status == FDC_LSEC_NOT_WRITTEN, "last entry %u", entry(NR_SEC - 1)->status);
+	}
+	while (cells_done < (swap_in + 2u * REV_CELLS))
+	{
+		advance(1000);
+	}
+	for (i = 0; i < REV_CELLS; i++)
+	{
+		diffs += (disc[i] != disc2[i]);
+	}
+	CHECK(diffs == 0, "new disc: %u cells changed", diffs);
+	swap_out = 0;
+	fdc_job.disc_gone = 0;
+}
+
 int main(void)
 {
 	static fdc_hal_t hal;
@@ -917,6 +1010,15 @@ int main(void)
 		test_too_long();
 		test_iam_and_deleted_format();
 		test_blank_and_no_index();
+		printf("The disc is changed during a read, and during a write\n");
+		for (int tenths = 1; tenths <= 9; tenths++)
+		{
+			test_disc_changed(FDC_OP_READ, tenths);
+			if (tenths <= 6)
+			{
+				test_disc_changed(FDC_OP_WRITE_SECTOR, tenths);
+			}
+		}
 		printf("Model time %.1f s\n", (double)now_ns / 1e9);
 	}
 	printf("Unlocks %u, overruns %u\n", fdc_job.unlocks, fdc_job.overruns);

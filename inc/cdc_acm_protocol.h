@@ -185,6 +185,9 @@
 #define ACK_BAD_SECTOR       22 /* reserved */
 #define ACK_NOT_SUPPORTED    25 /* understood, not possible by design here */
 #define ACK_VERIFY_FAIL      26 /* write/format with verify read back bad */
+#define ACK_DISC_CHANGED     27 /* the disc stopped turning during a read or
+                                 * write (taken out, perhaps changed): the
+                                 * command stopped at once. From 2.11 */
 
 
 /*

@@ -35,7 +35,7 @@
  * (FW_MAJOR.FW_MINOR in the Makefile), and the upstream version it is
  * based on. */
 #define LOGICAL_FORK_MAJOR  2
-#define LOGICAL_FORK_MINOR  10
+#define LOGICAL_FORK_MINOR  11
 #define LOGICAL_UPSTREAM_MAJOR 1
 #define LOGICAL_UPSTREAM_MINOR 8
 #if defined(FW_MAJOR) && (FW_MAJOR != LOGICAL_FORK_MAJOR || FW_MINOR != LOGICAL_FORK_MINOR)
@@ -594,6 +594,12 @@ static void lg_read_process(void)
         /* At least max_revs complete revolutions have been seen. */
         lg.status = ACK_OKAY;
         lg_finish();
+    } else if (disc_gone()) {
+        /* The disc has been taken out: don't go on with the next. What has
+         * been read is returned, but the cache must not outlive the disc. */
+        lg_cache_invalidate();
+        lg.status = ACK_DISC_CHANGED;
+        lg_finish();
     } else if (time_since(lg.nr_index ? lg.last_index : flux_op.start)
                > time_ms(2000)) {
         /* No index pulse for 2s, before the first or since the last (the
@@ -781,6 +787,10 @@ static void lg_write_process(void)
         break;
 
     case ST_write_logical_index:
+        if (disc_gone()) {
+            lg_write_finish(ACK_DISC_CHANGED);
+            break;
+        }
         if (index.count == 0) {
             if (time_since(flux_op.start) > time_ms(2000))
                 lg_write_finish(ACK_NO_INDEX);
@@ -801,6 +811,10 @@ static void lg_write_process(void)
         const uint16_t buf_mask = ARRAY_SIZE(dma.buf) - 1;
         uint16_t dmacons;
         lg_write_fill();
+        if (disc_gone()) {
+            lg_write_finish(ACK_DISC_CHANGED);
+            break;
+        }
         if ((index.count == 0)
             && (time_since(lw.write_start) > time_ms(2000))) {
             /* The index has not come round (disc removed or changed, or

@@ -24,6 +24,7 @@ This fork of the Greaseweazle firmware (`fordp2002/greaseweazle-firmware`) adds 
 | 2.08 | `gw-next` | 2 | As 2.07. Write Sectors FDC (83) never writes a data field late: if the moment has passed, the sector waits for the next revolution. Read and verify no longer take a second data field after one ID. `GETINFO_FDC` `api_version` 3: `unlocks` is 16 bits, followed by `late_writes` |
 | 2.09 | `gw-next` | 2 | As 2.08. MFM write precompensation in logical Write Track (66) and Write Sectors (75), 125 ns by default: `PARAMS_LOGICAL` gains `mfm_precomp_ns`, and `CMD_SET_PARAMS` accepts a shorter struct. `fork_features` bit 5 |
 | 2.10 | `gw-next` | 2 | As 2.09, with Probe Drive (78), from the unreleased 2.04: finds drives and discs without reading flux; new in 2.10, its whole check (`PROBE_O_WHOLE`) also runs the motor and Detect Gotek's checks, one command per drive. `fork_features` bit 3 |
+| 2.11 | `gw-next` | 2 | As 2.10. A read or write stops with `ACK_DISC_CHANGED` (27) when the disc is taken out part-way, in every mode |
 
 Protocol 2 replaces the four encoding-specific READ FM/MFM commands of the earlier fork versions (0.1, 0.2). Commands 64–67 now mean Read Track, Read Sector, Write Track and Write Sector, with the encoding as a parameter.
 
@@ -158,7 +159,8 @@ After `ACK_OKAY` the device sends **exactly** 20 + `nr_sectors` × (8 + (128 << 
 
 ```c
 struct packed gw_logical_result {   /* 20 bytes */
-    uint8_t status;       /* ACK_OKAY, ACK_NO_INDEX or ACK_FLUX_OVERFLOW */
+    uint8_t status;       /* ACK_OKAY, ACK_NO_INDEX, ACK_DISC_CHANGED (2.11)
+                           * or ACK_FLUX_OVERFLOW */
     uint8_t nr_sectors;
     uint8_t nr_good;      /* entries with LSEC_OK or LSEC_DELETED */
     uint8_t nr_cached;    /* of which served from the sector cache */
@@ -192,7 +194,7 @@ struct packed gw_logical_sector {   /* 8 bytes */
 | 4 | `LSEC_DATA_CRC` | The data field always had a bad CRC. The last copy is returned. |
 | 5 | `LSEC_DELETED` | Good data under a deleted data mark (`0xF8`) |
 
-A read finishes when every wanted sector is good, after `max_revs` complete revolutions (0 means 3, the maximum is 10), or with `ACK_NO_INDEX` if 2 seconds pass with no index pulse, before the first or (from 2.03) since the last: the disc was removed or changed, or the motor stopped. (2.02 and earlier only gave up if no pulse came at all, and could otherwise wait forever, ignoring USB.) Sectors already read are always returned.
+A read finishes when every wanted sector is good, after `max_revs` complete revolutions (0 means 3, the maximum is 10), or with `ACK_NO_INDEX` if 2 seconds pass with no index pulse, before the first or (from 2.03) since the last: the disc was removed or changed, or the motor stopped. (2.02 and earlier only gave up if no pulse came at all, and could otherwise wait forever, ignoring USB.) Sectors already read are always returned. **From 2.11**, if a disc was turning and its index pulses stop, the read ends with `ACK_DISC_CHANGED` after 1 s instead (see "The disc is taken out during a command").
 
 | Request | Reply length |
 |---|---|
@@ -237,7 +239,7 @@ The exchange:
 
 1. The host sends the command. The device checks the arguments and the write-protect line, and ACKs (`ACK_WRPROT` if the disc is protected).
 2. After `ACK_OKAY` the host sends `nr_sectors` × `gw_write_sector`, then `nr_sectors` × (128 << N) data bytes, in the same order. Altogether this must fit `buf_bytes`.
-3. The device builds the track and writes it for exactly one revolution, from index pulse to index pulse, then sends `gw_write_result`. If no index pulse comes within 2 s, before the write starts or (from 2.03) after it has started, it stops, releases WGATE and replies `ACK_NO_INDEX`.
+3. The device builds the track and writes it for exactly one revolution, from index pulse to index pulse, then sends `gw_write_result`. If no index pulse comes within 2 s, before the write starts or (from 2.03) after it has started, it stops, releases WGATE and replies `ACK_NO_INDEX`. From 2.11 it replies `ACK_DISC_CHANGED` after 1 s if a disc was turning and has stopped.
 
 The track is laid out like this, in the order the sectors were sent, so the host chooses interleave and skew:
 
@@ -301,6 +303,19 @@ What a host needs to know:
 - **The motors are left off.** Send `CMD_MOTOR` before reading or writing. On a Shugart cable one line serves every drive. The drive selection is put back as it was.
 - **Ask again whenever the drive might have changed:** on connecting, and after the bus type or drive number changes. The firmware doesn't remember the answer, and doesn't stop a host that ignores it: `CMD_SEEK` works as in stock firmware.
 - **Firmware without it:** see bit 4 of `fork_features`. Without the command, treat every drive as real.
+
+### The disc is taken out during a command (2.11)
+
+Every command that reads or writes a disc stops by itself, with **`ACK_DISC_CHANGED` (27)**, as soon as the disc is known to have gone. It never goes on with the next disc.
+
+- **How it knows:** a turning disc gives an index pulse every revolution. Once pulses have been seen since the last select or motor command, a gap of more than **1 s** means that the disc has gone. Nothing is stepped and no other line is needed, so it works on every drive and board.
+- **Which commands:** Read and Write Flux, Erase Flux, 64, 65, 66, 74, 75, 82 and 83. For flux commands the status comes in the usual place (`CMD_GET_FLUX_STATUS`, or the write's final byte). With the disc left in, they behave as before.
+- **On stopping:** the write gate goes off, sectors read so far are returned, and the sector cache is dropped. A sector or track that was being written is damaged on the *old* disc, as on any computer.
+- **A write may report sectors as written that were not,** if they were written as the disc came out. Treat every sector of a command that ends with `ACK_DISC_CHANGED` as unknown.
+- **`ACK_NO_INDEX`** now means that no disc was turning at all.
+- **Between commands** nothing is reported. A host that keeps data in memory must still check for a new disc itself.
+- **Why not sooner:** FlashFloppy can hide its index pulses for a while after a step or a write. On the Gotek, a limit of 300 ms stopped about 1 command in 10 for nothing with its default settings, and 500 ms up to 1 in 40; with 1 s there were none in 900. A Gotek takes about 2.3 s to change its image. ⚠ A quick change on a real drive has not been timed yet.
+- **FlashFloppy's Direct Access:** the write that selects another image can itself end with this status, because FlashFloppy changes the image while the write is still going on. The status is right. Wait for the new image, then read the Direct Access status again.
 
 ### Probe Drive (2.10)
 

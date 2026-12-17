@@ -35,7 +35,7 @@ What it does not give you:
    `buf_bytes`. N must not exceed `max_size_code`. The firmware checks these too, but checking first gives your user
    a better message than `ACK_BAD_LOGICAL_ARGS`.
 4. **Recommend 2.03 or later.** Before 2.03, a disc taken out part-way through a command could leave the firmware
-   waiting forever. From 2.03 the command ends with `ACK_NO_INDEX`.
+   waiting forever. From 2.03 the command ends with `ACK_NO_INDEX`, and from 2.11 with `ACK_DISC_CHANGED` if a disc was turning.
 
 ## The exchange
 
@@ -243,6 +243,7 @@ write what the real machine writes, and keep Write Track for formatting and whol
 | `ACK_NOT_IMPLEMENTED` (16) | The ACK | Nothing written: this firmware does not write the encoding | Check `write_encodings` before sending |
 | `ACK_BAD_RATE` (17) | The ACK | Nothing written: the rate is out of range | Use 0 for the default, or a rate the firmware supports |
 | `ACK_NO_INDEX` (2) | The result | No index within 2 s: no disc, the door is open, or the motor is off. From 2.03, also when the index stops part-way through, which leaves the track part written | Tell the user; write the track again once there is a disc |
+| `ACK_DISC_CHANGED` (27) | The result | From 2.11: the disc was taken out part-way. Nothing was written to any other disc, but the track on the old disc may be damaged | Forget everything read from the disc. Don't try again until the user has confirmed the disc |
 | `ACK_TRACK_TOO_LONG` (18) | The result | The index came round before the last CRC: the track **was** written, but its last sector is cut off | Write the track again with a smaller gap3 |
 | `ACK_FLUX_UNDERFLOW` (5) | The result | The firmware could not keep up; the track is part written | Write it again; report it if it repeats |
 
