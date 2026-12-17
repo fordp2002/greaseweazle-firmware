@@ -4,7 +4,7 @@
 
 | No. | Title | Found | Status |
 |---|---|---|---|
-| 1 | A disc (image) change goes unnoticed, and writes go to the wrong disc | 25 Nov 2026, Greaseweazle Logical 2.01 on the V4.1 with FlashFloppy | **Open**: to be revisited |
+| 1 | A disc (image) change goes unnoticed, and writes go to the wrong disc | 25 Nov 2026, Greaseweazle Logical 2.01 on the V4.1 with FlashFloppy | **Part fixed** in 2.11 (17 Dec 2026): a change *during* a command stops it with `ACK_DISC_CHANGED` (`docs/DISC_CHANGE.md`). **Open**: a change between commands |
 | 2 | A logical read or write never finishes if the index pulses stop part-way: the firmware stops answering USB until power-cycled | 25 Nov 2026, Greaseweazle Logical 2.02 on the V4.1 with FlashFloppy | **Fixing** in 2.03 |
 | 3 | Seven track rules (4 presets) are longer than one revolution at their stated rate, so Format Track would end `ACK_TRACK_TOO_LONG` | 26 Nov 2026, on the PC (preset table, while sizing the user-format track check) | **Open**: fix in the generator |
 | 4 | Write Sectors FDC gave up after a few sectors on the Gotek: FlashFloppy gives an index pulse after each sector write, and the engine counted every index pulse as a revolution | 6 Dec 2026, Greaseweazle Next, FDC image 2.05, FlashFloppy 3.44-dan | **Fixed** in the engine (6 Dec 2026) |
@@ -14,6 +14,7 @@
 | 8 | FlashFloppy `3.44-d5` loses sectors, then hangs, under repeated Write Sectors FDC | 15 Dec 2026 | **Fixed** in our builds `d6` (the hang) and `d7` (the lost sectors) |
 | 9 | Our FlashFloppy build can store a sector in the wrong place when a track was first rewritten in a different sector order | 17 Dec 2026, `3.44-d7s` | **Fixed** in our build `d8` (17 Dec 2026) |
 | 10 | Our FlashFloppy build hides sector 1 of a track longer than its own, until the head steps away | 17 Dec 2026, `3.44-d7s` | **Fixed** in our build `d8` (17 Dec 2026) |
+| 11 | After image changes, one sector read back wrong for a time, though the image on the stick was right | 17 Dec 2026, `3.44-d8s` | **Open**: not reproduced on purpose; cause unknown |
 
 ## 1. A disc change goes unnoticed, and writes go to the wrong disc
 
@@ -89,6 +90,51 @@ The test scripts are in `~/fordp2002/gotek-tests/`.
 3. **Add D to the Gotek test scripts.** Check the image before and after each test, plus a check of tracks past the file's end. Optionally read pin 34 at the start and end.
 4. **Decide what Acorn-style hosts get.** Neither the BBC nor the Next personalities have a disc-change input, so B is their only firmware-side option.
 5. **Same question for the FDC engine** (RP2350): an emulated WD1770 or 8271 that writes from a stale idea of the disc does the same damage.
+
+### 1.5 Measured on the Gotek (17 December 2026)
+
+Greaseweazle Next on 2.10, FlashFloppy `3.44-d8s`, Shugart interface with the settings of §1.1 (pin 34 is READY; now checked in FlashFloppy's source). INDEX, pin 34 and TRK00 were polled every 0.26 ms. The button changes were real ones to FlashFloppy: the debug probe pulled the button's input low for 0.12 s. Scripts: `~/fordp2002/gotek-tests/disc-change-2026-12-17`.
+
+| Change | Index pulses | READY (pin 34) | TRK00 |
+|---|---|---|---|
+| By button, drive selected, head on 40 (6 times) | **Stop for 2.3 to 2.4 s** (normally 0.2 s apart) | **Drops for 2.06 s**, from about 65 ms after the press | No change |
+| By the PC through Direct Access, then stepped out (4 times) | No gap | No change | Asserted throughout (cylinder 0) |
+| By button while the drive is **deselected** (4 times) | Nothing to see afterwards | Back to ready: nothing to see | No change |
+
+- **Option B works for a change while the drive is selected:** the gap is more than ten revolutions.
+- **A change through Direct Access** is made by the host itself, so the host knows.
+- **A change while deselected leaves no trace** on these lines. Only a latched Disc Change (PC drives, or `pin34 = chg`) or a check of the disc's contents can find it.
+- **Not explained:** the TRK00 error of §1.1. TRK00 never moved here.
+- **Not measured:** a real drive. ⚠ Needed before the design is final.
+
+**With `pin34 = chg`** (Disc Change, as on a PC drive; the same day, the same method):
+
+| Case | Pin 34 |
+|---|---|
+| Nothing changed: at rest, stepping, deselected and selected again | Never asserted |
+| Changed by button while selected (4 times) | Asserted about 65 ms after the press, and **stays asserted** through the new image, a deselect and a seek to the same cylinder |
+| Changed by button while **deselected** (4 times) | **Asserted when the drive is selected again**, and stays so |
+| One head step with an image in | Cleared |
+| One head step while no image is in | Not cleared; the next step with an image in clears it |
+| Changed by the PC through Direct Access (twice) | Not seen asserted: the host's own steps clear it |
+
+- **Every button change was caught** (9 of 9, counting one with a step in the middle), with no false alarms.
+- **Any step clears it, so the firmware must read the line before it steps.** If it doesn't, an ordinary seek wipes out the evidence.
+
+### 1.6 A change during an operation (17 December 2026)
+
+Same set-up, with the button pressed while a command was running: slot 910 to slot 911, both scratch, C30 side 0. Scripts `midop.py`, `midop2.py`, `ffb.py` and `last.py` in the same folder.
+
+- **Write Sectors FDC (83), pressed at +100 ms:** `ACK_OKAY` with all ten sectors reported good, in 2.42 s. Sectors 0 to 6 were on the old disc and sector 9 on the **new** one. Sector 8 of the new disc held neither its old data nor ours. Sector 7 was on neither disc. Six of six runs the same; ten of eleven earlier runs also changed sectors 8 and 9 of the new disc. The other had seen no index pulse before the change and stopped after 2 s with `ACK_NO_INDEX`.
+- **Read Sectors FDC (82):** `ACK_OKAY` with sectors of both discs in one reply, three of three.
+- **Read Flux, 6 revolutions:** no error; revolutions of 200, 2424, 200... ms.
+- **Read Sectors (74) and Write Sectors (75):** `ACK_NO_INDEX` after 2 s, three of three each. Nothing reached the new disc.
+
+The full table, with the cases known only from the code, is `docs/DISC_CHANGE.md` §2.
+
+### 1.7 The fix
+
+2.11 stops any read or write with `ACK_DISC_CHANGED` when the index pulses stop for more than 1 s: `docs/DISC_CHANGE.md`. A change between commands is still not noticed.
 
 ## 2. A read or write never finishes if the index pulses stop part-way
 
@@ -511,3 +557,13 @@ Found 17 December 2026 with Atari ST 880K (11 sectors, 261 kbit/s), scratch slot
 - **Proof.** A new PC test writes tracks up to 2% fast and slow, in turn; it failed before the fix. On the Gotek, the 880K tests that failed pass. gwl_image wrote 880K whole with 75 and with 66, every track verified as it was written, and the disc read back the same.
 - **On builds before `d8`:** write 880K and 440K on the Gotek with `--no-verify`, then read the disc back.
 - **Related:** at such rates Detect Gotek (80) answers "not certain", because the pulses are not a whole number of µs apart. That fails safe.
+
+## 11. One sector read back wrong for a time after image changes
+
+Found 17 December 2026 during the tests of §1.6: Greaseweazle Next 2.10, FlashFloppy `3.44-d8s`, slots 910 and 911.
+
+- **What happened.** C30 side 0 had been rewritten with 75 and read back right, and then the image was changed. Later reads of slot 911 gave a wrong sector 0, with a good CRC. It stayed wrong in two later sessions, until the track was rewritten. Two other whole-disc compares also failed, one on each slot (which sectors was not recorded). Those two came right by themselves: slot 911 then read correctly three times with nothing written in between.
+- **Common to all of them:** an image had been changed by button during a command shortly before.
+- **Not reproduced:** 72 cycles of write, change image and read back, and the read-backs after 40 more changes by button, were all right.
+- **Not known:** whether the stick or only FlashFloppy's memory was wrong in the first case, and whether stock FlashFloppy does it. Our background writes are the first suspect ⚠.
+- **Until it is understood:** after a test that changes images during a write, compare the whole image again after a fresh start of the Gotek.

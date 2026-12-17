@@ -42,7 +42,8 @@ _REQ = struct.Struct("<HBBBBBBB")  # 9 bytes after cmd, len
 ACK_NAMES = dict(gl.ACK_NAMES)
 ACK_NAMES.update({ACK_BAD_PRESET: "Bad preset", ACK_PRESET_NO_TRACK: "No such track in preset",
                   ACK_BAD_SECTOR: "Bad sector", ACK_NOT_SUPPORTED: "Not supported",
-                  ACK_VERIFY_FAIL: "Verify failed"})
+                  ACK_VERIFY_FAIL: "Verify failed",
+                  27: "Disc changed (or taken out) during the command"})
 
 
 def missing_block(size):

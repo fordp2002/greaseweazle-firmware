@@ -125,6 +125,7 @@ ACK_NAMES = {
     22: "Bad sector (ACK_BAD_SECTOR)",
     25: "Not supported in this form (ACK_NOT_SUPPORTED)",
     26: "Verify failed (ACK_VERIFY_FAIL)",
+    27: "The disc was changed or taken out (ACK_DISC_CHANGED)",
 }
 
 LSEC_OK = 0

@@ -43,6 +43,7 @@ DA_CYL = 254
 DA_SIZE_CODE = 2
 DA_SIG = b"HxCFEDA\x00"
 CMD_SELECT_IMAGE = 4
+ACK_DISC_CHANGED = 27
 _STATUS = struct.Struct("<8s12sIBBBBBBBBBBH")
 
 
@@ -322,6 +323,8 @@ class Gotek:
         g4, g2, g3 = r.gaps
         w = gl.write_track(self.unit, r.encoding, [gl.WriteSector(r.id_cyl, 0, 0, body)],
                            gap4a=g4, gap2=g2, gap3=g3)
+        if w.status == ACK_DISC_CHANGED:
+            return self._after_remount()
         if w.status != gl.ACK_OKAY:
             raise GotekError(f"DA command write failed: status {w.status}")
         after = self.status()
@@ -330,6 +333,20 @@ class Gotek:
         if after.last_cmd_status != 0:
             raise GotekError(f"FlashFloppy refused the DA command ({after.last_cmd_status})")
         return after
+
+    def _after_remount(self, timeout_s=6.0):
+        """FlashFloppy changed its image before the command's write had
+        ended, so the Greaseweazle (Logical 2.11+) rightly reported a disc
+        change. Wait for the new image; the caller checks which it is."""
+        end = time.monotonic() + timeout_s
+        while True:
+            time.sleep(0.5)
+            self.unit.seek(0, 0)
+            try:
+                return self.status()
+            except (GotekError, gl.LogicalError):
+                if time.monotonic() > end:
+                    raise
 
     def leave(self, fmt=None, settle_s=6.0):
         """Step back to cylinder 0 (leaving DA mode, so FlashFloppy mounts
