@@ -102,6 +102,45 @@ On the Greaseweazle Next (2.08), Shugart drive select 1, straight cable. The dis
 
 **Tools:** a read-only script, `tests/realdisc/drive_health.py` (to be written). It works with any drive select and keeps its readings under `~/fordp2002/realdisc-runs/<date>-phase0/`. `~/fordp2002/gotek-tests/stepsoak.py` and `speed.py` may give a start for steps 3 and 4.
 
+### 3.2 Phase 0R: is the drive reliable? Stock `gw` only (to do before any more of our own writes)
+
+Added 17 December 2026 at the owner's request. Phase 0 passed this drive as healthy, but it only read. Later the same day the drive read worse when cold, and writes became marginal (`ISSUES.md` §7.8, §7.9), so drive faults and firmware faults couldn't be told apart. This phase settles the drive first, with the standard Greaseweazle flux software and none of our logical or FDC commands. The owner's stronger power supply (in use on the Gotek since 17 December) goes on the drive from the start.
+
+**Set-up:**
+
+- **Greaseweazle:** best is the V4.1 put back on official firmware, so that none of our code is involved. The Next's flux code is meant to be stock, but using it would leave a doubt. Afterwards Logical goes back on the V4.1.
+- **Gotek off the cable.** Only the discs already marked as scratch.
+- **Discs:** at least two HD discs. A fault that follows the disc is the disc's; one that stays with the drive is the drive's. Disc 1 has two known weak spots (C79/H1 and C40/H0).
+- `--retries 0` throughout, so that `gw` reports a marginal track and doesn't hide it.
+- One command at a time, each looked at before the next.
+
+| Step | What | Writes | Passes when |
+|---|---|---|---|
+| **R1. Power** | 5 V at the drive's connector (and 12 V, if the drive uses it), at rest, at motor start and while stepping | none | Within 5% of nominal throughout; no dip at motor start |
+| **R2. Speed** | `gw rpm --nr 50`, cold, then after 5 minutes | none | 300 rpm ± 1.5%, steady |
+| **R3. Cold and warm reads** | The §7.9 comparison again: C20/H0 and C60/H0 as raw flux, just after motor-on and at 10, 20, 30 and 60 s. The drive must have stood idle first. Then the same on the old supply, if the owner wants the cause settled | none | Cold as good as warm (about 20 ns pattern shift). If not, record how long it takes, and warm up for that long before every later step |
+| **R4. Repeated reads** | The whole disc, 10 times, `gw read --format ibm.1440 --retries 0`, then once as raw flux | none | 2,880 of 2,880 sectors each time, and all ten images identical |
+| **R5. Stepping** | `drive_health.py stepping` (stock commands only) | none | TRACK 0 right at every return; every landing on the right cylinder |
+| **R6. Write and verify** | A known random image to the whole of a scratch disc: `gw write --format ibm.1440 --precomp 0=125 --retries 0`, then R4's read, twice | 1 whole disc | No verify failures; both reads identical to the image |
+| **R7. Again** | R6 with a different image, so every bit of old data is overwritten. Once straight after motor-on from cold, once warm | 2 whole discs | As R6. Cold worse than warm means cold writes are not to be trusted either |
+| **R8. Second disc** | R6 on another disc | 1 whole disc | As R6 |
+| **R9. Another drive reads it** | The R7 or R8 disc read in the owner's USB floppy drive, then a disc written there read here | 1 disc, in the USB drive | Both read whole: the head is aligned, and not only with its own writes |
+| **R10. Next day** | R4 on the discs written, after a night off | none | Still identical: the recording lasts, and the drive starts well from cold |
+
+**The DD discs (from the owner, 17 December 2026):** a good selection of 1.44M discs, and many second-hand DD discs from eBay, used as Amiga backups and looking good. Before any is used:
+
+1. **Look:** shutter, hub, mould; stop at once on any grinding. Check there is no HD hole (or a taped-over one): HD discs were often used as DD, and they don't record well that way.
+2. **Read it before anything is written,** raw: `gw read --revs 3 --tracks c=0-79 disc.scp`, then `gw convert --format amiga.amigados disc.scp disc.adf`. This keeps whatever is on it, and is a test in its own right: 80 cylinders × 2 heads × 11 sectors written years ago by other drives. Several discs that read whole, inner tracks included, are good evidence that this drive's heads are aligned. One that doesn't may be the disc, or the Amiga that wrote it.
+3. **Sort them:** only discs that read whole and quietly go on to be test discs. The best three or four are for Part A; mark them.
+
+They add a DD round to this phase, after the HD one: R4 on an Amiga disc as it came, then R6 and R7 with `--format ibm.720` (precomp not needed at first) on two of the sorted ones.
+
+**Keep for every step:** the image or raw flux, and the timing spread per track, under `~/fordp2002/realdisc-runs/<date>-phase0R/`. They are the baseline our own writes are then judged against.
+
+**The drive is called reliable when** R2 to R10 pass on two discs (with the warm-up R3 finds, if any). Then the warm logical write and the warm FDC sector write from `ISSUES.md` §7.9 can go ahead, each with the owner's go-ahead. **If it fails** on two discs, clean the heads once and repeat the failed step. If that doesn't mend it, the drive is replaced, and nothing it showed about our firmware counts.
+
+**What it costs:** for HD, four whole-disc writes in this drive (640 tracks), which is more than the rest of this plan, but spread over two scratch discs; about an hour of motor time.
+
 ## 4. Before Part A (once)
 
 1. **The drive:**
@@ -248,7 +287,7 @@ The owner chose to do Part B first. Disc 1 is the 1.44M DOS disc backed up and u
    - **spin-up (`drive_health.py spinup`, 5 trials):** no index pulses until the motor is up to speed. The first comes 546–634 ms after motor-on, and the first revolution shown is already 199.6 ms. So this drive hides the ramp. What does tell it from the Gotek: no index with the motor off, a delay to the first index that varies by about 90 ms between trials, and the revolution spread;
    - flux peaks clean at 2, 3 and 4 µs on cylinders 0 to 79, both heads;
    - all 2,880 sectors read on one pass with stock `gw read`.
-2. **Discs:** all the 3.5 inch discs are scratch (owner, 9 Dec 2026). Still to know: how many DD and HD discs there are, and whether any of them was formatted by another drive (even with no files) to serve as the Phase 0 reference.
+2. **Discs:** all the 3.5 inch discs are scratch (owner, 9 Dec 2026). 17 Dec 2026: the owner has a good selection of 1.44M discs, and many DD discs used as Amiga backups, which other drives wrote, so they can serve as references (§3.2).
 3. **Reference reader:** the V4.1 on stock firmware (it then needs Logical 2.02 putting back), or stock `gw read` on the Next?
 4. **The scripts:** are `tests/realdisc/drive_health.py` (Phase 0) and a write-test script with a write budget wanted, or should the steps be run one by one by hand?
 5. **The Acorn option** (ADFS L, §7) in Part A: yes or no?
