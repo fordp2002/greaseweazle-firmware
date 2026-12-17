@@ -27,6 +27,7 @@ Run with the Greaseweazle host software's Python, e.g.:
 
 import argparse
 import datetime
+import glob
 import os
 import random
 import statistics
@@ -40,7 +41,8 @@ from hwtest import state                    # noqa: E402
 from hwtest.catalogue import Catalogue      # noqa: E402
 from hwtest.gotek import Gotek, read_track  # noqa: E402
 
-DEVICE = "/dev/serial/by-id/usb-Keir_Fraser_Greaseweazle_GW00002350D9450FCA5545A065-if00"
+DEVICE = next(iter(sorted(glob.glob(
+    "/dev/serial/by-id/usb-Keir_Fraser_Greaseweazle_GW00002350*"))), None)  # the RP2350 board
 SCRATCH = "scratch-ibm-1440"
 OUT = os.path.expanduser("~/fordp2002/realdisc-runs/wire")
 PARAMS_LOGICAL = 0x40

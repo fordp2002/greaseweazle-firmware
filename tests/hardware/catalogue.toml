@@ -22,7 +22,8 @@
 #   0    a disc no test writes: where a Gotek may land after a restart
 #   1xx  Acorn       2xx  PC       3xx  ZX Spectrum
 #   4xx  Commodore   5xx  Apple    (kept for them)
-#   9xx  scratch: 91x Acorn, 92x PC, 93x Spectrum, 94x Commodore, 95x Apple
+#   9xx  scratch: 91x Acorn, 92x PC, 93x Spectrum, 94x Commodore, 95x Apple,
+#        96x Atari, 97x Dragon and CoCo, 98x PC-98
 # Tricky's stick has nothing past 436, so no test can write to it.
 
 [stick]
@@ -61,7 +62,7 @@ first_sector = 0
 extension = "SSD"
 file_layout = "sequential"
 min_firmware = "2.00"
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 16
 write_gap1 = 0
 write_gap2 = 11
@@ -87,7 +88,7 @@ file_layout = "interleaved"
 min_firmware = "2.00"
 id_head = 0              # Acorn DFS: head 0 in the IDs on both sides (gw's h = 0)
 gotek_diskdef = "dfs.ds80.flashfloppy"   # FlashFloppy shows head 1 on side 1
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 16
 write_gap1 = 0
 write_gap2 = 11
@@ -111,7 +112,7 @@ first_sector = 0
 extension = "ADL"
 file_layout = "interleaved"
 min_firmware = "2.01"
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 60
 write_gap1 = 0
 write_gap2 = 22
@@ -135,7 +136,7 @@ first_sector = 1
 extension = "IMG"
 file_layout = "interleaved"
 min_firmware = "2.01"
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 80
 write_gap1 = 50
 write_gap2 = 22
@@ -159,7 +160,7 @@ first_sector = 1
 extension = "IMG"
 file_layout = "interleaved"
 min_firmware = "2.02"
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 80
 write_gap1 = 50
 write_gap2 = 22
@@ -183,7 +184,7 @@ first_sector = 1
 extension = "IMG"
 file_layout = "interleaved"
 min_firmware = "2.02"
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 80
 write_gap1 = 50
 write_gap2 = 22
@@ -208,7 +209,7 @@ extension = "HFE"
 file_layout = "sequential"
 min_firmware = "2.00"
 gotek_diskdef = "dfs.ss80.hfe"
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 16
 write_gap1 = 0
 write_gap2 = 11
@@ -234,7 +235,7 @@ file_layout = "interleaved"
 min_firmware = "2.00"
 gotek_diskdef = "dfs.ds80.hfe"
 id_head = 0              # Acorn DFS: head 0 in the IDs on both sides (gw's h = 0)
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 16
 write_gap1 = 0
 write_gap2 = 11
@@ -259,7 +260,7 @@ extension = "HFE"
 file_layout = "interleaved"
 min_firmware = "2.01"
 gotek_diskdef = "adfs.l.hfe"
-# Write Track layout (as py8dis and the PC tests write it)
+# Write Track layout (as the PC tests write it)
 write_gap4a = 60
 write_gap1 = 0
 write_gap2 = 22
@@ -365,6 +366,202 @@ write_gap2 = 22
 write_gap3 = 24
 write_iam = false
 write_skew = 13
+
+[formats.ibm-1680]
+description = "PC 1.68M, 21 sectors (MFM HD; also Microsoft DMF)"
+representative = "scratch-ibm-1680"   # used by the confidence check
+gw_diskdef = "ibm.1680"
+preset = 55
+encoding = "mfm"
+rate_kbps = 500
+rpm = 300
+cyls = 80
+heads = 2
+sectors = 21
+sector_size = 512
+first_sector = 1
+extension = "IMG"
+file_layout = "interleaved"
+min_firmware = "2.05"
+# Write Track layout (the firmware preset's)
+write_gap4a = 40
+write_gap1 = 50
+write_gap2 = 22
+write_gap3 = 12
+write_iam = true
+write_skew = 3
+write_interleave = 2
+
+[formats.c1581]
+description = "Commodore 1581 800K (MFM DD; H in the IDs is the other head's)"
+representative = "scratch-c1581"   # used by the confidence check
+gw_diskdef = "commodore.1581"
+preset = 25
+encoding = "mfm"
+rate_kbps = 250
+rpm = 300
+cyls = 80
+heads = 2
+sectors = 10
+sector_size = 512
+first_sector = 1
+extension = "D81"
+file_layout = "interleaved"
+min_firmware = "2.05"
+id_head = -2             # head 0's IDs say 1, and head 1's 0
+# Write Track layout (the firmware preset's)
+write_gap4a = 80
+write_gap1 = 0
+write_gap2 = 22
+write_gap3 = 30
+write_iam = false
+write_skew = 0
+
+[formats.atarist-880]
+description = "Atari ST 880K, 11 sectors (MFM at 261 kbit/s)"
+representative = "scratch-atarist-880"   # used by the confidence check
+gw_diskdef = "atarist.880"
+preset = 18
+encoding = "mfm"
+rate_kbps = 261
+rpm = 300
+cyls = 80
+heads = 2
+sectors = 11
+sector_size = 512
+first_sector = 1
+extension = "ST"
+file_layout = "interleaved"
+min_firmware = "2.05"
+# Write Track layout (the firmware preset's)
+write_gap4a = 80
+write_gap1 = 0
+write_gap2 = 22
+write_gap3 = 3
+write_iam = false
+write_skew = 0
+
+[formats.atari-90]
+description = "Atari 8-bit 90K (FM at 130 kbit/s; the .atr holds the data inverted)"
+representative = "scratch-atari-90"   # used by the confidence check
+gw_diskdef = "atari.90"
+preset = 11
+encoding = "fm"
+rate_kbps = 130
+rpm = 300
+cyls = 40
+heads = 1
+sectors = 18
+sector_size = 128
+first_sector = 1
+extension = "ATR"
+file_layout = "sequential"
+min_firmware = "2.05"
+# Write Track layout (the firmware preset's)
+write_gap4a = 20
+write_gap1 = 6
+write_gap2 = 11
+write_gap3 = 17
+write_iam = true
+write_skew = 3
+
+[formats.atari-130]
+description = "Atari 8-bit 130K (MFM at 260 kbit/s; the .atr holds the data inverted)"
+representative = "scratch-atari-130"   # used by the confidence check
+gw_diskdef = "atari.130"
+preset = 12
+encoding = "mfm"
+rate_kbps = 260
+rpm = 300
+cyls = 40
+heads = 1
+sectors = 26
+sector_size = 128
+first_sector = 1
+extension = "ATR"
+file_layout = "sequential"
+min_firmware = "2.05"
+# Write Track layout (the firmware preset's)
+write_gap4a = 80
+write_gap1 = 6
+write_gap2 = 22
+write_gap3 = 17
+write_iam = true
+write_skew = 3
+
+[formats.dragon-180]
+description = "Dragon 180K (MFM DD)"
+representative = "scratch-dragon-180"   # used by the confidence check
+gw_diskdef = "dragon.40ss"
+preset = 31
+encoding = "mfm"
+rate_kbps = 250
+rpm = 300
+cyls = 40
+heads = 1
+sectors = 18
+sector_size = 256
+first_sector = 1
+extension = "VDK"
+file_layout = "sequential"
+min_firmware = "2.05"
+# Write Track layout (the firmware preset's)
+write_gap4a = 32
+write_gap1 = 0
+write_gap2 = 22
+write_gap3 = 24
+write_iam = false
+write_skew = 0
+write_interleave = 2
+
+[formats.coco-157]
+description = "Tandy CoCo Disk BASIC 157K, 35 tracks (MFM DD)"
+representative = "scratch-coco-157"   # used by the confidence check
+gw_diskdef = "coco.decb"
+preset = 19
+encoding = "mfm"
+rate_kbps = 250
+rpm = 300
+cyls = 35
+heads = 1
+sectors = 18
+sector_size = 256
+first_sector = 1
+extension = "JVC"
+file_layout = "sequential"
+min_firmware = "2.05"
+# Write Track layout (the firmware preset's)
+write_gap4a = 32
+write_gap1 = 0
+write_gap2 = 22
+write_gap3 = 24
+write_iam = false
+write_skew = 0
+write_interleave = 5
+
+[formats.pc98-2hd]
+description = "PC-98 and X68000 1.2M (MFM HD, 360 rpm)"
+representative = "scratch-pc98-2hd"   # used by the confidence check
+gw_diskdef = "pc98.2hd"
+preset = 81
+encoding = "mfm"
+rate_kbps = 500
+rpm = 360
+cyls = 77
+heads = 2
+sectors = 8
+sector_size = 1024
+first_sector = 1
+extension = "HDM"
+file_layout = "interleaved"
+min_firmware = "2.05"
+# Write Track layout (the firmware preset's)
+write_gap4a = 80
+write_gap1 = 50
+write_gap2 = 22
+write_gap3 = 116
+write_iam = true
+write_skew = 0
 
 [[image]]
 slot = 0
@@ -823,7 +1020,7 @@ contents = "scratch/plus3-180k.img"
 format = "zx-plus3"
 role = "scratch"
 sha256 = "eac0705f3b16c7b4682bd98eb633790c3ad2588b1456bb973c402b2011bc06c0"
-notes = "Blank, full size, every byte E5. Write tests use and change it. Built by tools/make_zx_images.py."
+notes = "Blank, full size, every byte E5. Write tests use and change it. Built by tools/make_images.py."
 
 [[image]]
 slot = 931
@@ -832,7 +1029,7 @@ file = "scratch/plusd-800k.mgt"
 format = "zx-plusd"
 role = "scratch"
 sha256 = "bd4a49b616e8e44b0e88a17b74ea13559e8383f910d896dc3eea73ea5e74157d"
-notes = "Blank, full size, every byte E5. Write tests use and change it. Built by tools/make_zx_images.py."
+notes = "Blank, full size, every byte E5. Write tests use and change it. Built by tools/make_images.py."
 
 [[image]]
 slot = 932
@@ -841,7 +1038,7 @@ file = "scratch/trdos-640k.trd"
 format = "zx-trdos"
 role = "scratch"
 sha256 = "c29599bd01312a70db7ac9a560fe76ec2cd78e96f5102db7984e306081c2f991"
-notes = "Blank but for TR-DOS's disc details (C0/H0, sector 9), which FlashFloppy needs. Write tests use and change the rest. Built by tools/make_zx_images.py."
+notes = "Blank but for TR-DOS's disc details (C0/H0, sector 9), which FlashFloppy needs. Write tests use and change the rest. Built by tools/make_images.py."
 
 [[image]]
 slot = 933
@@ -850,4 +1047,79 @@ file = "scratch/opus-720k.opd"
 format = "zx-opus"
 role = "scratch"
 sha256 = "4d403afec5ce78405c597d7d0dd638e492a2241890c25e8031a9534a378c70f7"
-notes = "Blank, full size, every byte E5. Write tests use and change it. Built by tools/make_zx_images.py."
+notes = "Blank, full size, every byte E5. Write tests use and change it. Built by tools/make_images.py."
+
+[[image]]
+slot = 923
+id = "scratch-ibm-1680"
+file = "scratch/ibm-1680k.img"
+format = "ibm-1680"
+role = "scratch"
+sha256 = "4f4492ab8f20cf005e3dd6c732e6365535b1567b6e2c53e2101e1a92c84cf2df"
+notes = "Blank, full size, every byte E5 on the disc. Write tests use and change it. Built by tools/make_images.py."
+
+[[image]]
+slot = 940
+id = "scratch-c1581"
+file = "scratch/c1581-800k.d81"
+format = "c1581"
+role = "scratch"
+sha256 = "bd4a49b616e8e44b0e88a17b74ea13559e8383f910d896dc3eea73ea5e74157d"
+notes = "Blank, full size, every byte E5 on the disc. Write tests use and change it. Built by tools/make_images.py."
+
+[[image]]
+slot = 960
+id = "scratch-atarist-880"
+file = "scratch/atarist-880k.st"
+format = "atarist-880"
+role = "scratch"
+sha256 = "ff77e3d0c75633dc88e8c474c8dd6c8614c8d8382771a6cf7ccd21c99421734b"
+notes = "Blank, full size, every byte E5 on the disc. Write tests use and change it. Built by tools/make_images.py."
+
+[[image]]
+slot = 961
+id = "scratch-atari-90"
+file = "scratch/atari-90k.atr"
+contents = "scratch/atari-90k.img"
+format = "atari-90"
+role = "scratch"
+sha256 = "59eb442999ef26afa6948d27a2191fa51167d64b5ece702df98570dce8d5072f"
+notes = "Blank, full size, every byte E5 on the disc. Write tests use and change it. Built by tools/make_images.py."
+
+[[image]]
+slot = 962
+id = "scratch-atari-130"
+file = "scratch/atari-130k.atr"
+contents = "scratch/atari-130k.img"
+format = "atari-130"
+role = "scratch"
+sha256 = "b3fabb5350e082cd8758468f8f18b98b0c528196d9c1cb89e775f24295bbd349"
+notes = "Blank, full size, every byte E5 on the disc. Write tests use and change it. Built by tools/make_images.py."
+
+[[image]]
+slot = 970
+id = "scratch-dragon-180"
+file = "scratch/dragon-180k.vdk"
+contents = "scratch/dragon-180k.img"
+format = "dragon-180"
+role = "scratch"
+sha256 = "3f2f3fd4a8f6612c09740d583e70867cd9c508922e7a381c367f787d34806280"
+notes = "Blank, full size, every byte E5 on the disc. Write tests use and change it. Built by tools/make_images.py."
+
+[[image]]
+slot = 971
+id = "scratch-coco-157"
+file = "scratch/coco-157k.jvc"
+format = "coco-157"
+role = "scratch"
+sha256 = "cd699a1012747abb1ee0b8298fdeda93dbce62dd62f2776d94d6cde649d74e4a"
+notes = "Blank, full size, every byte E5 on the disc. Write tests use and change it. Built by tools/make_images.py."
+
+[[image]]
+slot = 980
+id = "scratch-pc98-2hd"
+file = "scratch/pc98-1200k.hdm"
+format = "pc98-2hd"
+role = "scratch"
+sha256 = "0a05c3bd2d5acff75e32842c808a5d553e0a89c9ab67aca06c218bb6e956421f"
+notes = "Blank, full size, every byte E5 on the disc. Write tests use and change it. Built by tools/make_images.py."

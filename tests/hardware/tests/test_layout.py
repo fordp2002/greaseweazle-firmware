@@ -70,7 +70,7 @@ def whole_track(fmt, cyl, head, data, gap3=None, order=None):
     out.fill(enc.gap_byte, fmt.write_gap4a)
     for r in order or fmt.physical_order(cyl):
         i = r * fmt.sector_size
-        h = head if fmt.id_head < 0 else fmt.id_head
+        h = fmt.head_in_ids(head)
         out.field(layout.ID, bytes([cyl, h, r, gl.size_code(fmt.sector_size)]))
         out.fill(enc.gap_byte, fmt.write_gap2)
         out.field(layout.DATA, data[i:i + fmt.sector_size])

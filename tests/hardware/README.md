@@ -13,7 +13,7 @@ Tests of Greaseweazle firmware on real hardware: a Greaseweazle (today the V4.1 
 | `tests/`, `conftest.py`, `pytest.ini` | The pytest suite | Yes |
 | `tools/check_stick.py` | Select each slot and check it (no pytest needed) | Yes |
 | `tools/read_disc.py` | Read whole images (logical, and stock flux with `--flux`) and compare them with their files | Yes |
-| `tools/make_zx_images.py` | Makes the Spectrum scratch images, and adds `.dsk` files to the library | Yes |
+| `tools/make_images.py` | Makes the Spectrum scratch images, and adds `.dsk` files to the library | Yes |
 | `tools/build_stick.py` | Builds both stick folders (or one, `--stick`) from the catalogues, checking every hash | Yes |
 | `staging-images/` | Drop new images here to be added (see its README) | Folder only |
 | `$GW_HWTEST_DIR` (default `~/fordp2002/gotek-tests`) | The **master test directory** on the test machine | No |
@@ -45,7 +45,12 @@ The pytest suite needs the **tests** stick. No test writes to Tricky's stick, an
 | 910–912 | scratch | Acorn: blank DFS SS, DFS DS, ADFS L |
 | 913–915 | scratch | The same three as HFE, built by `tools/make_hfe.py` |
 | 920–922 | scratch | PC: blank 720K, 1.2M, 1.44M |
-| 930–933 | scratch | ZX Spectrum: blank +3, +D, TR-DOS and Opus, built by `tools/make_zx_images.py` |
+| 930–933 | scratch | ZX Spectrum: blank +3, +D, TR-DOS and Opus, built by `tools/make_images.py` |
+| 923 | scratch | PC: blank 1.68M |
+| 940 | scratch | Commodore: blank 1581 (`.d81`) |
+| 960–962 | scratch | Atari: blank ST 880K (`.st`), 8-bit 90K and 130K (`.atr`) |
+| 970–971 | scratch | Blank Dragon 180K (`.vdk`) and CoCo 157K (`.jvc`) |
+| 980 | scratch | Blank PC-98 and X68000 1.2M (`.hdm`) |
 
 Scratch slots are the only ones tests write, and are always 9xx. FlashFloppy allows gaps between slots (its buttons skip the empty numbers); 999 is the last. A new image takes the next free slot in its system's block.
 
@@ -93,7 +98,7 @@ FlashFloppy picks a `.img` file's geometry from its exact size (its generic PC t
 
 ## Running the tests
 
-Use the Python that has the Greaseweazle host software (pytest has been added to it with `pipx inject greaseweazle pytest`). The protocol 2 client, `gw_logical.py`, comes from py8dis: set `GW_LOGICAL_PATH` if it isn't at `~/fordp2002/py8dis-p2/py8dis`.
+Use the Python that has the Greaseweazle host software (pytest has been added to it with `pipx inject greaseweazle pytest`). The protocol 2 client, `gw_logical.py`, is in this folder.
 
 ```bash
 cd tests/hardware

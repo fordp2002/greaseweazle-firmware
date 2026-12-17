@@ -37,13 +37,6 @@ from hwtest.gotek import Gotek  # noqa: E402
 import gw_link as gl  # noqa: E402
 from disc_formats import FORMATS  # noqa: E402
 
-# The kit's format names and gwl_image's.
-GWL_FORMAT = {"dfs-ss80": "acorn.dfs.ss80", "dfs-ds80": "acorn.dfs.ds80",
-              "adfs-l": "acorn.adfs.640", "ibm-720": "ibm.720",
-              "ibm-1200": "ibm.1200", "ibm-1440": "ibm.1440",
-              "zx-plus3": "zx.3dos.ss40", "zx-plusd": "zx.plusd.ds80",
-              "zx-trdos": "zx.trdos.ds80", "zx-opus": "zx.opus.ds80"}
-
 
 class Hung(Exception):
     """No sector of a whole track was found."""
@@ -127,7 +120,7 @@ def main():
     img = cat.by_slot[args.slot]
     if img.role != "scratch":
         sys.exit(f"slot {args.slot} is not a scratch slot")
-    fmt = FORMATS[GWL_FORMAT[img.format.name]]
+    fmt = FORMATS[img.format.gw_diskdef]
     image = bytearray(state.expected(img))
     with Gotek.open(args.device, args.drive, da_negative_steps=cat.da_negative_steps) as g:
         g.ensure(img, bytes(image))

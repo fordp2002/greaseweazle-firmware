@@ -58,13 +58,20 @@ class Format:
     write_iam: bool
     write_skew: int      # slots later that sector 0 starts, per cylinder (DFS: 3)
     id_head: int = -1    # head number in the sector IDs: -1 = the physical
-                         # head; DFS double-sided writes 0 on both sides
+                         # head; DFS double-sided writes 0 on both sides;
+                         # -2 = the other head (the Commodore 1581)
     gotek_diskdef: str = ""  # diskdef in gotek_diskdefs.cfg for decoding
                              # flux from the Gotek; "" = gw_diskdef
     write_interleave: int = 1  # places from one sector to the next (Opus: 13)
     keep_sector: int = -1  # position on C0/H0 of a sector FlashFloppy needs to
                            # load the image (TR-DOS's disc details), -1 = none
     preset: int = -1     # preset number (tools/presets/registry.txt), -1 = none
+
+    def head_in_ids(self, head):
+        """H in the sector IDs of the track under `head`."""
+        if self.id_head == -2:
+            return 1 - head
+        return head if self.id_head < 0 else self.id_head
 
     def flux_diskdef(self):
         """The Greaseweazle diskdef that decodes this format's flux as the

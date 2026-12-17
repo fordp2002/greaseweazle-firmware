@@ -255,7 +255,7 @@ def whole_track_problems(track, fmt, cyl, head, data, limit_us=LIMIT_US):
     if out:
         return out
     enc, size = track.enc, fmt.sector_size
-    id_head = head if fmt.id_head < 0 else fmt.id_head
+    id_head = fmt.head_in_ids(head)
     want_id = (cyl, id_head)
     at_start = (fmt.write_gap4a + enc.sync_bytes) * enc.byte_us
     offset = track.times[track.sectors[0].id.start] - at_start

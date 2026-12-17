@@ -8,6 +8,12 @@
 | 2 | A logical read or write never finishes if the index pulses stop part-way: the firmware stops answering USB until power-cycled | 25 Nov 2026, Greaseweazle Logical 2.02 on the V4.1 with FlashFloppy | **Fixing** in 2.03 |
 | 3 | Seven track rules (4 presets) are longer than one revolution at their stated rate, so Format Track would end `ACK_TRACK_TOO_LONG` | 26 Nov 2026, on the PC (preset table, while sizing the user-format track check) | **Open**: fix in the generator |
 | 4 | Write Sectors FDC gave up after a few sectors on the Gotek: FlashFloppy gives an index pulse after each sector write, and the engine counted every index pulse as a revolution | 6 Dec 2026, Greaseweazle Next, FDC image 2.05, FlashFloppy 3.44-dan | **Fixed** in the engine (6 Dec 2026) |
+| 5 | Write Sectors FDC wrote one sector 2.9 ms late | 8 Dec 2026, FDC image 2.07 | **Guarded** in 2.08; cause unknown |
+| 6 | No write precompensation | 9 Dec 2026 | **Done** in 2.09 |
+| 7 | Write Sectors FDC wrote an unreadable data field on a real disc | 9 Dec 2026 | **Open**: tried three times, twice unreadable and once marginal; the drive had not warmed up |
+| 8 | FlashFloppy `3.44-d5` loses sectors, then hangs, under repeated Write Sectors FDC | 15 Dec 2026 | **Fixed** in our builds `d6` (the hang) and `d7` (the lost sectors) |
+| 9 | Our FlashFloppy build can store a sector in the wrong place when a track was first rewritten in a different sector order | 17 Dec 2026, `3.44-d7s` | **Open** |
+| 10 | Our FlashFloppy build hides sector 1 of a track longer than its own, until the head steps away | 17 Dec 2026, `3.44-d7s` | **Open** |
 
 ## 1. A disc change goes unnoticed, and writes go to the wrong disc
 
@@ -74,7 +80,7 @@ The test scripts are in `~/fordp2002/gotek-tests/`.
 
 **C. READY dropping (Shugart drives with READY on pin 34).** Similar to B, but uses READY. A latched "READY went inactive" bit, set in the index or pin-change interrupt, would catch a short drop that polling misses.
 
-**D. The host checks the disc (workaround, any drive).** The host software can check the disc's identity before writing: the catalogue (title, sequence number, sector count), plus a checksum of a track or two. It checks again after writing. This is what the hands-off test scripts should do in any case. py8dis's write path could do the same.
+**D. The host checks the disc (workaround, any drive).** The host software can check the disc's identity before writing: the catalogue (title, sequence number, sector count), plus a checksum of a track or two. It checks again after writing. This is what the hands-off test scripts should do in any case.
 
 ### 1.4 To do when this is revisited
 
@@ -483,3 +489,22 @@ Verify then never read the new data back. After `max_revs` (3) revolutions with 
 - **Tools:** `tests/hardware/tools/whole_disc_fdc_write.py`; SWD flashing in `~/fordp2002/gotek-tests/swd-flash` (OpenOCD here doesn't know the AT32F435RGT7, so a small RAM routine does the writing); a backup of the Gotek's whole flash in `gotek-flash-backup-2026-12-16`; logs in `issue8-2026-12-16/lost-sectors`.
 
 On builds before `d7`, **no unattended or long 83 runs on the Gotek**, and Format and write is unaffected. gwl_image's Write by sectors reports the loss and stops at the first failure, as designed. After a hang: power-cycle the Gotek, read the slot whole and record its state (`hwtest/state.py`) before the next test.
+
+## 9. Our FlashFloppy build stores a sector in the wrong place after a track is rewritten in another sector order
+
+Found 17 December 2026 by `test_fdc_crossed[scratch-coco-157]`: Greaseweazle Next, FDC image 2.10, FlashFloppy `3.44-d7s`, scratch slot 971 (a CoCo `.jvc`).
+
+- **What happened.** Write Sectors (75) rewrote C17 with our 5:1 interleave. Write Sectors FDC (83) then replaced positions 6 and 7 (R = 7 and 8). The track read back correctly until the head moved away. After that, the new data was in R = 5 and 18, and R = 7 and 8 held the data from the first write. No error was reported.
+- **Cause** (from the code, and it predicts both places exactly). When only a data field is written, there is no ID to go by, so `raw_find_first_write_sector()` in `src/image/img.c` finds the sector from its place on the track, in FlashFloppy's own layout: 3:1 for a JVC. With `write-drain = background`, the track being played back was still the one the host wrote, at 5:1.
+- **When it matters.** A track is rewritten in another order, and single sectors are replaced before the head moves. Real discs are not affected, and the Greaseweazle sent the right sectors.
+- **Not checked:** stock FlashFloppy. It should make the track again in its own layout after a write, and so not have this fault ⚠.
+- **Fix, not started:** use the sector order of the track being played back.
+
+## 10. Our FlashFloppy build hides sector 1 of a long track until the head steps away
+
+Found 17 December 2026 with Atari ST 880K (11 sectors, 261 kbit/s), scratch slot 960, `3.44-d7s`.
+
+- **What happened.** A whole track written with 75, 66 or stock `gw write` fails its verify: R = 1 is not found. After the head steps away and back, every sector is there and correct.
+- **Cause.** The written track is about 104,400 cells and FlashFloppy's own is about 102,547. With `write-drain = background` the track is played back as written, and its end covers sector 1.
+- **Until it is fixed:** write 880K and 440K on the Gotek with `--no-verify`, then read the disc back.
+- **Related:** at such rates Detect Gotek (80) answers "not certain", because the pulses are not a whole number of µs apart. That fails safe.

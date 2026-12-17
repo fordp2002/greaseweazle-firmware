@@ -121,5 +121,5 @@ def test_slicing(gotek, load, image):
             heads = {s.h for s in res.sectors}
             print(f"{image.id} {where}: ID fields H = {sorted(heads)}")
             if fmt.extension != "DSD":
-                assert heads == {1 if fmt.id_head < 0 else fmt.id_head}
+                assert heads == {fmt.head_in_ids(1)}
     print(f"{image.id}: {revs} index pulses in the partition sweeps")

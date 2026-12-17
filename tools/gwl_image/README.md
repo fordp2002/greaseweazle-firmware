@@ -248,8 +248,9 @@ Same method, on scratch slot 915 (an HFE), with the same firmware and FlashFlopp
 | `ibm.800` | 99 s, same | 99 s, same | 75 s, same |
 | `atarist.880` | **failed:** C0 H0 R1 read back as not found | not run | not run |
 
-- **Atari ST 880K:** probably the scratch slot, not the format. At 261 kbit/s a turn is about 104,400 cells, and the HFE's tracks hold 100,000, so the end of the track would overwrite its first sector. An `.st` file on the stick would settle it. 440K is the same.
-- **Tested in simulation only:** Atari 8-bit (its rates don't fit the scratch HFEs either), PC-98 and 1.68M (no high-density HFE slot), and the other sizes of the formats above. MSX tracks are laid out as the PC's. None has been tried as its own file type on the Gotek, or on a real disc.
+- **Atari ST 880K:** a limit of our FlashFloppy build, not of the format or the tool (17 December 2026, scratch slot 960, an `.st` file). At 261 kbit/s the track is longer than the one FlashFloppy makes itself. Our build plays back the track as written until the head steps away, and that hides sector 1. The data is stored correctly: with `--no-verify`, the whole disc reads back the same, by logical reads and by stock flux. 440K is the same.
+- **As their own file types on the Gotek** (17 December 2026): `atarist.880`, `atari.90`, `atari.130`, `pc98.2hd`, `ibm.1680`, `commodore.1581`, `dragon.40ss` and `coco.decb`. Each was written whole with 75 and with 66 and read back the same, by logical reads and by stock flux. Write Sectors FDC (83) then wrote each whole disc, 11,062 sectors, with none wrong.
+- **Tested in simulation only:** the other sizes of the formats above. MSX tracks are laid out as the PC's. None has been tried on a real disc.
 
 ## Tests
 

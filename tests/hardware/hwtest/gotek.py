@@ -24,8 +24,7 @@ inc/da.h, inc/floppy.h in_da_mode(); FF.CFG max-cyl must be 255):
 - Stepping back below 254 leaves DA mode: FlashFloppy re-reads its config
   and mounts the selected image.
 
-gw_logical.py (the protocol 2 client) lives in py8dis; set GW_LOGICAL_PATH
-to its folder if it isn't importable (default ~/fordp2002/py8dis-p2/py8dis).
+gw_logical.py (the protocol 2 client) is in tests/hardware, beside hwtest.
 """
 
 import contextlib
@@ -34,15 +33,11 @@ import struct
 import sys
 import time
 
-try:
-    import gw_logical as gl
-except ImportError:
-    sys.path.insert(0, os.path.expanduser(
-        os.environ.get("GW_LOGICAL_PATH", "~/fordp2002/py8dis-p2/py8dis")))
-    import gw_logical as gl
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import gw_logical as gl  # noqa: E402
 
-from greaseweazle import usb
-from greaseweazle.tools import util
+from greaseweazle import usb  # noqa: E402
+from greaseweazle.tools import util  # noqa: E402
 
 DA_CYL = 254
 DA_SIZE_CODE = 2
@@ -90,7 +85,12 @@ def real_drive_signs(flux):
     if len(gaps) < MIN_PULSES:
         signs.append("too few pulses to judge by")
     else:
-        off = sum(abs(t - round(t)) for t in gaps) / len(gaps)
+        # The grid is 1 us at the usual rates, but a little less for some
+        # images (Atari ST 11-sector 0.975, Atari 8-bit 0.96), so fit it.
+        grid = 1.0
+        for _ in range(5):
+            grid = sum(gaps) / sum(round(t / grid) for t in gaps)
+        off = sum(abs(t - grid * round(t / grid)) for t in gaps) / len(gaps)
         if off > MAX_OFF_GRID_US:
             signs.append(f"its pulses are {off:.2f} us out on average")
     return signs
@@ -172,7 +172,7 @@ def write_track(unit, fmt, cyl, head, track_data):
     Track, in the format's own layout (gaps, index mark, skew).
     `track_data` is the track's bytes in sector order."""
     ss = fmt.sector_size
-    id_head = head if fmt.id_head < 0 else fmt.id_head
+    id_head = fmt.head_in_ids(head)
     sectors = []
     for r in fmt.physical_order(cyl):
         i = r - fmt.first_sector
