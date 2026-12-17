@@ -21,6 +21,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from hwtest import state  # noqa: E402
 from hwtest.catalogue import STICKS, Catalogue  # noqa: E402
 from hwtest.gotek import Gotek, GotekError  # noqa: E402
 
@@ -69,7 +70,7 @@ def main():
                 result = f"skipped: needs firmware {img.format.min_firmware}"
             else:
                 try:
-                    g.ensure(img)
+                    g.ensure(img, state.expected(img))
                     result = "PASS"
                 except GotekError as exc:
                     result = f"FAIL: {exc}"

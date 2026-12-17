@@ -168,6 +168,7 @@ FEAT_PRESETS = 1 << 1
 FEAT_FDC = 1 << 2
 FEAT_PROBE_DRIVE = 1 << 3
 FEAT_DETECT_GOTEK = 1 << 4
+FEAT_PRECOMP = 1 << 5
 
 
 def firmware_identity(unit):
