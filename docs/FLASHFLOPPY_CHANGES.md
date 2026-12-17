@@ -235,3 +235,10 @@ The jsbeeb save is no faster. The 7.9 s was measured with jsbeeb sending full tr
 ### 9.3 `3.44-d5` loses sectors, then hangs (found 15 December 2026)
 
 Repeated whole-track Write Sectors FDC on a 1.2M image (360 rpm, about 90 sectors a second) lost 9 of 525 sectors, then froze the Gotek with **W** on the display until a power cycle. One sector per command never failed. Details, the evidence that the Greaseweazle sent every field, and the plan are in `docs/ISSUES.md` no. 8. **The hang was found and fixed on 16 December 2026** in `3.44-d6`: the DMA count read as 0 at the end of the ring, in FlashFloppy's original code (`docs/ISSUES.md` §8.6). **The lost sectors were fixed the same day** in `3.44-d7`: a race in our background code, where a write emptied the RDATA ring in the middle of a refill (§8.7).
+
+### 9.4 Sectors of a track that the host has laid out (17 December 2026)
+
+The track in RAM is the host's once the host has written it whole, and two parts of FlashFloppy still went by the image's own layout. Both are fixed in `3.44-d8` (`docs/ISSUES.md` nos. 9 and 10):
+
+- **Which sector a data field is for:** `bg_find_idam()` reads the sector ID just before the write from the track buffer, and `img.c` and `dsk.c` go by it. Before, they went by the place on the track, so a sector could be stored in another's place if the host had used another order.
+- **How long the track is:** `bg_fit_track()` gives the buffer the host's own number of cells a revolution after a whole-track write. Before, the end of a fast track (Atari ST 880K) was written over its first sector.
