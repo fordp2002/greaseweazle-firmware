@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 
 import os
 
-from hwtest.catalogue import master_dir, sha256
+from hwtest.catalogue import Catalogue, sha256
 from hwtest.params import CATALOGUE, images
 
 import pytest
@@ -14,8 +14,24 @@ import pytest
 pytestmark = pytest.mark.confidence
 
 
-def test_catalogue_and_library():
-    assert CATALOGUE.problems() == []
+TRICKY = Catalogue("tricky")
+
+
+@pytest.mark.parametrize("cat", [CATALOGUE, TRICKY], ids=lambda c: c.name)
+def test_catalogue_and_library(cat):
+    assert cat.problems() == []
+
+
+def test_tricky_keeps_its_slots():
+    """The menu chooses discs by slot number."""
+    assert [i.slot for i in TRICKY.images] == list(range(437))
+    assert all(i.file.endswith(i.stick_name) for i in TRICKY.images)
+
+
+def test_no_scratch_slot_is_on_the_tricky_stick():
+    """A write test with the wrong stick in must find no such slot."""
+    scratch = {i.slot for i in CATALOGUE.images if i.role == "scratch"}
+    assert min(scratch) >= 900 and not scratch & set(TRICKY.by_slot)
 
 
 @pytest.mark.parametrize("image", images())
@@ -39,12 +55,13 @@ def test_formats_fit_a_track():
         assert total < capacity, f"{f.name}: {total} bytes > {capacity:.0f}"
 
 
-def test_stick_folder_matches_catalogue():
-    stick = os.path.join(master_dir(), "stick")
+@pytest.mark.parametrize("cat", [CATALOGUE, TRICKY], ids=lambda c: c.name)
+def test_stick_folder_matches_catalogue(cat):
+    stick = cat.stick_dir
     if not os.path.isdir(stick):
         pytest.skip("stick folder not built (tools/build_stick.py)")
     names = set(os.listdir(stick))
-    for i in CATALOGUE.images:
+    for i in cat.images:
         assert i.stick_name in names, f"{i.stick_name} missing: rebuild the stick folder"
-    for i in CATALOGUE.images[::50]:
+    for i in cat.images[::10]:
         assert sha256(os.path.join(stick, i.stick_name)) == i.sha256

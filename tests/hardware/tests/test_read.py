@@ -14,10 +14,8 @@ pytestmark = pytest.mark.hw
 
 
 # Quick: every test and scratch image (the confidence check samples each
-# format's representative in test_slicing.py). Full: the library too.
-SAMPLED = (levelled(images(role="test") + images(role="scratch"), first="quick")
-           + [pytest.param(*p.values, id=p.id, marks=pytest.mark.full)
-              for p in images(role="library")])
+# format's representative in test_slicing.py).
+SAMPLED = levelled(images(role="test") + images(role="scratch"), first="quick")
 
 
 @pytest.mark.parametrize("image", SAMPLED)

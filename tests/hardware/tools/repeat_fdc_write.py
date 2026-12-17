@@ -3,8 +3,8 @@
 slot, reading each write back with Read Sectors (74, no cache), to measure
 how often a sector is lost (docs/ISSUES.md no. 8).
 
-    repeat_fdc_write.py --slot 441 --cyl 5 --head 1 --rounds 40           # whole track
-    repeat_fdc_write.py --slot 441 --cyl 5 --head 1 --first 6 --count 1  # one sector
+    repeat_fdc_write.py --slot 921 --cyl 5 --head 1 --rounds 40           # whole track
+    repeat_fdc_write.py --slot 921 --cyl 5 --head 1 --first 6 --count 1  # one sector
 
 The slot must be a scratch slot. It is loaded and checked with the kit
 first (Gotek.ensure against the recorded state), and checked and recorded

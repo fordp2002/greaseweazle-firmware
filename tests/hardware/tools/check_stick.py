@@ -11,8 +11,8 @@ catalogue image. Formats newer than the firmware are reported, not failed.
 Run with the Greaseweazle host software's Python, e.g.:
 
     ~/.local/share/pipx/venvs/greaseweazle/bin/python tools/check_stick.py
-    ... tools/check_stick.py --slots 437-479      # a range
-    ... tools/check_stick.py --all                # every slot (slow)
+    ... tools/check_stick.py --slots 300,301      # some slots
+    ... tools/check_stick.py --stick tricky --all # every game (slow)
 """
 
 import argparse
@@ -21,7 +21,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from hwtest.catalogue import Catalogue  # noqa: E402
+from hwtest.catalogue import STICKS, Catalogue  # noqa: E402
 from hwtest.gotek import Gotek, GotekError  # noqa: E402
 
 
@@ -42,18 +42,20 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--device", help="serial port (default: auto-detect)")
     ap.add_argument("--drive", default="1", help="drive (default 1: the Gotek)")
-    ap.add_argument("--slots", type=parse_slots, help="slots, e.g. 437-479 or 1,443")
+    ap.add_argument("--slots", type=parse_slots, help="slots, e.g. 200-211 or 0,300")
+    ap.add_argument("--stick", choices=list(STICKS), default="tests",
+                    help="which stick is in the Gotek (default tests)")
     ap.add_argument("--all", action="store_true", help="every slot")
     a = ap.parse_args()
 
-    cat = Catalogue()
+    cat = Catalogue(a.stick)
     if a.all:
         images = cat.images
     elif a.slots:
-        images = [cat.by_slot[s] for s in a.slots]
+        images = [cat.by_slot[s] for s in a.slots if s in cat.by_slot]
     else:
         lib = [i for i in cat.images if i.role == "library"]
-        images = [i for i in cat.images if i.role != "library"] + [lib[0], lib[len(lib) // 2], lib[-1]]
+        images = [i for i in cat.images if i.role != "library"] + lib[::max(1, len(lib) // 2)]
         images.sort(key=lambda i: i.slot)
 
     rows = []

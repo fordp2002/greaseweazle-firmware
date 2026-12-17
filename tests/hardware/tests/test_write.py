@@ -47,7 +47,7 @@ def test_write_track(gotek, load, image):
     last = fmt.heads - 1
     tracks = sorted({(0, 0), (0, last), (fmt.cyls // 2, last), (fmt.cyls - 1, last)})
     for cyl, head in tracks:
-        data = pattern(fmt, cyl, head, seed)
+        data = fmt.keep(cyl, head, pattern(fmt, cyl, head, seed), expected)
         gotek.unit.seek(cyl, head)
         w = write_track(gotek.unit, fmt, cyl, head, data)
         assert w.status == gl.ACK_OKAY, f"C{cyl}/H{head}: write status {w.status}"

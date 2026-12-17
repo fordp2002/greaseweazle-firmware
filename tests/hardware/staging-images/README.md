@@ -7,9 +7,9 @@ Put disc images here that should be added to the hardware test suite. The folder
 When asked to add them, Claude:
 
 1. copies each image into the master test directory's pristine library (`$GW_HWTEST_DIR/images/`, read-only);
-2. adds it to `../catalogue.toml` with a slot number, its format and its SHA-256;
+2. adds it to `../catalogue.toml` with the next free slot in its system's block, its format and its SHA-256;
 3. writes or extends the tests that use it;
-4. rebuilds the stick folder (`../tools/build_stick.py`) and says when the USB stick needs updating.
+4. rebuilds the tests stick's folder (`../tools/build_stick.py`) and says when the USB stick needs updating.
 
 Afterwards the images here can be deleted: the library copy, checked against the catalogue's hash, is the one that counts.
 

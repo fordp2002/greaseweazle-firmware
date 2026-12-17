@@ -9,9 +9,21 @@
 # SHA-256 is the record. tools/build_stick.py builds the stick folder from
 # this file and checks every hash.
 #
-# Roles: library (bulk reads), test (named images used by specific tests),
-# scratch (blank, full size; write tests change them on the stick).
-# Slot numbers must run on with no gaps.
+# There are two sticks, each with its own list of images:
+#   tests   this file: everything the tests use, for every system
+#   tricky  tricky.toml: Tricky's menu and its Acorn DFS games
+# The formats and FF.CFG here serve both.
+#
+# Roles: library (Tricky's games: read, never written), test (named images
+# used by specific tests), scratch (blank, full size; write tests change them
+# on the stick).
+#
+# Slots on the tests stick go by system (gaps are fine, 999 is the last):
+#   0    a disc no test writes: where a Gotek may land after a restart
+#   1xx  Acorn       2xx  PC       3xx  ZX Spectrum
+#   4xx  Commodore   5xx  Apple    (kept for them)
+#   9xx  scratch: 91x Acorn, 92x PC, 93x Spectrum, 94x Commodore, 95x Apple
+# Tricky's stick has nothing past 436, so no test can write to it.
 
 [stick]
 ff_cfg = """
@@ -19,7 +31,9 @@ interface = shugart
 host = acorn
 # Turn steadily, as a real disc does, through writes and steps. The default
 # (instant), with index-suppression = no, adds an index pulse after each.
-write-drain = realtime
+# background (our FlashFloppy build) also keeps the disc readable while a
+# write is saved; stock FlashFloppy takes it as instant.
+write-drain = background
 track-change = realtime
 index-suppression = no
 head-settle-ms = 4
@@ -253,18 +267,107 @@ write_gap3 = 57
 write_iam = false
 write_skew = 0
 
-[[image]]
-slot = 0
-id = "acorn-lib-0000"
-file = "acorn-library/DSKA0000.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "fe3db9f0c697891d059f18451e1250f6cbca8b8e8d1a7ac46ba420609af1b837"
-title = "Tricky'sMenu"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
+[formats.zx-plus3]
+description = "ZX Spectrum +3 and Amstrad PCW 180K (MFM DD), in a .dsk container"
+representative = "cpm-plus"   # used by the confidence check
+gw_diskdef = "zx.3dos.ss40"
+preset = 111
+encoding = "mfm"
+rate_kbps = 250
+rpm = 300
+cyls = 40
+heads = 1
+sectors = 9
+sector_size = 512
+first_sector = 1
+extension = "DSK"
+file_layout = "sequential"
+min_firmware = "2.05"
+# Write Track layout (the firmware preset's)
+write_gap4a = 80
+write_gap1 = 50
+write_gap2 = 22
+write_gap3 = 84
+write_iam = true
+write_skew = 0
+
+[formats.zx-plusd]
+description = "MGT +D and DISCiPLE 800K (MFM DD)"
+representative = "scratch-plusd"   # used by the confidence check
+gw_diskdef = "zx.plusd.ds80"
+preset = 108
+encoding = "mfm"
+rate_kbps = 250
+rpm = 300
+cyls = 80
+heads = 2
+sectors = 10
+sector_size = 512
+first_sector = 1
+extension = "MGT"
+file_layout = "interleaved"
+min_firmware = "2.05"
+# Write Track layout (the firmware preset's)
+write_gap4a = 40
+write_gap1 = 50
+write_gap2 = 22
+write_gap3 = 36
+write_iam = true
+write_skew = 0
+
+[formats.zx-trdos]
+description = "TR-DOS 640K (Beta 128, MFM DD)"
+representative = "scratch-trdos"   # used by the confidence check
+gw_diskdef = "zx.trdos.ds80"
+preset = 101
+encoding = "mfm"
+rate_kbps = 250
+rpm = 300
+cyls = 80
+heads = 2
+sectors = 16
+sector_size = 256
+first_sector = 1
+extension = "TRD"
+file_layout = "interleaved"
+min_firmware = "2.05"
+id_head = 0       # both sides
+keep_sector = 8   # TR-DOS's disc details: FlashFloppy won't load a .trd without them
+# Write Track layout (the firmware preset's)
+write_gap4a = 80
+write_gap1 = 50
+write_gap2 = 22
+write_gap3 = 54
+write_iam = true
+write_skew = 0
+
+[formats.zx-opus]
+description = "Opus Discovery 720K (MFM DD)"
+representative = "scratch-opus"   # used by the confidence check
+gw_diskdef = "zx.opus.ds80"
+preset = 110
+encoding = "mfm"
+rate_kbps = 250
+rpm = 300
+cyls = 80
+heads = 2
+sectors = 18
+sector_size = 256
+first_sector = 0
+extension = "OPD"
+file_layout = "interleaved"
+min_firmware = "2.05"
+write_interleave = 13
+# Write Track layout (the firmware preset's)
+write_gap4a = 40
+write_gap1 = 0
+write_gap2 = 22
+write_gap3 = 24
+write_iam = false
+write_skew = 13
 
 [[image]]
-slot = 1
+slot = 0
 id = "carnival"
 file = "acorn-library/DSKA0001.SSD"
 format = "dfs-ss80"
@@ -274,4404 +377,7 @@ title = "Carnival"
 notes = "The first image read on 25 Nov 2026; 42-track file of an 80-track disc. DFS catalogue: 800 sectors (80 tracks)"
 
 [[image]]
-slot = 2
-id = "acorn-lib-0002"
-file = "acorn-library/DSKA0002.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "d4e55839b124895b56e9398d7264d4772dd94d7f5219a68c8011ac678e64dace"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 3
-id = "acorn-lib-0003"
-file = "acorn-library/DSKA0003.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "2b0c74a3a33c5c9d27344df483d93067a5462bd273711f905b6f4027aceb60a0"
-title = "RallyX"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 4
-id = "acorn-lib-0004"
-file = "acorn-library/DSKA0004.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c43f02d2fef96d9f0c012f9311eee3d8cb15740893fd02f25e4915289ed1bcdd"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 5
-id = "acorn-lib-0005"
-file = "acorn-library/DSKA0005.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3f84a4ff4ea2d7ff327946956f95ec3b36ebef82280dc6dd2d0a47348fd1168c"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 6
-id = "acorn-lib-0006"
-file = "acorn-library/DSKA0006.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "2f5e8e18d792800af8db6e3a437b5353088cdfa43ae892ecc8caca1d3c898cd4"
-title = "GP1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 7
-id = "acorn-lib-0007"
-file = "acorn-library/DSKA0007.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "52211114a6bddb4819ea20170e874ebd21e226a77eb660b503b367c9ec0312d3"
-title = "3DPOOL"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 8
-id = "acorn-lib-0008"
-file = "acorn-library/DSKA0008.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "17533183e90808699c15c2610138a724e1c66e7d281867d06a66e47d08123c9f"
-title = "JB40"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 9
-id = "acorn-lib-0009"
-file = "acorn-library/DSKA0009.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "86c6c89424b3b2923a1a6e5197f066d83025e67de1ce3f295345c89049a8c3d7"
-title = "AERI-IN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 10
-id = "acorn-lib-0010"
-file = "acorn-library/DSKA0010.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "d7888b7671ebbdbafb9fff93d5cb0d31acb0767e4f5b89860117cbea46442d0c"
-title = "AD1-1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 11
-id = "acorn-lib-0011"
-file = "acorn-library/DSKA0011.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c9c968af6c77def314b06f0b5a8492c869fd1032b43b505f55c397de7be1bb4b"
-title = "AD2/1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 12
-id = "acorn-lib-0012"
-file = "acorn-library/DSKA0012.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "0a846940936d86da094c4f8f92bb1abf123a964946336e60de6c126b886c8a21"
-title = "AIRRAID"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 13
-id = "acorn-lib-0013"
-file = "acorn-library/DSKA0013.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "0082495da0104a62eba98b96c528b635c124f8ef026803dfb7a01ee58f62ed17"
-title = "ALIEN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 14
-id = "acorn-lib-0014"
-file = "acorn-library/DSKA0014.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "714da4e1e36db0a1a5ab6760b972a60d2463132e1ccde4b0655b223a5a85a0b5"
-title = "ALIEN-8"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 15
-id = "acorn-lib-0015"
-file = "acorn-library/DSKA0015.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c153792582771db69031af63525d5a13acbc1d1fbfbbdd3e9449dc74e2ca0597"
-title = "ALIEN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 16
-id = "acorn-lib-0016"
-file = "acorn-library/DSKA0016.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "81a5cf71a1b3bc674d542255a5e155e2997ee44c9af8272d74eacddf01755877"
-title = "ALIEN-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 17
-id = "acorn-lib-0017"
-file = "acorn-library/DSKA0017.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "69e4b867bba6b3b46981b793e808f094fdbe7c7bc5eebb6acdb7f0eee7da52e5"
-title = "ALIEN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 18
-id = "acorn-lib-0018"
-file = "acorn-library/DSKA0018.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ad91847c480027cf34d55c18be58ae2fb68333807b78bc86059a0db1f515a108"
-title = "FALL1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 19
-id = "acorn-lib-0019"
-file = "acorn-library/DSKA0019.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "9adc9053e68b06fa24e9c0f01473e4e6590a40d3e8343a6dcd4632bd42e93949"
-title = "SWIRL"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 20
-id = "acorn-lib-0020"
-file = "acorn-library/DSKA0020.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "539c1d65daf223eebc2453b7e94e49a1379aaf1ee3b5c47f44cdf9872f5f79c8"
-title = "ZONE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 21
-id = "acorn-lib-0021"
-file = "acorn-library/DSKA0021.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "42509974b6c8e5d5fb1dba6cf0cc90fb85041d1b387b713fa6fcffe4603ad9fb"
-title = "ZONE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 22
-id = "acorn-lib-0022"
-file = "acorn-library/DSKA0022.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "8aa1542866fcfbd1efed024c5d64b0e88d30c3cbd7f2e0db67d0b64a3b743929"
-title = "APF-INS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 23
-id = "acorn-lib-0023"
-file = "acorn-library/DSKA0023.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "04edc5e6fbacb31ba9736c3d3ea40bc8697c4e9a11ebf22424794c428bf848fd"
-title = "BOOT1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 24
-id = "acorn-lib-0024"
-file = "acorn-library/DSKA0024.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "33e6abbfef1e96f7e8c84604062682b2400f97ed48169aae5fdccf32ea79e41b"
-title = "PINBALL"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 25
-id = "acorn-lib-0025"
-file = "acorn-library/DSKA0025.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "916c5e74aa47828d0d6126e00730348c3ca767ef91d540daed91b4a5779eebaf"
-title = "ARC"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 26
-id = "acorn-lib-0026"
-file = "acorn-library/DSKA0026.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "2da20f378a597f1241831af7e299ad661236fc73370a2784bd17b2f4c3dd9994"
-title = "BELT-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 27
-id = "acorn-lib-0027"
-file = "acorn-library/DSKA0027.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "a80183d0c6f5e9f4726c32375c80d7d7d2f7a86b6cd7883e1eb92f9d5f836d99"
-title = "ASTEROI"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 28
-id = "acorn-lib-0028"
-file = "acorn-library/DSKA0028.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "e17fe8788947e243de498615fc4c75363737ced415107bed2ca7ba9b42649bed"
-title = "PLUMBER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 29
-id = "acorn-lib-0029"
-file = "acorn-library/DSKA0029.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "57427c295a09faca3219d1ad7afcf1540e9e14c9a3fed7b4e21371779d93efdd"
-title = "ASTRO"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 30
-id = "acorn-lib-0030"
-file = "acorn-library/DSKA0030.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "26025629f90c91d81943cd63afed25dccedd492bf94b301f9ebdf845d97dfacf"
-title = "ASTRO"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 31
-id = "acorn-lib-0031"
-file = "acorn-library/DSKA0031.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ba71c7ebade7a5b83c927119d82d3bcb450f66f03e267d03177b304a9356445a"
-title = "ASTRO"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 32
-id = "acorn-lib-0032"
-file = "acorn-library/DSKA0032.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "6cf36337f496c7a6144913fe5dec19a8c67099ce0f6a283e52125fad9130ccb7"
-title = "ATTINST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 33
-id = "acorn-lib-0033"
-file = "acorn-library/DSKA0033.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "bb0750a8adb9589a065ed175db57cb12f776bc26df62c77541bbd9e3a29e544f"
-title = "ATTACK"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 34
-id = "acorn-lib-0034"
-file = "acorn-library/DSKA0034.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "6ebd9cb454e69bfe1bc8655b86b482caead8352cbbae965ab207b016a5800041"
-title = "AVIATOR"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 35
-id = "acorn-lib-0035"
-file = "acorn-library/DSKA0035.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "fa7f3336eb656c3080288a4d149c4c2355c9452960e41897f704106bb1ed2c43"
-title = "BALLOON"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 36
-id = "acorn-lib-0036"
-file = "acorn-library/DSKA0036.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "7c4f8130ca8e2dcd4b10e8152ed18c6d51f79283b2efdf139d82e709bce96b42"
-title = "BALLOON"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 37
-id = "acorn-lib-0037"
-file = "acorn-library/DSKA0037.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "786d635e632b3a1e8002d477415c4ddf5cd1c587aae90412cf0f30f62b3504b0"
-title = "BALLOON"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 38
-id = "acorn-lib-0038"
-file = "acorn-library/DSKA0038.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "43677575bfa8116e4155126ff8ea311d5628469fc06388a22b41dbd2404cd5f3"
-title = "BANDITS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 39
-id = "acorn-lib-0039"
-file = "acorn-library/DSKA0039.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "21f52746cecb156e3c2c1f186f23fa8c58bf0cdde1b9a157949880206e28071c"
-title = "BANDITS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 40
-id = "acorn-lib-0040"
-file = "acorn-library/DSKA0040.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "197af93b0f0ce3d32b0e7aae46fdc3e3710f7ed746a81d57c1fccb535baed90a"
-title = "BARBARI"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 41
-id = "acorn-lib-0041"
-file = "acorn-library/DSKA0041.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3928c73ac100551aaa8700b616e5adec81d3c137538baa13ae5a5b4466d80e51"
-title = "BARBARI"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 42
-id = "acorn-lib-0042"
-file = "acorn-library/DSKA0042.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "a0010100938744c649a7c55cccc14086bd7e378330d6e1cf397db8f984cc0caf"
-title = "BRITAIN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 43
-id = "acorn-lib-0043"
-file = "acorn-library/DSKA0043.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c770a086d19834f85ec9662b2c33c81cf036640c11c41beeda5bc45e70b22df4"
-title = "BATANK"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 44
-id = "acorn-lib-0044"
-file = "acorn-library/DSKA0044.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3acc9fb13831ab55fd1dfb874561562520d06f16c27885af9ddc9d1ce589619c"
-title = "BHEAD"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 45
-id = "acorn-lib-0045"
-file = "acorn-library/DSKA0045.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ac969cbd74fad1f572f74046b7373f14fcfcad118364b6c34f680dc4813e2617"
-title = "INVADER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 46
-id = "acorn-lib-0046"
-file = "acorn-library/DSKA0046.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ac79fca80d8a606e177900de6b1e7b874e02981b02ee2b462dd6cd10c08777f1"
-title = "BIRDSTRIKE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 47
-id = "acorn-lib-0047"
-file = "acorn-library/DSKA0047.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "50d30a55fb55585af6394ce654681cefe61ec5d55210001afc0feecb3caebc06"
-title = "BIRDIE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 48
-id = "acorn-lib-0048"
-file = "acorn-library/DSKA0048.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "04a4c7da54e1865bfdda61354fca596e530792970e12ea572a2306722966caf6"
-title = "BIRDIE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 49
-id = "acorn-lib-0049"
-file = "acorn-library/DSKA0049.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ea967db66f68a5a593030e6504edda0312ed9796d233090218e848eb5afb25d4"
-title = "INST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 50
-id = "acorn-lib-0050"
-file = "acorn-library/DSKA0050.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "589090eef6c0082e4018dd4ef597fa2c5844dc701369fcc3cd0a02708cb0038d"
-title = "BLAGGER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 51
-id = "acorn-lib-0051"
-file = "acorn-library/DSKA0051.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "213c80a931bf3a3c0dd294369d3cba2a43426c46e19faf575eef76095f11df5c"
-title = "BLITZ-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 52
-id = "acorn-lib-0052"
-file = "acorn-library/DSKA0052.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "d129ee065668e9cc989d3a15fc469eed01ef9a0dfa741a7881ed649c8bc4073e"
-title = "BLITZ"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 53
-id = "acorn-lib-0053"
-file = "acorn-library/DSKA0053.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "be0c243e515e30585d134e81f9694d6556564c8c603896f6da38cb22378dfb07"
-title = "BLITZ"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 54
-id = "acorn-lib-0054"
-file = "acorn-library/DSKA0054.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "e00f3224172c444df5d195fc0f3aee56fa231ac3bc1fa328481020f7b43642c5"
-title = "BOFFIN2"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 55
-id = "acorn-lib-0055"
-file = "acorn-library/DSKA0055.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "50f81f12aa6519d304ce225ed4d3f52e89d9d06d0e138b58a6bf88324e889589"
-title = "BOMBER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 56
-id = "acorn-lib-0056"
-file = "acorn-library/DSKA0056.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "e85afdd3e1e1d5c6362a091f88d78f17a0186d74ec653c0144f9ea19860a3eca"
-title = "BOMB-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 57
-id = "acorn-lib-0057"
-file = "acorn-library/DSKA0057.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "47c9426d7d6f067f60c34709ae93c504dd711bfaedeca7098ac1535442ef1f37"
-title = "BOMBER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 58
-id = "acorn-lib-0058"
-file = "acorn-library/DSKA0058.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3b181fa55d839b0d476ca0cbd089432d2055911d577c48cf2ebc29a1126d8949"
-title = "BOMBER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 59
-id = "acorn-lib-0059"
-file = "acorn-library/DSKA0059.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "8607e64af8de186cd0cc3d05347fa425f547c27adcbe945e1776bfa1c368aae2"
-title = "BOMBER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 60
-id = "acorn-lib-0060"
-file = "acorn-library/DSKA0060.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "620fe137a5024c93819207832eaa9d57b88b14d3a31e3750c5dc8c34c482641e"
-title = "BOMBER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 61
-id = "acorn-lib-0061"
-file = "acorn-library/DSKA0061.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "9e9ffb20c97c4020bdcc00e70f469a85c7b96954693e0fc3d1e6e7fecdb28735"
-title = "BOMBER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 62
-id = "acorn-lib-0062"
-file = "acorn-library/DSKA0062.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "d436fbb38ea17ad2af1641c1f4a4174232f01817c185f561ee4c69a0b449a4db"
-title = "BARON"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 63
-id = "acorn-lib-0063"
-file = "acorn-library/DSKA0063.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "35e3bb64f97c600b958467c538a5c69c2103f1164a7d422483b63ad549067ac8"
-title = "BOMBER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 64
-id = "acorn-lib-0064"
-file = "acorn-library/DSKA0064.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "65043237b89b3407fda793007da9997c25eed0ac58820b801d43587f04960cc7"
-title = "SCRAM-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 65
-id = "acorn-lib-0065"
-file = "acorn-library/DSKA0065.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "5bb5574e024f06d3b93d8f9140b5fae5978e660f704663b01555b26069493ce5"
-title = "BOMBER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 66
-id = "acorn-lib-0066"
-file = "acorn-library/DSKA0066.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3358fdcae12076c6c21b7507afeedc7a4eef3d8db6753ea70f014dc18623cf3d"
-title = "BOUNCE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 67
-id = "acorn-lib-0067"
-file = "acorn-library/DSKA0067.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "19d28d62e42622ab31e28c8c9a636c2de44e2d3caa029fb0afc91146f964627b"
-title = "BBC"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 68
-id = "acorn-lib-0068"
-file = "acorn-library/DSKA0068.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "19a02023186c5fcee76a5aaff8bd5591366c2d45b1f85924b0bb29a4799be05f"
-title = "SETUP"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 69
-id = "acorn-lib-0069"
-file = "acorn-library/DSKA0069.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "1a021a9ecd788e42188c675ff593185b88410b3c55cfaf36ebe72b42476b9053"
-title = "BREAKTH"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 70
-id = "acorn-lib-0070"
-file = "acorn-library/DSKA0070.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "52b6b5e87ccf7246eaed1886b90d630001ba254c06f5093d80c0159113ef2f99"
-title = "BREAKTH"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 71
-id = "acorn-lib-0071"
-file = "acorn-library/DSKA0071.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "0f4873a3aa787b6880c60ba33eb93462cc074b1413bb0d06c5a5e00768b90437"
-title = "BRUCE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 72
-id = "acorn-lib-0072"
-file = "acorn-library/DSKA0072.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "f81269bcac40d4e71f3327483e4dd95465fd2377e43da53bd2b70c0936467e59"
-title = "BUG"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 73
-id = "acorn-lib-0073"
-file = "acorn-library/DSKA0073.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "eab87ce3ab50475056a5f9ce24602d5836042a15887be172271648a1bc840c64"
-title = "BUGEYES"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 74
-id = "acorn-lib-0074"
-file = "acorn-library/DSKA0074.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "fb3f23d6b02ca6af3a60456356e706125d9ac1c4e67cd73462b701ee80d0b889"
-title = "STARMAN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 75
-id = "acorn-lib-0075"
-file = "acorn-library/DSKA0075.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "d3e81b5dacdb3f61755ab0fc478a129c5e1c58341fad18b7d4f3388cacd76759"
-title = "BURGER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 76
-id = "acorn-lib-0076"
-file = "acorn-library/DSKA0076.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "f1ab8abc8de5709171e1ce0feb96f1692075eceb106d07197851d45eeac50ccf"
-title = "CANYON"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 77
-id = "acorn-lib-0077"
-file = "acorn-library/DSKA0077.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "65e29f720de84cff18d55169da9d765ebe7d3b606ce40ffebf63e63c6c98ca57"
-title = "LOADER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 78
-id = "acorn-lib-0078"
-file = "acorn-library/DSKA0078.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "40331f068af0d55c490677316f69b65e39186bea429e2a10440caf0ea8d33c8f"
-title = "INTRO"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 79
-id = "acorn-lib-0079"
-file = "acorn-library/DSKA0079.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "2e2d36e1b8a078c655a52594195e5babacd61733337de591a47f1e786017281b"
-title = "CASTLE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 80
-id = "acorn-lib-0080"
-file = "acorn-library/DSKA0080.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "a2c51d951a171affb1a131a1c4ea728d797529c345897e40fc43237ee9c0e5fc"
-title = "CASTLE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 81
-id = "acorn-lib-0081"
-file = "acorn-library/DSKA0081.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "476083ee68d630c47d345927f82f9c01640c4793b30406cad98bc325f91c71fb"
-title = "CASTLE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 82
-id = "acorn-lib-0082"
-file = "acorn-library/DSKA0082.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "97d172b216f5bcec8fb12c5d26b7bdf91d69b0db3e9e2c82325f5c2fe46b39cb"
-title = "PILLAR"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 83
-id = "acorn-lib-0083"
-file = "acorn-library/DSKA0083.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "80f348237725e16254b408739c77c04500d91cb312ee4471cc50ae45863b13a8"
-title = "CAVEMAN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 84
-id = "acorn-lib-0084"
-file = "acorn-library/DSKA0084.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c21f9fd6931c60e34a4000d0e26ff1917f786b4d1eb009a02f865c09bfe77633"
-title = "CENTIPD"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 85
-id = "acorn-lib-0085"
-file = "acorn-library/DSKA0085.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "4a797ac7f37540e8e752e44f9aff755b7e188fd2416dde29efa1eab123e8d5a1"
-title = "CENTIPE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 86
-id = "acorn-lib-0086"
-file = "acorn-library/DSKA0086.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "47c1f8c3d0be43c75b01532be2658362bae6d60798b90d9f22a8893c54242874"
-title = "CENTIPE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 87
-id = "acorn-lib-0087"
-file = "acorn-library/DSKA0087.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "412917b64ddd5ecaf97b09a63692a73f742f471b9e7ff6001840bbf500033dbe"
-title = "CENTIPE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 88
-id = "acorn-lib-0088"
-file = "acorn-library/DSKA0088.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "6104300cf250a566338a6e8a989ca346b9aa7f56a4d80316dbfe22e661907506"
-title = "CHALL-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 89
-id = "acorn-lib-0089"
-file = "acorn-library/DSKA0089.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "f8ec7f76904f47d35a5003de7d6c267e90dfcd59a3e4d0944820e1c06722e4b4"
-title = "CHICKIN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 90
-id = "acorn-lib-0090"
-file = "acorn-library/DSKA0090.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "8fc246f42bd79bba8819c161fc912090df70a50b6f20dbc7334f1dc2a7832ae2"
-title = "CHOLO-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 91
-id = "acorn-lib-0091"
-file = "acorn-library/DSKA0091.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "702fe699d73747cf67626b78f292cb690408c373dd8930800f279076707efcc6"
-title = "XMASEVE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 92
-id = "acorn-lib-0092"
-file = "acorn-library/DSKA0092.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "0c20991a68d927a973019126e2a395e7d3601bc10325cc9d3c8ae6a54aad3f85"
-title = "CHUCKIE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 93
-id = "acorn-lib-0093"
-file = "acorn-library/DSKA0093.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "5ade5f081c71408845ca6c36ca52581bf779a6605351c7b8e08ba95aeba12927"
-title = "CHUCKIE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 94
-id = "acorn-lib-0094"
-file = "acorn-library/DSKA0094.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "b550c840298a66011d634858a49167a50d5dbe604c9243621966a9ca14b16135"
-title = "CHUCK"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 95
-id = "acorn-lib-0095"
-file = "acorn-library/DSKA0095.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "1ce534e102ae3b00261822ba7ec82ed41acaa68b954bfb933dd33c19679abc72"
-title = "CHUCKIE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 96
-id = "acorn-lib-0096"
-file = "acorn-library/DSKA0096.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "7643407b30cf34c62f213429565f2ff1f9f9c754a9966af51f18b667e5e44201"
-title = "CHUCKIE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 97
-id = "acorn-lib-0097"
-file = "acorn-library/DSKA0097.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "42ffe1fa8eb0fd1ef9d67a8823ef2f156efb848ea10c568d91cadc957c2185e7"
-title = "CHUKEE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 98
-id = "acorn-lib-0098"
-file = "acorn-library/DSKA0098.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "69c7c26c97a4504f9812bb2b24e36d94b4b7717fd6e0dd878cf0622772bc4890"
-title = "CIRCINS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 99
-id = "acorn-lib-0099"
-file = "acorn-library/DSKA0099.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "6a987e1dc7fcfe8d6439309159c7c3d9e5a447fbd72121fc976a18200548600f"
-title = "CIT_I"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
 slot = 100
-id = "acorn-lib-0100"
-file = "acorn-library/DSKA0100.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ab7d95d440c5f598821eb33cb78b1d5f4a0a498a7e6dcb654f2b28c252dc9103"
-title = "CITADEL"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 101
-id = "acorn-lib-0101"
-file = "acorn-library/DSKA0101.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ac1e17537345bd7ccbeccc9fe5152d3a261a07dcd3a1433e987614a8a5c75d87"
-title = "BOMBER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 102
-id = "acorn-lib-0102"
-file = "acorn-library/DSKA0102.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "d133a893dddf376f66fdee3b202cbb0a8b0b4b26303a808d7ab559c3289abb7f"
-title = "CITY"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 103
-id = "acorn-lib-0103"
-file = "acorn-library/DSKA0103.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "f81224d2c5876cabe98b27e1380ecff7617ac5e2906baf6da2dc483ae55d13a1"
-title = "CDROID"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 104
-id = "acorn-lib-0104"
-file = "acorn-library/DSKA0104.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "dca5d30b5ecb026c97cefa0a15b87ce58c3a5539a84344ca71c9f3d81412072d"
-title = "COLMENU"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 105
-id = "acorn-lib-0105"
-file = "acorn-library/DSKA0105.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "7a80f7bb9011e76352d5358473b5408440647e2c9803a8497f21eb3781c20387"
-title = "COMBAT"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 106
-id = "acorn-lib-0106"
-file = "acorn-library/DSKA0106.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "2b85cf0e85d79775c4f5ffe83b581a954e8b2a1ef1945d7eb7c52c4cc765b910"
-title = "COMMAND"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 107
-id = "acorn-lib-0107"
-file = "acorn-library/DSKA0107.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "64129e9a5d5e5cd86dd7d5b407748b848f3d23a19c30a41a41b8f2199f7c05c7"
-title = "COMM-IN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 108
-id = "acorn-lib-0108"
-file = "acorn-library/DSKA0108.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "76100ec45b0ecdd83daf5cc51cf6644049813c86bccc60d4f40910470a6184a7"
-title = "CONTRAP"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 109
-id = "acorn-lib-0109"
-file = "acorn-library/DSKA0109.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "f27305d16f0e31e0768fd697e61fcc899ead80a7303939306ff94134fe43751d"
-title = "CLIMBER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 110
-id = "acorn-lib-0110"
-file = "acorn-library/DSKA0110.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ca3bcf5bbcb5b9638b52ae0a66794c32301a4c822f6cf071d7773f3169a136f1"
-title = "COSMIC1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 111
-id = "acorn-lib-0111"
-file = "acorn-library/DSKA0111.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "974462c44d456d76dd0ec51b024ef653daa7c82f2397e8e00b612375688c373b"
-title = "K"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 112
-id = "acorn-lib-0112"
-file = "acorn-library/DSKA0112.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "a662b014e3828467397e7069eef3e0f0e464d24e1ec9ecfe0d8678cff7642ebe"
-title = "COSMIC"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 113
-id = "acorn-lib-0113"
-file = "acorn-library/DSKA0113.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "4cbca69c837603260eac671abd6e8d2ce1b9c1c2db17b3c97f13f3634009f488"
-title = "COSINS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 114
-id = "acorn-lib-0114"
-file = "acorn-library/DSKA0114.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "92c7904fef24ef44d9768a6aae3212a318fb512c047c69a07108104cf3cfce61"
-title = "COSMOS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 115
-id = "acorn-lib-0115"
-file = "acorn-library/DSKA0115.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "37c3e97657cb3875ff639bdc3e43eaea7965417140b55f0b768c12a59f7aae2a"
-title = "CRAWLER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 116
-id = "acorn-lib-0116"
-file = "acorn-library/DSKA0116.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "1fcd5e4344f10368d71989f180cde4128669f5186a6427a88c4de842daa09811"
-title = "CRAZY"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 117
-id = "acorn-lib-0117"
-file = "acorn-library/DSKA0117.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c5d8a3d22d5696b9dfe0dc4f027e3e41ed39c7f4bfa7f63ca50914663774f82d"
-title = "CAVES"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 118
-id = "acorn-lib-0118"
-file = "acorn-library/DSKA0118.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "d01a57e77c72798b45bd24bc685e3b0b57e61946390971b87e48edc801625086"
-title = "CLOWNS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 119
-id = "acorn-lib-0119"
-file = "acorn-library/DSKA0119.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "e93ee56fe0f108396fc660e939e669d829c12d09c9caa022880d6cfed6b12c2d"
-title = "CAPERS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 120
-id = "acorn-lib-0120"
-file = "acorn-library/DSKA0120.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "bf45c653fb0f9c0c9ee6542501db391f6fb48fc117505c1e8ce34072e7d83c5d"
-title = "CUBINST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 121
-id = "acorn-lib-0121"
-file = "acorn-library/DSKA0121.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "27f2a557ff024b3b9502395379f17857f2824464430370453eda72a85855fbcc"
-title = "CUBERT"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 122
-id = "acorn-lib-0122"
-file = "acorn-library/DSKA0122.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "eede91884ee25b702d0c3d623ad19583baa3aae955970ca667433a0dec0dded5"
-title = "CYBOT"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 123
-id = "acorn-lib-0123"
-file = "acorn-library/DSKA0123.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "b4082b21505fa68363ebc896cacf9d7ec6ab0ce7b1d109fa267c5c64ed76345e"
-title = "CYLOAD"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 124
-id = "acorn-lib-0124"
-file = "acorn-library/DSKA0124.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "893bbb9cbd34b43553678154a2735ce25de9b65a5c8e1c81724dba961229a23c"
-title = "DAMINST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 125
-id = "acorn-lib-0125"
-file = "acorn-library/DSKA0125.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "05482d8adf5b4c9aa2266064332d5147b6bec1ddc6598e308467a26798443a24"
-title = "DAMBUST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 126
-id = "acorn-lib-0126"
-file = "acorn-library/DSKA0126.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "e2b8b96d5e25215adb6d58a2b847a5a43bf49a49aa21f415f207dd29035c9e70"
-title = "LOADER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 127
-id = "acorn-lib-0127"
-file = "acorn-library/DSKA0127.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "84ced1dc226c0c54d6201efcde9d79f50814f5100ee483d074c0024a82d495d5"
-title = "DATING"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 128
-id = "acorn-lib-0128"
-file = "acorn-library/DSKA0128.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "a6264c1010caf6920c5dbb9889a683a6a25e8f877081a5364b97f49141108f89"
-title = "DEATH"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 129
-id = "acorn-lib-0129"
-file = "acorn-library/DSKA0129.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "e7d9acf12d30d34917f5d148195623f6997aec2176a9da23d886d486a73fb3cb"
-title = "DEATHSHEAD"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 130
-id = "acorn-lib-0130"
-file = "acorn-library/DSKA0130.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "6548acae212475671e8b026ccc8a7597c4419ec827f54c439d419762d6541d1d"
-title = "DEATHST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 131
-id = "acorn-lib-0131"
-file = "acorn-library/DSKA0131.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "5874dfa6d3cc8f41e80331be645e38a021bf72447639680622a9fe472ff9311c"
-title = "DEFEND"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 132
-id = "acorn-lib-0132"
-file = "acorn-library/DSKA0132.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "fc2073715a4aeee26b6c0fd1a5ca3a39f19a5e1fe8ba03a404a581d4de3627ff"
-title = "DEFEND"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 133
-id = "acorn-lib-0133"
-file = "acorn-library/DSKA0133.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3fa9fbed14cdedab3ebd3d2afc09cc3edaf3a355f86fe0c4236a3c7557a47ca0"
-title = "DEFENDR"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 134
-id = "acorn-lib-0134"
-file = "acorn-library/DSKA0134.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "97f9266b1fb39a6bf325f22e0ef1e8a2c5c8f434e4ae5c1c248ac2cc185735d6"
-title = "DEMOLIS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 135
-id = "acorn-lib-0135"
-file = "acorn-library/DSKA0135.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "51ac44792376d3dd8094f46cffdb4e658eef5cb6a8f5bcb1743f12646bc928a1"
-title = "DIAM-I"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 136
-id = "acorn-lib-0136"
-file = "acorn-library/DSKA0136.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "2180777c7ce1be2bfa7fb0736ab68d64958368743d4dae4073f5cbb137d2194c"
-title = "Doctor Who"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 137
-id = "acorn-lib-0137"
-file = "acorn-library/DSKA0137.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "b829ca0b4678488eff868230eedb2268727633029f52a878489f3b0c9d7f6992"
-title = "DODGEM"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 138
-id = "acorn-lib-0138"
-file = "acorn-library/DSKA0138.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "78b942c9fac74c8a472cc63379570cb28577061a4b239365ca1520e7b08f11c6"
-title = "DODGEMS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 139
-id = "acorn-lib-0139"
-file = "acorn-library/DSKA0139.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "dbe0a6cd4090e06426eb6be5eadc58a3ff3b7cc8c06a8517883bd72dcfb27c03"
-title = "DODGEMS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 140
-id = "acorn-lib-0140"
-file = "acorn-library/DSKA0140.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "fd731001afc1d0406d78a32ab7f8bd9220a87ec08d34b230dfc3bae121438238"
-title = "DODGEMS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 141
-id = "acorn-lib-0141"
-file = "acorn-library/DSKA0141.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "f1d603ef795fac994c4b57bd92ec527b7933d0ecfd5a9c362b8b7c7cddd95f79"
-title = "DODGEMS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 142
-id = "acorn-lib-0142"
-file = "acorn-library/DSKA0142.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "7f59413c7ada36b87e0b2a9ed12d7136e9ba6bee6310562d86a42069eaff6416"
-title = "DBLPHANTOM"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 143
-id = "acorn-lib-0143"
-file = "acorn-library/DSKA0143.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "b6dc9d8d5cdef49ab2f9e29f2277aca4f80612af111e8d756271e8c031b91675"
-title = "DRIVE-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 144
-id = "acorn-lib-0144"
-file = "acorn-library/DSKA0144.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ff11e99f42983d5ea396e43a626d427418f35f82c455ac6f35468d71b8b0cdcf"
-title = "DUCK1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 145
-id = "acorn-lib-0145"
-file = "acorn-library/DSKA0145.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "eee11a9c1174b8d134623dd7b74ab5c529996b38b8084f63e4a8d38762d085bb"
-title = "DUCK1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 146
-id = "acorn-lib-0146"
-file = "acorn-library/DSKA0146.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c3e76adaf57dfb77821d410305937a1fb9c9175f8cea46cb8c26491d04fef4cb"
-title = "DUEL"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 147
-id = "acorn-lib-0147"
-file = "acorn-library/DSKA0147.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "38d313d9979cecf08ce509ec720a8448257adc612def8822890e09cf33196702"
-title = "E_INST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 148
-id = "acorn-lib-0148"
-file = "acorn-library/DSKA0148.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "32bc08bdfd16df71fa0163e26e35bcbd2c30defceeba862278e7ad95c9c48fd3"
-title = "EMPIRE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 149
-id = "acorn-lib-0149"
-file = "acorn-library/DSKA0149.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "9494c09decee31a33cdc60a6f8038b4e1459d0ba780de105c8bdbc00aa864e63"
-title = "E-BOTS GU"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 150
-id = "acorn-lib-0150"
-file = "acorn-library/DSKA0150.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c5369577be73606cd4b1bd7fdadfdd35fee9ab789cab01a8cfe665b052750dea"
-title = "ELEMENT"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 151
-id = "acorn-lib-0151"
-file = "acorn-library/DSKA0151.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3a6fa64861d6a5be5a55b77d6a5ea0c5c175172066d9236e9969497c40d02c9c"
-title = "ELITE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 152
-id = "acorn-lib-0152"
-file = "acorn-library/DSKA0152.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "65be0b734ecbd9e6a7a4f31c727e7273d6a14e67b78804642c610621552695a1"
-title = "ELT"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 153
-id = "acorn-lib-0153"
-file = "acorn-library/DSKA0153.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "4bd670655d3a204fbbdc67d1398af57c056e5a144ec8b52181b3318e78d0dd2e"
-title = "ENIGMA"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 154
-id = "acorn-lib-0154"
-file = "acorn-library/DSKA0154.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "feb44190d46d3dd25f7222af6352cee91dbeb5c082239500c2cd5e12e4a88cae"
-title = "EVIL"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 155
-id = "acorn-lib-0155"
-file = "acorn-library/DSKA0155.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "1240a2acabe8d5e416c9fd2992a818e915648d70f55f6a9691e2f0ab1a298243"
-title = "EDDIE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 156
-id = "acorn-lib-0156"
-file = "acorn-library/DSKA0156.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "fdf94cb13b8439b79afe12c06c9f275c28a68d9fe9080598c8d8b1b598d72d63"
-title = "F-LOAD"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 157
-id = "acorn-lib-0157"
-file = "acorn-library/DSKA0157.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "54e78c1774a6153ebecf4bd712c01276db2ff500949b6fb38396ab48c3bc3b81"
-title = "FACT-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 158
-id = "acorn-lib-0158"
-file = "acorn-library/DSKA0158.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "0e6c4f0c77bafb96bb9d9cc13f1a572b9368c66bf35d9f3dc1ae4711613d1d7c"
-title = "FIGHTER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 159
-id = "acorn-lib-0159"
-file = "acorn-library/DSKA0159.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "195a29ef3210bdd6dde978276ae55d292418fde3f6f9c6225a907b8e6f4f543d"
-title = "FTL"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 160
-id = "acorn-lib-0160"
-file = "acorn-library/DSKA0160.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "6c19d65a1e1ecf756527cbc634d23a04ef422d7e06004dee12ee14d5dbab47b4"
-title = "FISHING"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 161
-id = "acorn-lib-0161"
-file = "acorn-library/DSKA0161.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "bfba0e7e0f00c86b00bd7215a344ce97ef135a6f4bd48bc5831ad69bb981a55b"
-title = "FLIGHT1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 162
-id = "acorn-lib-0162"
-file = "acorn-library/DSKA0162.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "7848cc73f9dd793d1a21668580a39d3b575dc2a5b9fc0f0baa740958f00b62fb"
-title = "FORMULA"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 163
-id = "acorn-lib-0163"
-file = "acorn-library/DSKA0163.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ef4340ddb22a327d682db837a093831c6141add4171b0a75c6b033841d9d1582"
-title = "FORTRES"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 164
-id = "acorn-lib-0164"
-file = "acorn-library/DSKA0164.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "245d0066dcc76e053fa53e9920389d81c17d9f2a02a85662112aeee2ad0cdd18"
-title = "FRAK-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 165
-id = "acorn-lib-0165"
-file = "acorn-library/DSKA0165.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3e08e60bc370866ef4a4c2218827ba4f2c29382a330875a02d24ad7cd21fe9d5"
-title = "FRAK!"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 166
-id = "acorn-lib-0166"
-file = "acorn-library/DSKA0166.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "7f3752ed72d838b0a231486ed180b847226404d8c8f960af34b27c797ac5eb97"
-title = "LOADER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 167
-id = "acorn-lib-0167"
-file = "acorn-library/DSKA0167.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "439b981ccd611e901ceb5098a39eef190eb092f63edb9feaa36c8a10e6590c7c"
-title = "FROGGER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 168
-id = "acorn-lib-0168"
-file = "acorn-library/DSKA0168.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "751a141b7bc0b7ae4c59e29b018750edbe7217d94795c9a080bb5cbccf1a9260"
-title = "FROGGER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 169
-id = "acorn-lib-0169"
-file = "acorn-library/DSKA0169.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "5aa3555245d28cb827ab093aa527d34e5f31f541e0cabde6a1624e29cc12a92f"
-title = "FROGGER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 170
-id = "acorn-lib-0170"
-file = "acorn-library/DSKA0170.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "517278c34f78653ceb8070b77df9f3d798bba072347075f5461f5e3c28fb889d"
-title = "FROGGY"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 171
-id = "acorn-lib-0171"
-file = "acorn-library/DSKA0171.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "252d376910cf67d281c5ee8221e4a01522a76606fc722f2fb8145cf0f333a776"
-title = "FROGGY"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 172
-id = "acorn-lib-0172"
-file = "acorn-library/DSKA0172.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "6ee923050231839650995dba21ed19ba48c53d39f56443cf536c42c669bd9a17"
-title = "LOADER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 173
-id = "acorn-lib-0173"
-file = "acorn-library/DSKA0173.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "fa0a863fa1f3d141d865814c4342ea85c7c6ed2d0860c76e611d751de2994301"
-title = "K"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 174
-id = "acorn-lib-0174"
-file = "acorn-library/DSKA0174.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "fdbc7bc9a04b984ddad79682842a12165fd03149dd806181e4987038cc98c195"
-title = "GALINST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 175
-id = "acorn-lib-0175"
-file = "acorn-library/DSKA0175.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "bcba52ed7d8d760dcc71fae8b2bfdee9c80f4b970a74cfb832794355dbe7c432"
-title = "GALA2IN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 176
-id = "acorn-lib-0176"
-file = "acorn-library/DSKA0176.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c6fb9d135ba0c677e728d9c058034d282c2b3e9ef90143a0d975abf07d3b7328"
-title = "GALAXIA"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 177
-id = "acorn-lib-0177"
-file = "acorn-library/DSKA0177.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "bc9d9fd948d36e894d600fea6d802ba0cfa79ac35f388b67504aae484b082d82"
-title = "RAIDIN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 178
-id = "acorn-lib-0178"
-file = "acorn-library/DSKA0178.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c9a2883bd8ea070aa6e310ab263ceb791b1535a6e5767d3d4f70cc485bd864a8"
-title = "GALAXY"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 179
-id = "acorn-lib-0179"
-file = "acorn-library/DSKA0179.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "9b3f7e1e3b3ae7b2653c9eb232ce2af3ecee808c5bccca307900f8ca23bc8e27"
-title = "GHOST-I"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 180
-id = "acorn-lib-0180"
-file = "acorn-library/DSKA0180.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "5f939b242452a5dfca4cb38fab2f723677c1dca8fd0fc155f2976c017b85c47d"
-title = "GHOULDR"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 181
-id = "acorn-lib-0181"
-file = "acorn-library/DSKA0181.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c3480dab2d229e50717458d45add5141645d4454b6dfc969ba4fde7d1289be67"
-title = "GHOULS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 182
-id = "acorn-lib-0182"
-file = "acorn-library/DSKA0182.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c0151206b84ac467fe1407abe32bd9c35231f57cc2c2281a86878bcd7edf71b9"
-title = "GLADIAT"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 183
-id = "acorn-lib-0183"
-file = "acorn-library/DSKA0183.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "0e17dd7e01f10f772bbf9741ad892fce7dbd89520b9120e50bf7cc5594bcc63b"
-title = "GLDRPLT"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 184
-id = "acorn-lib-0184"
-file = "acorn-library/DSKA0184.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3004091a963a079b77f5846f29893b0dc590ccbbd5e98adc696277277cc07d26"
-title = "FIGURIN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 185
-id = "acorn-lib-0185"
-file = "acorn-library/DSKA0185.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c99b534c3b8886bdbf041ac898640f47c1196c4d120a2f4bbb9a63eafe0461d7"
-title = "GOLF"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 186
-id = "acorn-lib-0186"
-file = "acorn-library/DSKA0186.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "be32c49a8661eb11ae67c62a9ab5c778395294920c55f42962b2dd7f1fd96097"
-title = "GOLF"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 187
-id = "acorn-lib-0187"
-file = "acorn-library/DSKA0187.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3144e658ef374f32a25ae1f3a58f304236afb09e6d692b79cb16c40ab7680d99"
-title = "GOLF"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 188
-id = "acorn-lib-0188"
-file = "acorn-library/DSKA0188.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ad77b5bf5bab10514429759df195cbc0bf7095740dcbdbc7be6c9f2f680fb965"
-title = "GOLF-I"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 189
-id = "acorn-lib-0189"
-file = "acorn-library/DSKA0189.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "bc8108fc8a02cbe6d8410c4a796d8f859b51e5146a1afc5715469e14d48416e8"
-title = "GOLF"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 190
-id = "acorn-lib-0190"
-file = "acorn-library/DSKA0190.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "0d6db8bef8c260c73e441e04a367c8b479a16226d873db414cc9edc6b07cc2b4"
-title = "GOLF-IN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 191
-id = "acorn-lib-0191"
-file = "acorn-library/DSKA0191.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "25f3dbfb23e3171f0bc2fd982b864fe88db28105edcfeca62360afcb1fc75d08"
-title = "GOLF-IN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 192
-id = "acorn-lib-0192"
-file = "acorn-library/DSKA0192.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "e23108bc76a1b649c33477b515e0cfa50b99ad3122d902455f13a2db150bfa9b"
-title = "GOLF-IN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 193
-id = "acorn-lib-0193"
-file = "acorn-library/DSKA0193.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3914eaf30ae57682c8954129bbd9f1613d41b99f1849e7041c0813374597fa31"
-title = "GRANDPR"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 194
-id = "acorn-lib-0194"
-file = "acorn-library/DSKA0194.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ccc6aa977b769a4d47e6b180d03fe8554616c22f4aee078a7b8d67fd23dd4e49"
-title = "GRANDPR"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 195
-id = "acorn-lib-0195"
-file = "acorn-library/DSKA0195.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "339bd02e19868d6d86157a0b96b7ba6d21872ad9dd432d02f046c685461205fd"
-title = "GRAND-I"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 196
-id = "acorn-lib-0196"
-file = "acorn-library/DSKA0196.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "402b4625046332fc5b90b73e8dafc08202e0522b0127cd19d6c747abf4677499"
-title = "GB-INST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 197
-id = "acorn-lib-0197"
-file = "acorn-library/DSKA0197.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "0dc53dcedc1fc40c1e1ab0cef94400a3528ab61d393f3dbb1d78dddc0062ac62"
-title = "GUARD"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 198
-id = "acorn-lib-0198"
-file = "acorn-library/DSKA0198.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "6308c6adee65d9213bcb843b0642890314429c2788cdb37e5d997d71fb902e86"
-title = "HACKER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 199
-id = "acorn-lib-0199"
-file = "acorn-library/DSKA0199.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "bffa4ef977ed8d64136a321e646574cbfbca0853bd1dd78a18e5f1c140a7d90e"
-title = "HARRY"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 200
-id = "acorn-lib-0200"
-file = "acorn-library/DSKA0200.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "b3a81ee4506e61bd1e143e1b2eb53f496aebdcc0792149de7db3b92ece64f276"
-title = "HELI"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 201
-id = "acorn-lib-0201"
-file = "acorn-library/DSKA0201.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "9fb582ecff991798215d11a5af861652d7e0c1551ebcea1225445ce9fbe68641"
-title = "HELICOP"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 202
-id = "acorn-lib-0202"
-file = "acorn-library/DSKA0202.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "5c79abfbf4832add9d6e5b8d14cc7aa9e5a9f0348c40c6ad8e8417b5a877a61a"
-title = "LOADER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 203
-id = "acorn-lib-0203"
-file = "acorn-library/DSKA0203.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "69030431f270ad635ff77e75ac9792095aa40b8a97645b8259a70bad58dfcbd6"
-title = "HIPP1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 204
-id = "acorn-lib-0204"
-file = "acorn-library/DSKA0204.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "1143fa50adc66132737aed2abeeb46c880c04052da7f3072cf1cd39f94010a91"
-title = "HOBGOBL"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 205
-id = "acorn-lib-0205"
-file = "acorn-library/DSKA0205.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ba5e00042f61475f0b9fe9a89fb4cac1b1381a1e1b9f7fdb252508f3f192f908"
-title = "HOLED"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 206
-id = "acorn-lib-0206"
-file = "acorn-library/DSKA0206.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "1065b9e5d30488dd184e4496aecee01f2e552c19d192231d98b3f71e821ecb80"
-title = "HOLED"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 207
-id = "acorn-lib-0207"
-file = "acorn-library/DSKA0207.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "e0905fd4b225c944b5a33dcd2af036b6fa17b85339762260effe6c1bc84508ab"
-title = "HOPP"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 208
-id = "acorn-lib-0208"
-file = "acorn-library/DSKA0208.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "4881cd86a695369dd4e3d9848e7e1e248d46ebd7ec81ec1aa04624377537a2fa"
-title = "HUMPHRY"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 209
-id = "acorn-lib-0209"
-file = "acorn-library/DSKA0209.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "91a042fba7ead5c01f4715f95c7415d8699391e557bc8c63b07e985eb6ea10de"
-title = "HUNCHBA"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 210
-id = "acorn-lib-0210"
-file = "acorn-library/DSKA0210.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "8ccbe885eedb58d4e003ac3e6f2058a9f7c0ed74f3cff981fe0b562f762632fc"
-title = "HUNCH-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 211
-id = "acorn-lib-0211"
-file = "acorn-library/DSKA0211.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c7653e15743043a2912c872096649a9fb09733f949cc9f95546bebefc941faeb"
-title = "HUNCHY"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 212
-id = "acorn-lib-0212"
-file = "acorn-library/DSKA0212.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "8858eefedd55c9328d0cd5f2ba5436c9af124228507ae6cfc564064e94c8e95c"
-title = "HUNCHY1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 213
-id = "acorn-lib-0213"
-file = "acorn-library/DSKA0213.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "d2b0a7d764934f2542e4fb8dc1b903dd9b5299a7dcf830e8bfc4c84f026970fc"
-title = "HUNKY-I"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 214
-id = "acorn-lib-0214"
-file = "acorn-library/DSKA0214.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "b4fb30001e2545c0d4f576cdca5a20c7877885598992f1b38f787a6886ec5729"
-title = "I_DO"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 215
-id = "acorn-lib-0215"
-file = "acorn-library/DSKA0215.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "4b0a791b05790087c0825808866c65732148f33d395a8c1ecc0d0a847b8f01c0"
-title = "RUNNER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 216
-id = "acorn-lib-0216"
-file = "acorn-library/DSKA0216.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "dcd6c553f50664998f4f67f5d43b5c20a1392a04ec6a63bfe644dfbc2632e8a1"
-title = "IMOGEN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 217
-id = "acorn-lib-0217"
-file = "acorn-library/DSKA0217.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c007317c2f4a890135dfb2e25302d5acbaa0cc993ada6c52cbf713e2315c8df0"
-title = "INDY500"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 218
-id = "acorn-lib-0218"
-file = "acorn-library/DSKA0218.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "0eb8b0aa2f95876a0822b23599e71c642f689dc2d213334be57addc4a3af39a1"
-title = "INV-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 219
-id = "acorn-lib-0219"
-file = "acorn-library/DSKA0219.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "f717942008a1d600193d1ff1bdf7319cdea3c78e97bb49e8c5ecbf8fda844ca0"
-title = "INV-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 220
-id = "acorn-lib-0220"
-file = "acorn-library/DSKA0220.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "a11f5d75478623dc997007a7c29e5689af83b33d3eb4311121a7bad646be1a5a"
-title = "INVADER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 221
-id = "acorn-lib-0221"
-file = "acorn-library/DSKA0221.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "19ea1d1032f43410a3f2daafaa965d8cb4b1964d4c05d6d63b5c0a0cb76f80b0"
-title = "INVADE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 222
-id = "acorn-lib-0222"
-file = "acorn-library/DSKA0222.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "82d281fe4c003e463bc107957c5f673dbcd9301ea14906da146c6fe3533e3ab9"
-title = "01"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 223
-id = "acorn-lib-0223"
-file = "acorn-library/DSKA0223.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "d048a74e18ab3696288156cbcf7c1ccc9a3bffedbd473b82047baa0c434f69cc"
-title = "INVADER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 224
-id = "acorn-lib-0224"
-file = "acorn-library/DSKA0224.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "45be1be35a9df5214edd83da7d0f188ac7202285fd9d1d68f548c51d8ee115f9"
-title = "INVADER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 225
-id = "acorn-lib-0225"
-file = "acorn-library/DSKA0225.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "232d5e25f294f29667866494f0ca7deb2fc4a15cd535fddf6a9918d6b51049b6"
-title = "INVASIO"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 226
-id = "acorn-lib-0226"
-file = "acorn-library/DSKA0226.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "308ea05d135381d569d404974e65c1d67b0b6f094696637ccf4073a663da808e"
-title = "JAMBUT"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 227
-id = "acorn-lib-0227"
-file = "acorn-library/DSKA0227.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c7afcc7bc397acff8f725a45650b6482617b3accb7cdebc9a26a8f3093183402"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 228
-id = "acorn-lib-0228"
-file = "acorn-library/DSKA0228.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "2d28a491901f4e17bbf0fa001c69577c85a72be4bc83e2239bc17083e8619aa6"
-title = "BLADE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 229
-id = "acorn-lib-0229"
-file = "acorn-library/DSKA0229.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3f5e52666918746005e0d83638e78d2853b22dc86a8ac4414b2be1e49ececb73"
-title = "GAME"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 230
-id = "acorn-lib-0230"
-file = "acorn-library/DSKA0230.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ba36497edc1dae37f2e9f6fd19bcdc798655ff5328e9aac4fb4c9dd00de50393"
-title = "JOUST-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 231
-id = "acorn-lib-0231"
-file = "acorn-library/DSKA0231.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "2fbe9507b6ffd8b042fbf259c62c060c829ce733503f81185ad6a9fe6e60b339"
-title = "JUMP1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 232
-id = "acorn-lib-0232"
-file = "acorn-library/DSKA0232.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "dfe906f197f27f0d30a2941c6ea5068baa105145648058e67ea9534d008d848a"
-title = "JOURNEY"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 233
-id = "acorn-lib-0233"
-file = "acorn-library/DSKA0233.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "cc435dfaa50e8838f4698238bf91872138b8ce8bb5b64153f012096eea7bf375"
-title = "KARATE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 234
-id = "acorn-lib-0234"
-file = "acorn-library/DSKA0234.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c04ddb8e673708cb95add2862f90c007dc4b1c4cdf312c4513beac19353ae9dc"
-title = "KGOR"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 235
-id = "acorn-lib-0235"
-file = "acorn-library/DSKA0235.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "caf9e07e985face04b53b23dfcd716331b727a0e625356082ab1a3eb21f69ed7"
-title = "KILL-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 236
-id = "acorn-lib-0236"
-file = "acorn-library/DSKA0236.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "9f1f831fbd6a74d59d5df4818bce7e4dee0136ebd94d95408b55e9147004c101"
-title = "KYOP"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 237
-id = "acorn-lib-0237"
-file = "acorn-library/DSKA0237.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "6438247afaf6f950b5dd39f5b1d035c3f923a6fb24d57af19b6255ed59d271dd"
-title = "PSI-Q"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 238
-id = "acorn-lib-0238"
-file = "acorn-library/DSKA0238.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "8133e86bc18421d4d65261038e30bd4f2f1ea1b90bfb0a063a16a0c51d61b192"
-title = "KRYPTOG"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 239
-id = "acorn-lib-0239"
-file = "acorn-library/DSKA0239.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "43d5ebe710570bdf050fdfa29622ef619fd821956911198e040a35af656c3dd4"
-title = "LANDER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 240
-id = "acorn-lib-0240"
-file = "acorn-library/DSKA0240.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "47c806cd88ab74ac351aba26f321362b5c64097480527d0734ce440edb53654a"
-title = "LASER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 241
-id = "acorn-lib-0241"
-file = "acorn-library/DSKA0241.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "2be3a2cac92ff5696fd75d5f4f8dd526b930bb7fc3f2fa3f935b6f995dff3ffa"
-title = "LASER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 242
-id = "acorn-lib-0242"
-file = "acorn-library/DSKA0242.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "5fb885beffe5eebc5f45da0e8d3826d6cf526ba8be9c476868873d84088cc417"
-title = "L-NJA1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 243
-id = "acorn-lib-0243"
-file = "acorn-library/DSKA0243.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "2a6197bc21d08efd0f01cfcb6072a16926eb47ab31e351cde6cc2c6e82db092b"
-title = "FROG1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 244
-id = "acorn-lib-0244"
-file = "acorn-library/DSKA0244.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "6893510004608ca5d90e58cd2708cec547f0e9c294a987c97e8a25ea0e186f43"
-title = "LEDGE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 245
-id = "acorn-lib-0245"
-file = "acorn-library/DSKA0245.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "5d5ab494d910459a0494c16edbad79d1bd191bca3a968dc6319a84a11dcd51a0"
-title = "L-T-K"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 246
-id = "acorn-lib-0246"
-file = "acorn-library/DSKA0246.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "0cf21547fe32e7768fec42b2e8c84f7c91389c97be5baf768b3c68351e7f1690"
-title = "LIFTER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 247
-id = "acorn-lib-0247"
-file = "acorn-library/DSKA0247.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "287753236ea6c28f3893565254399620920e6441eae3747bdc75e1dff8e142a0"
-title = "LODERUN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 248
-id = "acorn-lib-0248"
-file = "acorn-library/DSKA0248.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "36cbb8e6d7333faa54c89f84403545d38d9e65ef5ad4097d2c7995d61198acb2"
-title = "INVADE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 249
-id = "acorn-lib-0249"
-file = "acorn-library/DSKA0249.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c6ba2549169f02a6494ab6a0017c4683503b093d4ba6ee6c8a490923a7648216"
-title = "JETMAN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 250
-id = "acorn-lib-0250"
-file = "acorn-library/DSKA0250.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "58242e51968b0dc0b2b7eb921cdfec9e664af437a5b49df04d514d9463581c8a"
-title = "LUNAR"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 251
-id = "acorn-lib-0251"
-file = "acorn-library/DSKA0251.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "b9e86f6e83596779816f1bf8dd0cb82993281853c021d663f7a75c4339b13e35"
-title = "LUNAR"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 252
-id = "acorn-lib-0252"
-file = "acorn-library/DSKA0252.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "893aa9c3725a939cac84ff452c76973bef9deaac69b7c695439ebcdae4204d6a"
-title = "LUNAR"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 253
-id = "acorn-lib-0253"
-file = "acorn-library/DSKA0253.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "76a44e5c9e521fcd7ee0f5edb4311ab74e7e77ed2f6176d9b9ac9d975d8e00fb"
-title = "MUSHROO"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 254
-id = "acorn-lib-0254"
-file = "acorn-library/DSKA0254.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ecf1b432e69929837833d1e114f7cf2b520722b60d5a7c366e53309816d2a63a"
-title = "MANIC"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 255
-id = "acorn-lib-0255"
-file = "acorn-library/DSKA0255.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c095ab695c430853d123e55a6daca0b52d1daa68298e8f88d149e0b86044e3e3"
-title = "MANIC"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 256
-id = "acorn-lib-0256"
-file = "acorn-library/DSKA0256.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "2e568aeb93aec806ead7462d9626d9b614a19fa0adf6735faa4521ccb3efb9a6"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 257
-id = "acorn-lib-0257"
-file = "acorn-library/DSKA0257.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "6ffce8747ab09cec6e1c92e7253a2cc7a0f67545f4f7db24c2be00e98c6a5726"
-title = "MARS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 258
-id = "acorn-lib-0258"
-file = "acorn-library/DSKA0258.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c4b05c6e10ff2bf7ed8a1eb83f37ec1c2dc8f14a139cfca70a34f8bf37508afc"
-title = "MARTIAN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 259
-id = "acorn-lib-0259"
-file = "acorn-library/DSKA0259.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "57b530b6b3102f48c1cea68e957bf293c979459fa492c0aa0be1663bbbfb9723"
-title = "MASTER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 260
-id = "acorn-lib-0260"
-file = "acorn-library/DSKA0260.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3a75d158501335ac735eab848b35936425741a0ea7a76b167017396828ab406f"
-title = "MAZE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 261
-id = "acorn-lib-0261"
-file = "acorn-library/DSKA0261.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c2e40807fbf5c4fd06614022f6897ea570f61674f4fbde546b42083179e3feab"
-title = "MAZE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 262
-id = "acorn-lib-0262"
-file = "acorn-library/DSKA0262.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "113848e7fd34fc66bb621f524af250f50d9d06dd3911251919cf1085a1f9ab3f"
-title = "M-FORCE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 263
-id = "acorn-lib-0263"
-file = "acorn-library/DSKA0263.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "e8f2d3d8f916186adc5c1d5321266ea21e713e729167b12ef555d9ac2fcdb0e5"
-title = "MTR-INS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 264
-id = "acorn-lib-0264"
-file = "acorn-library/DSKA0264.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "1c3a7a5bd93cd593c23c445467cd3b1bffb005eb0bd23434a2097c7101d9da1d"
-title = "METEOR"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 265
-id = "acorn-lib-0265"
-file = "acorn-library/DSKA0265.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "2a932497fb24f8363c6b7ca3e909b16bc366e8d909b4cde3f53a52d21d84f262"
-title = "MIDINST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 266
-id = "acorn-lib-0266"
-file = "acorn-library/DSKA0266.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3329273c84570fbb94882f8ad97428b85407f3dc5c96c58461ea9b6215ea3e3a"
-title = "MINER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 267
-id = "acorn-lib-0267"
-file = "acorn-library/DSKA0267.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "57efe2eb6ac7151eeb6b1bdeebec315fa903e20b9f532c0b8c160d425e2362ce"
-title = "MISBASE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 268
-id = "acorn-lib-0268"
-file = "acorn-library/DSKA0268.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "03c341efb21f09d1fd72e12f532b72d9f4e50d01c47b882f44f693fb5ae8463f"
-title = "MISSILE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 269
-id = "acorn-lib-0269"
-file = "acorn-library/DSKA0269.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "f75516253fd299f00b8f6603c03136888420a56ada8c34ec5e9476d2d00bb030"
-title = "MISSILE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 270
-id = "acorn-lib-0270"
-file = "acorn-library/DSKA0270.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "e34f82516dd9ff0cacd424e8e5aed4e3712f434fdb936716f2905213b83bf0eb"
-title = "MISS-I"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 271
-id = "acorn-lib-0271"
-file = "acorn-library/DSKA0271.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "1e07cb6f5b520e194937f219b170ef53b5089c18e08fec977ad55f9448f0ac4f"
-title = "MISSIL"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 272
-id = "acorn-lib-0272"
-file = "acorn-library/DSKA0272.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c9de922573b07373c67810db339f375bd2f5cb0175432d4ed4a1be2325717b94"
-title = "MISSILE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 273
-id = "acorn-lib-0273"
-file = "acorn-library/DSKA0273.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "43d58e7e1648a8c2995cde4e90cfb34669c4117890932dfb82a062a6279d997b"
-title = "MISSILE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 274
-id = "acorn-lib-0274"
-file = "acorn-library/DSKA0274.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "dd5fda596dd0c526c86adf758f740fd9019f995483b68bd0ae39609ed3800037"
-title = "MISSILE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 275
-id = "acorn-lib-0275"
-file = "acorn-library/DSKA0275.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "f2fe49b7eeef2c7ed55f8cfba19f1306fe7fc82cf3b23c1938cc177d05cbd366"
-title = "MONSTER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 276
-id = "acorn-lib-0276"
-file = "acorn-library/DSKA0276.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "02aadef7928c78ee5e3d91bc8d3fcb1f458fbe5c3ba22b4dacac0f7485c62f1f"
-title = "MONSTER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 277
-id = "acorn-lib-0277"
-file = "acorn-library/DSKA0277.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "9020631f72b9fe957403923bf94be988069f1db67c85d57a506ecc55cc576780"
-title = "MONS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 278
-id = "acorn-lib-0278"
-file = "acorn-library/DSKA0278.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "7005895d1445eab0e20fe7e571b95009d17880e64a9ea327cf7cd289bdeb28a7"
-title = "MONSTER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 279
-id = "acorn-lib-0279"
-file = "acorn-library/DSKA0279.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "5b4420f0c3f5d5943308595f2cec64d25415af62cebc4f175d6f3f7c770a32d9"
-title = "MOONINS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 280
-id = "acorn-lib-0280"
-file = "acorn-library/DSKA0280.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "b096f838a046da6aebc1ca5ae01adba8112db366a2cbdf9cbec1f447dde73c84"
-title = "MOON"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 281
-id = "acorn-lib-0281"
-file = "acorn-library/DSKA0281.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "fb9f394c952d70cd4bf52cb030453017fbe9acc72be9a04b2cd3db823aa733e1"
-title = "MORRIS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 282
-id = "acorn-lib-0282"
-file = "acorn-library/DSKA0282.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "77c516f2249f9d3db44e1c33edf9ba6df232135b3c497af1b6bc4585c94abda0"
-title = "MUTANT"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 283
-id = "acorn-lib-0283"
-file = "acorn-library/DSKA0283.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "28c85dc764c53d835c9415b1a37731f389e2c5034dd6b79748e263cf3225be46"
-title = "MUTANT"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 284
-id = "acorn-lib-0284"
-file = "acorn-library/DSKA0284.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "4dae8136275a88d5fbb58bd13b948719744e9d5112ca4d7d0dd04bfcec931968"
-title = "MUT-INS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 285
-id = "acorn-lib-0285"
-file = "acorn-library/DSKA0285.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "72c1e6624f36dcdd9a2592e3cb993e31d948b3e5a6cadff32e2992e142a58062"
-title = "NETWORK"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 286
-id = "acorn-lib-0286"
-file = "acorn-library/DSKA0286.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "5403502738c3509274ff157179f565ef7bbc466e669e8dc190a0673dd608a1ef"
-title = "NEVRYON"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 287
-id = "acorn-lib-0287"
-file = "acorn-library/DSKA0287.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "9903574adba0e464972d7c6c751e9d8cef251b773deca358efee3840150aa82a"
-title = "NY-LOAD"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 288
-id = "acorn-lib-0288"
-file = "acorn-library/DSKA0288.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3642a3a4f55661bb7c09804b9398601b539d3e3b0dcc43d8cf85961fd5eb208e"
-title = "NIGHTMA"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 289
-id = "acorn-lib-0289"
-file = "acorn-library/DSKA0289.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "8ca505a7f63dd3390c3f51a2ebd76068b0d4e59d41de15b124837973fa12ba56"
-title = "NIGHTMA"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 290
-id = "acorn-lib-0290"
-file = "acorn-library/DSKA0290.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "7c6772d4bf0821e47702a8dcc1a6ceac72af1811fa64de2ecfffb03130fbb7f5"
-title = "P1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 291
-id = "acorn-lib-0291"
-file = "acorn-library/DSKA0291.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "257551e0b506e14a08107ee3af7ca079dc82b3f2658702fe49feba771edc3b57"
-title = "OMEGORB"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 292
-id = "acorn-lib-0292"
-file = "acorn-library/DSKA0292.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "0ca2a425d110b1ed4b6774754fc80ae7c141e923d70db2d2954ca7e7cd1da42a"
-title = "ONSLAUGHT"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 293
-id = "acorn-lib-0293"
-file = "acorn-library/DSKA0293.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "9abf7fa0092a9de4cad8b1b34f3c26f245d4cf2dc95137dec7816d37feb4b43b"
-title = "ORC"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 294
-id = "acorn-lib-0294"
-file = "acorn-library/DSKA0294.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "db03e495cc7dcb1f1fe0f671c052d53fbf4c027d7245d3dbdb1cc4c1bcbe83ca"
-title = "OV-2002"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 295
-id = "acorn-lib-0295"
-file = "acorn-library/DSKA0295.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "67c85ccfd911666a8a1a673a9b12c175fdc7ca9e9311a33410403aac4831088a"
-title = "PALACE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 296
-id = "acorn-lib-0296"
-file = "acorn-library/DSKA0296.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "94b1bddb75a139b527d261f9eb40654ec750dfc81cd292e52bce828e13b7db6e"
-title = "PANDEMN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 297
-id = "acorn-lib-0297"
-file = "acorn-library/DSKA0297.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "18d7c2c8c799c007acefe7a6b069eccc1d5cb575f07c8647293e90ff41d7fe89"
-title = "PARADOX"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 298
-id = "acorn-lib-0298"
-file = "acorn-library/DSKA0298.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "8e646d28070010ca562559dcad3513c3ad605e735969804e54119fa6826c6136"
-title = "PARA"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 299
-id = "acorn-lib-0299"
-file = "acorn-library/DSKA0299.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "bd600a86fe5c5cf3cc379f70372dded3360ab05d00ab0a7691e58040ee9dfc32"
-title = "PEGLEG"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 300
-id = "acorn-lib-0300"
-file = "acorn-library/DSKA0300.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "b314f83d00e3d325107f8ae193bf8dfdc4dd0e8f7204c879568d8ccfb3830e1e"
-title = "PHANTOM"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 301
-id = "acorn-lib-0301"
-file = "acorn-library/DSKA0301.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "38a4a500c5bc709c2399e14034b73091e0158f08fcdc9d000ed8e7f49a4476a1"
-title = "PHOINST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 302
-id = "acorn-lib-0302"
-file = "acorn-library/DSKA0302.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "afe1e2ec52211d3c1f3e5274d7d808532ac74fb7b59aa327b9e0a0382bf9f72a"
-title = "PINLOAD"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 303
-id = "acorn-lib-0303"
-file = "acorn-library/DSKA0303.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "f223404a6cdf4bf9f36345e43b8ba96e475572f5d8e490f4a1c45fb863183786"
-title = "PLANE-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 304
-id = "acorn-lib-0304"
-file = "acorn-library/DSKA0304.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "a8641bd05e7b4b3b32ba1f2a09f407c8a744e616f8474e45ea9cefd4f3596172"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 305
-id = "acorn-lib-0305"
-file = "acorn-library/DSKA0305.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "a81234d9b1033869a77958c55acc1e770b1a111270e02684ea5c74d79372fca7"
-title = "PLAN-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 306
-id = "acorn-lib-0306"
-file = "acorn-library/DSKA0306.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "233e1db055274baeccac7ca27d6b541eef05b8f60efd82e3d6b6557e324cb271"
-title = "PLANET"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 307
-id = "acorn-lib-0307"
-file = "acorn-library/DSKA0307.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "59e21a6d2cc0a419974d26f36a194f596ea389f0c5a9484e51ad6855f0ba64e5"
-title = "POLEPOS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 308
-id = "acorn-lib-0308"
-file = "acorn-library/DSKA0308.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c0ae286c7ab2a827d63856fded8471918d18119087514e34d4070d1409b81484"
-title = "POWER-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 309
-id = "acorn-lib-0309"
-file = "acorn-library/DSKA0309.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "b275d541414612a2b3c78473254521b32a560d7f513b367560049c4384180ff6"
-title = "POWERBO"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 310
-id = "acorn-lib-0310"
-file = "acorn-library/DSKA0310.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "d3edca5cbed6567867578d9bb52d3d14991ad2413879f00af011f7d3fc4314bb"
-title = "POP BEEB"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 311
-id = "acorn-lib-0311"
-file = "acorn-library/DSKA0311.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "e96c2202f3abb1ac674c489aa00e04207c2e846ff5c9a18e807c4f3383063bfb"
-title = "PRISON"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 312
-id = "acorn-lib-0312"
-file = "acorn-library/DSKA0312.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "24d8bc03fe2092856a4082903c7d37de39f01b5c64c2873a8c0cc4a592d2d7b9"
-title = "LOADER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 313
-id = "acorn-lib-0313"
-file = "acorn-library/DSKA0313.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "708a01b6b8de2a68fde9b51acf6f04e6255f7fdb72075c5058e94dec76947a8f"
-title = "PSYCAST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 314
-id = "acorn-lib-0314"
-file = "acorn-library/DSKA0314.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "14339bce09b1e3a7b100c78b9fec99f660f31c73ed6227023cf790f41e1886f0"
-title = "HEADER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 315
-id = "acorn-lib-0315"
-file = "acorn-library/DSKA0315.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "cd61a92920c99eb2a7f0824669e9c5b4b3290c2b34951365affc3ee0210a6140"
-title = "INTRO"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 316
-id = "acorn-lib-0316"
-file = "acorn-library/DSKA0316.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "cc4ab15d5325c269db56cc9bfd16cf01a284a4cc58a399ef4a9c22c312338c99"
-title = "INTRO"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 317
-id = "acorn-lib-0317"
-file = "acorn-library/DSKA0317.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "da2a343917b97d5368140664764d94773a17f5dcb4dc4f09b704df75c8a2e97d"
-title = "OK"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 318
-id = "acorn-lib-0318"
-file = "acorn-library/DSKA0318.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "a9d1d08529c7e6b1e36275dfd42bdbf9f76d640502c5ed1b76aaaf1fe6495be0"
-title = "QLINE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 319
-id = "acorn-lib-0319"
-file = "acorn-library/DSKA0319.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "962d375fa127d08b263ea631f74ef7e5da7c7b45c9a247caa0a351f3eba14c35"
-title = "QUASIMO"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 320
-id = "acorn-lib-0320"
-file = "acorn-library/DSKA0320.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "80bc1fa982ba6eaf21116b7ca705202206dde61492726e9b60a877c4354b14c9"
-title = "QUEST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 321
-id = "acorn-lib-0321"
-file = "acorn-library/DSKA0321.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "e4217d031e92bbf940f782e843baf95f1b0286f823648e3b35db63c8a34d3ae2"
-title = "RTCCrewe"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 322
-id = "acorn-lib-0322"
-file = "acorn-library/DSKA0322.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "23809c7d3a08532b07eaebae2ceb6acbbe793677bb05044fb0ba864249f9c1c4"
-title = "RTCPaddingto"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 323
-id = "acorn-lib-0323"
-file = "acorn-library/DSKA0323.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "90314b435d61561fab2c56455e0681285c7b0491f9e6bdeb90be5ac2008f20e1"
-title = "RTCPenzance"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 324
-id = "acorn-lib-0324"
-file = "acorn-library/DSKA0324.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "981beff14ef7d74cd6d7e1ed3cb2a00cfb5a0d585b110ada1303c0c67acb9b7b"
-title = "RACER-I"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 325
-id = "acorn-lib-0325"
-file = "acorn-library/DSKA0325.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "73f129d1477d522a5e81811d66ebf912e2b41ebf66a0bc3e4956754eccaff25c"
-title = "RACER-I"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 326
-id = "acorn-lib-0326"
-file = "acorn-library/DSKA0326.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "d5eeb63e04a6d8830a4237497c3997c486f6cd1274bf26197fde3e3cddee16f8"
-title = "RACMENU"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 327
-id = "acorn-lib-0327"
-file = "acorn-library/DSKA0327.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "9b29bc6c2a167aa8055f447609c3ef8eb9afde3b1bf198f5dddbdad6f0eb407c"
-title = "MOSCOW"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 328
-id = "acorn-lib-0328"
-file = "acorn-library/DSKA0328.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3d957000968e5e679ff8e9a413480573526dd631ead745858458ce1b67ecc6a8"
-title = "09"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 329
-id = "acorn-lib-0329"
-file = "acorn-library/DSKA0329.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c5b66dcd98d6703529f6f1e333c1a5829887df888742054889afb83a2a1e29c7"
-title = "RAVENSK"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 330
-id = "acorn-lib-0330"
-file = "acorn-library/DSKA0330.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "a31a32af8e26216c840418d7c1d0f02e0f0a8a48e25c854cce86b85512189e8d"
-title = "TheRealYou"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 331
-id = "acorn-lib-0331"
-file = "acorn-library/DSKA0331.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "96b75fbf01ae15444d6db77d2c105b01130d6a424e6f8f7e576a9f2520f46e1e"
-title = "RESCUE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 332
-id = "acorn-lib-0332"
-file = "acorn-library/DSKA0332.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "b30cabf156e3c2c9fbcfe2b38842de2123475a58f92d46632bf41fa49d1e3021"
-title = "4TRACKS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 333
-id = "acorn-lib-0333"
-file = "acorn-library/DSKA0333.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "93871b2da4c4405e7e85eb218ee19e56378fb18279e1f9608c6c77f18fb33977"
-title = "REVINST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 334
-id = "acorn-lib-0334"
-file = "acorn-library/DSKA0334.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "10d4883e2d8b69cd93bba55cbc3c8532afccee8f0a3174ad480df785ab3dd405"
-title = "REVINST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 335
-id = "acorn-lib-0335"
-file = "acorn-library/DSKA0335.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c0ffb97ae32f4eb5ef770beedc35e079c1fbd2ccabcc497cffd03da82c6baaa3"
-title = "RIGATT"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 336
-id = "acorn-lib-0336"
-file = "acorn-library/DSKA0336.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "6524fb9da7fcd0712c1112fd8262e3cc9f0390b627d178495e2e995ed049bcdc"
-title = "SHERWOO"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 337
-id = "acorn-lib-0337"
-file = "acorn-library/DSKA0337.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "914871e17cf81988c8d84034a143e60c9c61d5af0941fd3f4e95a41fa0b0988a"
-title = "ROBOMAN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 338
-id = "acorn-lib-0338"
-file = "acorn-library/DSKA0338.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "f6a91c975ecfa34f27ed4972ed1e0f012200a0d83bc16a8ab0a9d056480a01a1"
-title = "ROBOTRO"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 339
-id = "acorn-lib-0339"
-file = "acorn-library/DSKA0339.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "eebe00f6d1e58a9fee71f15d7113ff5e94daf02a9035306df73fa3fd66ea4273"
-title = "ROCKET"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 340
-id = "acorn-lib-0340"
-file = "acorn-library/DSKA0340.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "607e057bc22f5ecc6828257af9a92fc3140157a206fe05f141af044afbd34bed"
-title = "ROCKET"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 341
-id = "acorn-lib-0341"
-file = "acorn-library/DSKA0341.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "175af8043b635810eb2cececddf7585855b9f7c00befca77db5006c67dcb1136"
-title = "DRUID"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 342
-id = "acorn-lib-0342"
-file = "acorn-library/DSKA0342.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "7c2b992e9f31250c60b8ddf135622bd1d0f276d2890ab02a6432b0f80d77ded7"
-title = "TILES"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 343
-id = "acorn-lib-0343"
-file = "acorn-library/DSKA0343.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "978f52b3d4021e7790b8cf58d606e86526f4acb73554006f676f671214daab94"
-title = "SANTA"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 344
-id = "acorn-lib-0344"
-file = "acorn-library/DSKA0344.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ebf2263b85343d0b59302c533706d7baf8958f4a4aa5c8adb8390609e387c980"
-title = "SCRAM-I"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 345
-id = "acorn-lib-0345"
-file = "acorn-library/DSKA0345.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "e5e56ed0e5aeb27a62ffb5023631988c5a9e03ad2f478d11b4ff77b3dd547476"
-title = "SEAWOLF"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 346
-id = "acorn-lib-0346"
-file = "acorn-library/DSKA0346.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ac6caac1a6174f824b1cb56d478afbfa22c7ea5d03480309d646e0b7510e5018"
-title = "SEAWOLF"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 347
-id = "acorn-lib-0347"
-file = "acorn-library/DSKA0347.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "e0a4869f1751e9f3bbc4604bc96ffa79fb9751d5082510227e6672376120c410"
-title = "SHARK-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 348
-id = "acorn-lib-0348"
-file = "acorn-library/DSKA0348.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ed8c2827ba5e9c31bcc71f59bc73648bdbfcf94eebbe1331847c752cdefd587d"
-title = "SHARK"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 349
-id = "acorn-lib-0349"
-file = "acorn-library/DSKA0349.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "98d392025e6e75315fc2319407170377d977970fb5ac03049aaa8c64511a4a43"
-title = "SHIP1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 350
-id = "acorn-lib-0350"
-file = "acorn-library/DSKA0350.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "7b630f8ccc5091b36c4ec79e24dc0df040b477523af781f84356dc25e641f709"
-title = "SHUTTLE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 351
-id = "acorn-lib-0351"
-file = "acorn-library/DSKA0351.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "b1b000f901646b036b5d278cdfaf66c806b254f5c6ed66474fec7f02e698058e"
-title = "SHUTTLE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 352
-id = "acorn-lib-0352"
-file = "acorn-library/DSKA0352.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "8a0a92c145a8aa514837524a13c3ab1755567a87008e03126ed9cc8950fef4f0"
-title = "SIMCITY"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 353
-id = "acorn-lib-0353"
-file = "acorn-library/DSKA0353.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "aef9f5caf5dad3b43b5814e66df22a1a7113a73a9c401872554e86d8cba282bf"
-title = "BISINS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 354
-id = "acorn-lib-0354"
-file = "acorn-library/DSKA0354.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "933a7d36790f93a3d544303475ebf13de9e56a38d610c1c93789bfb03783cee8"
-title = "SKIRMSH"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 355
-id = "acorn-lib-0355"
-file = "acorn-library/DSKA0355.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "a7cc939cb5dafe2786451e4e940b15e01b729ae98aa0522962ccf4f3d9b1cc4e"
-title = "SLAY"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 356
-id = "acorn-lib-0356"
-file = "acorn-library/DSKA0356.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "b84cbff5e050b584363cd5b8990540d31ac07b19a71e77bb92e1252119012dba"
-title = "SNOO"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 357
-id = "acorn-lib-0357"
-file = "acorn-library/DSKA0357.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "a2a5922620a7bbd7b2730f414e6394ea48e347243be37cdec7899e4f136d806a"
-title = "SORC-I"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 358
-id = "acorn-lib-0358"
-file = "acorn-library/DSKA0358.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "cb98087f72e924630ef2bd23bf809499155265bc76f96b37059e7a9b35786022"
-title = "SORC-I"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 359
-id = "acorn-lib-0359"
-file = "acorn-library/DSKA0359.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "cb29f4411e4abe1ec0c1f7d6d7b55bef2817eda28fc0649fba7f183e51087797"
-title = "SouthDevon"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 360
-id = "acorn-lib-0360"
-file = "acorn-library/DSKA0360.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "d5605952609fca07d31640ce8e5b6add37ae3baadfd825bca3ae2ebcdad79517"
-title = "SPACE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 361
-id = "acorn-lib-0361"
-file = "acorn-library/DSKA0361.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "00f4b2fa44e28611633683c6d5d980e5624f3176ae0cf1ce5c7cfbb658048e8a"
-title = "SPACEBA"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 362
-id = "acorn-lib-0362"
-file = "acorn-library/DSKA0362.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "025df29b7f54a9fa99d0c900659c74e343871a26a0c728822b390024b0cb09cb"
-title = "SPACEFI"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 363
-id = "acorn-lib-0363"
-file = "acorn-library/DSKA0363.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "fbf7a0b774f35039f2738e499545f8f51e34af7ab2e9582e8cbd1774a2067d35"
-title = "SPACE-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 364
-id = "acorn-lib-0364"
-file = "acorn-library/DSKA0364.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3820d89ce7f44cb134d03d7e4fef2d9f9b20ae4a33844309cd9b5a86410b300a"
-title = "INVINST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 365
-id = "acorn-lib-0365"
-file = "acorn-library/DSKA0365.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c22a7995fec2e226871eab3daef146a177fd6bdcdfa268305dfc13cde3ec44eb"
-title = "INDEX"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 366
-id = "acorn-lib-0366"
-file = "acorn-library/DSKA0366.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "3c76a11674ea6323df3ef4e2a2be18ccf8f7639ebef0e4a3230082a5154371d8"
-title = "SPACE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 367
-id = "acorn-lib-0367"
-file = "acorn-library/DSKA0367.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "5cb3b14923ffdd73e369ed0e375fd8fb12ef9fdea8580958027741bff4d2da10"
-title = "INVADER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 368
-id = "acorn-lib-0368"
-file = "acorn-library/DSKA0368.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "5573bf82bdbaabab05fd56824f3f5661e29d24ee8a4222c5ec28516d3b6993e6"
-title = "INVADER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 369
-id = "acorn-lib-0369"
-file = "acorn-library/DSKA0369.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "4b0de5bd03d393b2949d9f13f5cc58b8eb5b808670bc575148f74ef67861301d"
-title = "INVADER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 370
-id = "acorn-lib-0370"
-file = "acorn-library/DSKA0370.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "931b03a4e36400d122b9daa45396bb0c19dc2aaa61829bd392a35e83ce32291d"
-title = "INVAD-I"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 371
-id = "acorn-lib-0371"
-file = "acorn-library/DSKA0371.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "0032ed555d87eeab64269b1fbe476c8bc6a08566c8dcd488879cb4ee9c8b3faa"
-title = "PILOT"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 372
-id = "acorn-lib-0372"
-file = "acorn-library/DSKA0372.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "8c64de09be88635da6d4ec74f9540330e4ef7fab3c8450aaea4c8eb0d0fa52a9"
-title = "SPACE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 373
-id = "acorn-lib-0373"
-file = "acorn-library/DSKA0373.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "53471d0102a28ccfe55fb5ddb2604fe86faaaedc4cb701c3943c3d2ac8247d63"
-title = "SPARSE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 374
-id = "acorn-lib-0374"
-file = "acorn-library/DSKA0374.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "f729707f25ba59e5947df00c119e0f55412201dd753394821718a3bebb25f3c3"
-title = "SPECTI"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 375
-id = "acorn-lib-0375"
-file = "acorn-library/DSKA0375.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "90f42cb272a300bfe4645e253c8f5176e2acc489a5f83a27e6bb9d934089b663"
-title = "SP40"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 376
-id = "acorn-lib-0376"
-file = "acorn-library/DSKA0376.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "6bc6d297a6c174b95ecc30810e63a1c0c7994b55134ffe6dc7aaf4fa5a8c1bcc"
-title = "SPITFIR"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 377
-id = "acorn-lib-0377"
-file = "acorn-library/DSKA0377.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "691ae73225b9674cc562c0c2a240e52a3fa0383e43835c89ba8e08ed543867ae"
-title = "SPIT"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 378
-id = "acorn-lib-0378"
-file = "acorn-library/DSKA0378.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "bd9ebf5dc503d19b5a9cd07f61319017b50d9a0451fea64eb223757678c83220"
-title = "SPOOKS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 379
-id = "acorn-lib-0379"
-file = "acorn-library/DSKA0379.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "426b9ce1a754c1a46f8b8969cb5c31b4db3833e66f127cc60c785de3f6c0bc6e"
-title = "SPY"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 380
-id = "acorn-lib-0380"
-file = "acorn-library/DSKA0380.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "1b14e42ce1949f2f1171d7e2c92a70c5ff5597cadde26cf83fe9bb575e28405e"
-title = "SPYCAT"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 381
-id = "acorn-lib-0381"
-file = "acorn-library/DSKA0381.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "62f7ade07d16b3292cca396d53514a4b42e6593229ed715279ceee0328176ca4"
-title = "HELL"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 382
-id = "acorn-lib-0382"
-file = "acorn-library/DSKA0382.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "8a54ed2d03e119298fa0483390a18521a13343292214e5cba79eada3e15e30cc"
-title = "HAWKS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 383
-id = "acorn-lib-0383"
-file = "acorn-library/DSKA0383.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "eedfda5eb34176744e748c5fb9ec3689c76eb309549a7a05c44ffd034ab8c10b"
-title = "STAR"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 384
-id = "acorn-lib-0384"
-file = "acorn-library/DSKA0384.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "99600ca609280c0c71939b568d129976cea333ac7655845e7c768d66167dbe15"
-title = "STAR"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 385
-id = "acorn-lib-0385"
-file = "acorn-library/DSKA0385.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "946ec418ce34006f5ab552bafae3f54f2815f7aea5bc5789437616226916931f"
-title = "STARINS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 386
-id = "acorn-lib-0386"
-file = "acorn-library/DSKA0386.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "49299629a437b6c06c9935d6ac300a62c5088e888190c6b3a461e378b693d1d7"
-title = "STAR"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 387
-id = "acorn-lib-0387"
-file = "acorn-library/DSKA0387.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "35e630000f71f002167a62e47099941303aa4a38883d56c020b145d664780825"
-title = "STARWAR"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 388
-id = "acorn-lib-0388"
-file = "acorn-library/DSKA0388.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "1c082e8f1af34e087419c2922a510a80173cc294a31adcc1c9196e633fb44462"
-title = "STAR2022"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 389
-id = "acorn-lib-0389"
-file = "acorn-library/DSKA0389.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "89f4efd7998a0c5afa05c567771939321afb93cccca4749471d609857af92f0d"
-title = "STOPTH1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 390
-id = "acorn-lib-0390"
-file = "acorn-library/DSKA0390.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "7d2ca82ed84cd47edf6fa36bec123af781351099eb481fa8a6bcf0404dab2702"
-title = "STRYKERS RUN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 391
-id = "acorn-lib-0391"
-file = "acorn-library/DSKA0391.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c941cf344d6bed3d08c273ab4b5eab0f33c10b66aaf8a8dd98df9ac495268450"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 392
-id = "acorn-lib-0392"
-file = "acorn-library/DSKA0392.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "b421a8ab851f0820ee5cb68a6f5078e778f986f3fb3ab881926ccaa99180400e"
-title = "SUBKILL"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 393
-id = "acorn-lib-0393"
-file = "acorn-library/DSKA0393.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "41bb5563f66741e0632fe7ccf65e2983956528ca128af8ecb14818c1d44f0371"
-title = "SUBWAY"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 394
-id = "acorn-lib-0394"
-file = "acorn-library/DSKA0394.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "532d673f5e971d05ce252c20700bd247428222877a6f10600e2f1be1143e5379"
-title = "SUBWAY"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 395
-id = "acorn-lib-0395"
-file = "acorn-library/DSKA0395.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "78492626c0dacf2af70883553193b3356786b3fc01f77d1f4246bdec4f880ee6"
-title = "SUPOOL"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 396
-id = "acorn-lib-0396"
-file = "acorn-library/DSKA0396.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "9a5e25d042dce7a27bee4d008ddf77f1f69a796bb9217380d04a5fd2ae3a37ad"
-title = "SWARMER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 397
-id = "acorn-lib-0397"
-file = "acorn-library/DSKA0397.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "4526f4502841b592407159d243d07215b57c14c6dca4307ec4475251e05143aa"
-title = "SWOOP-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 398
-id = "acorn-lib-0398"
-file = "acorn-library/DSKA0398.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "4b1694eb7ec9d12ba9c4f657baa67e7524cd0d6fc23232c20219b6272183f419"
-title = "SWOOP"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 399
-id = "acorn-lib-0399"
-file = "acorn-library/DSKA0399.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ef96034e70abba7a66c69f3c1103875debf06d8ca6d05c0a9e67272ed97b5459"
-title = "SYNCRON"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 400
-id = "acorn-lib-0400"
-file = "acorn-library/DSKA0400.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "016d14853f5c030466da85a4b36d1ba7fdab32f5692b95bd7d56c7fc93f23d67"
-title = "TANKINS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 401
-id = "acorn-lib-0401"
-file = "acorn-library/DSKA0401.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "e7e41bee973808ecb71be7670cd52ac0c49193f24490036f18b4c6f5bc91007a"
-title = "TANKINS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 402
-id = "acorn-lib-0402"
-file = "acorn-library/DSKA0402.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "8f3565efa63b078a8410dbb6a708b6f9889c30bd859badea54dde36a49655b25"
-title = "TANKS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 403
-id = "acorn-lib-0403"
-file = "acorn-library/DSKA0403.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "f967704e865d1b76b09d8b13407be59ccd6c840051c9012e9c0c51d47da54958"
-title = "TARGET"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 404
-id = "acorn-lib-0404"
-file = "acorn-library/DSKA0404.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "4f8afb0b4c9744d8e0288575f04de240ffddb65187c0a00dfb0281d46f107446"
-title = "TARGET"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 405
-id = "acorn-lib-0405"
-file = "acorn-library/DSKA0405.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "7c1226f172db9fdeabf49ebbdf40b748d6d12892ac6b2fe8637be4eac645042a"
-title = "TENNIS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 406
-id = "acorn-lib-0406"
-file = "acorn-library/DSKA0406.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "d65fba8eaf88f09cf104a310af7d2d4c39111917b9e515202060800d63aa73d9"
-title = "THAMESCLYDE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 407
-id = "acorn-lib-0407"
-file = "acorn-library/DSKA0407.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "173526d4f7271b14505ae964d4575d6a06a2bb0915d9b82dac16dd5e79b34729"
-title = "THRUST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 408
-id = "acorn-lib-0408"
-file = "acorn-library/DSKA0408.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ebca3943a35f5b151e0cb8b1eada16ec506b23ffae2150aeabec671ed4426b6d"
-title = "TIMEINS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 409
-id = "acorn-lib-0409"
-file = "acorn-library/DSKA0409.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "a2549b1df84b99a9906f818e82461f34f57109236172a6f4c483c1d00660d434"
-title = "KHAMEN"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 410
-id = "acorn-lib-0410"
-file = "acorn-library/DSKA0410.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "53d2455c242e89edb462ef2d0fa1437629aea7608f1c6f26fc73be7ad68bf08e"
-title = "TRON2"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 411
-id = "acorn-lib-0411"
-file = "acorn-library/DSKA0411.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "49c99ceed2cad50a968b4f6e7092ef78ff2f1b187e758814081556bb463179fd"
-title = "LOADER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 412
-id = "acorn-lib-0412"
-file = "acorn-library/DSKA0412.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "1ffd30d89f67fcc03aec29400b6dc2e4b7d795db394df8f3f33910398dd64f01"
-title = "ULTRON"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 413
-id = "acorn-lib-0413"
-file = "acorn-library/DSKA0413.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "94c8e390b7abee50277b3a0b1daed13c9e00d9e7993f89828c5e63a8ad69d2dc"
-title = "ULTRON"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 414
-id = "acorn-lib-0414"
-file = "acorn-library/DSKA0414.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "e0423d308446b3f22a8d4617dcd9db701b305468c7d383f295889198bc8b2a07"
-title = "ULT-INS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 415
-id = "acorn-lib-0415"
-file = "acorn-library/DSKA0415.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "6cda4a36672acfe2baad60f8e828f41989a41fb6ec7f3e29d9f1d9118c9da467"
-title = "REVENGE"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 416
-id = "acorn-lib-0416"
-file = "acorn-library/DSKA0416.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "d54768095e49861c730b51b6a7302002e796d404a649c4c1da5c4e97ff272c1a"
-title = "VOL-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 417
-id = "acorn-lib-0417"
-file = "acorn-library/DSKA0417.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "57cb6cb2ea5f6b3afb6e7f8903a7a79cc1d3edba580757b6091357a3cf741ce1"
-title = "WAR-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 418
-id = "acorn-lib-0418"
-file = "acorn-library/DSKA0418.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "cb554eedaec30b45d3062978d9cd0d17464bfbac582a369a719002809a37a3b2"
-title = "WALLABY"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 419
-id = "acorn-lib-0419"
-file = "acorn-library/DSKA0419.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "911adaaf2ff0f0923089a6e32f2e212e4702edd8243f5aa7aa9a5e9bf6e6fb44"
-title = "BOOT"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 420
-id = "acorn-lib-0420"
-file = "acorn-library/DSKA0420.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "0e19c258ed73b24c600de0df3b69ba91ddb57c2857f3179983636bb50b76c2a0"
-title = "FIST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 421
-id = "acorn-lib-0421"
-file = "acorn-library/DSKA0421.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "c8f236ae3f3c05eabd62a548a146996d693fc7c3835841d82493418bdc791f53"
-title = "LOADER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 422
-id = "acorn-lib-0422"
-file = "acorn-library/DSKA0422.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "2eac64bd10361e976097b4566b38cfb76e1e9e8d5a9b3130383febc29eff1003"
-title = "WhiteLight10"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 423
-id = "acorn-lib-0423"
-file = "acorn-library/DSKA0423.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "dcc66cf5b7bc508bae5fb5f0d43b3d8eabf47cc141048f1ab416a82110f09149"
-title = "INS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 424
-id = "acorn-lib-0424"
-file = "acorn-library/DSKA0424.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "99bc1e688d645c876d3733ac1c32a6e3d24efe27bfe60e4b9120e358ffa14f77"
-title = "WILF1"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 425
-id = "acorn-lib-0425"
-file = "acorn-library/DSKA0425.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "9a6a186f53cd27ba3d9db854da98446f1399b026f9e59e198a5a4b453f57370d"
-title = "HEADER"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 426
-id = "acorn-lib-0426"
-file = "acorn-library/DSKA0426.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "52f9fd6090c4ca4190c1152df74c45fe4e1142fe32af0475d2c2413fa5676617"
-title = "WONGO"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 427
-id = "acorn-lib-0427"
-file = "acorn-library/DSKA0427.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "e2fd730fe0fb4799e67fe2f5e1994f23122f605cf1fdf7301281d8caf03f1fb7"
-title = "WONGO"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 428
-id = "acorn-lib-0428"
-file = "acorn-library/DSKA0428.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "73dcbeec5c3c06d0a0fcbbdfb494c476a47fee471387f6db9650f3e1ba4ce823"
-title = "WORDINS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 429
-id = "acorn-lib-0429"
-file = "acorn-library/DSKA0429.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "ff8fa470c3b98053d17a3d7f3b74d9f16e8bbd31c3d94b8a94dc5268ff98fcfb"
-title = "YIEINST"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 430
-id = "acorn-lib-0430"
-file = "acorn-library/DSKA0430.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "d9c8e730eac05400b0b6e8b34d91967f08b396dac4e95e32f4afff585fc86a4f"
-title = "YIE-LDR"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 431
-id = "acorn-lib-0431"
-file = "acorn-library/DSKA0431.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "a07856fe1cec8eb056ea75145b691b6c8ff941b3ec11b1b0b768d0fa3edaec57"
-title = "YOYO-L"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 432
-id = "acorn-lib-0432"
-file = "acorn-library/DSKA0432.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "55608e2282d5161d2f547cdeada190b6f10520ad8e436f4761265d4e71ec4243"
-title = "ZANY"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 433
-id = "acorn-lib-0433"
-file = "acorn-library/DSKA0433.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "f4aa936ae41a6335c3dcc24f21e2b154b94552ac04f978ba6985541104e93cd8"
-title = "ZANYINS"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 434
-id = "acorn-lib-0434"
-file = "acorn-library/DSKA0434.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "d7e71420b58bb65e797ad73034a277b799295dcbbb60468d73ebbc755aedfbef"
-title = "ZAPMENU"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 435
-id = "acorn-lib-0435"
-file = "acorn-library/DSKA0435.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "d3b3c21f314b1a95e6bb61330ae1ae92483788ffeaabbdb6149843a9efb7773f"
-title = "ZENLOAD"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 436
-id = "acorn-lib-0436"
-file = "acorn-library/DSKA0436.SSD"
-format = "dfs-ss80"
-role = "library"
-sha256 = "1d1f9d546507677c6cf3ffb7253220be9985ae32776e6e47a6a3a17eaa129823"
-title = "START"
-notes = "DFS catalogue: 800 sectors (80 tracks)"
-
-[[image]]
-slot = 437
-id = "scratch-dfs-ss80"
-file = "scratch/dfs-ss80.ssd"
-format = "dfs-ss80"
-role = "scratch"
-sha256 = "0c0c4c5bad7e6285930e06f10efb8011eaa12fba372c0552db0762a42aa2f267"
-notes = "Blank, full size, every byte E5. Write tests use and change it."
-
-[[image]]
-slot = 438
-id = "scratch-dfs-ds80"
-file = "scratch/dfs-ds80.dsd"
-format = "dfs-ds80"
-role = "scratch"
-sha256 = "138559bf5e1149a9490d2dbd4169c83906308a23a2ff15d460a26134fbaee30c"
-notes = "Blank, full size, every byte E5. Write tests use and change it."
-
-[[image]]
-slot = 439
-id = "scratch-adfs-l"
-file = "scratch/adfs-l-640k.adl"
-format = "adfs-l"
-role = "scratch"
-sha256 = "38c8233a451a53b5db5d24a83ec59b5783d36c6ef24dad79bce9c31cef05c42f"
-notes = "Blank, full size, every byte E5. Write tests use and change it."
-
-[[image]]
-slot = 440
-id = "scratch-ibm-720"
-file = "scratch/pc-720k.img"
-format = "ibm-720"
-role = "scratch"
-sha256 = "4d403afec5ce78405c597d7d0dd638e492a2241890c25e8031a9534a378c70f7"
-notes = "Blank, full size, every byte E5. Write tests use and change it."
-
-[[image]]
-slot = 441
-id = "scratch-ibm-1200"
-file = "scratch/pc-1200k.img"
-format = "ibm-1200"
-role = "scratch"
-sha256 = "a709756b66689d394a908fb2ef05f2a47c0bbcef5fe44dfe1154aecc2cc9d865"
-notes = "Blank, full size, every byte E5. Write tests use and change it."
-
-[[image]]
-slot = 442
-id = "scratch-ibm-1440"
-file = "scratch/pc-1440k.img"
-format = "ibm-1440"
-role = "scratch"
-sha256 = "43fdd49c36eb7d5770e9e8d8b77abfffdf5c021a8685c0c0a275d629a3039338"
-notes = "Blank, full size, every byte E5. Write tests use and change it."
-
-[[image]]
-slot = 443
 id = "bikes1-ssd"
 file = "bikes/BIKES1.SSD"
 format = "dfs-ss80"
@@ -4680,7 +386,7 @@ sha256 = "794b0f8a903bcf83afa5c3d384ff70b9d0cf86701ea377352d8c1aa29d915a8c"
 notes = "Bikes (BBC Micro). DFS catalogue: 800 sectors (80 tracks)"
 
 [[image]]
-slot = 444
+slot = 101
 id = "bikes1a-ssd"
 file = "bikes/BIKES1A.SSD"
 format = "dfs-ss80"
@@ -4689,7 +395,7 @@ sha256 = "8bf6b878b7bdd3dfb0e57f252c4ea40e4aa6b61822ed816a2476bb8dd9913654"
 notes = "Bikes (BBC Micro). DFS catalogue: 800 sectors (80 tracks)"
 
 [[image]]
-slot = 445
+slot = 102
 id = "bikes2-ssd"
 file = "bikes/BIKES2.SSD"
 format = "dfs-ss80"
@@ -4698,7 +404,7 @@ sha256 = "dbaf941c769b48ba4de447fcdc72f9d4f586f5bcf2a2110fcfe1fdf374c88354"
 notes = "Bikes (BBC Micro). DFS catalogue: 800 sectors (80 tracks)"
 
 [[image]]
-slot = 446
+slot = 103
 id = "bikes2a-ssd"
 file = "bikes/BIKES2A.SSD"
 format = "dfs-ss80"
@@ -4707,7 +413,7 @@ sha256 = "12dd8543dd9533eb18caa84253770ef143bf24423874ee79323a53b900b65744"
 notes = "Bikes (BBC Micro). DFS catalogue: 800 sectors (80 tracks)"
 
 [[image]]
-slot = 447
+slot = 104
 id = "bikest-ssd"
 file = "bikes/BIKEST.SSD"
 format = "dfs-ss80"
@@ -4716,7 +422,7 @@ sha256 = "829f0dc36763bc85192806f3422e636602aefd36e5dc881e54eb26eac48df895"
 notes = "Bikes (BBC Micro). DFS catalogue: 800 sectors (80 tracks)"
 
 [[image]]
-slot = 448
+slot = 110
 id = "bikes1-dsd"
 file = "bikes/Bikes 1 Dual.dsd"
 format = "dfs-ds80"
@@ -4726,7 +432,7 @@ title = "BIKES-1"
 notes = "Bikes (BBC Micro), double-sided DFS; short file. Side 0 DFS catalogue: 800 sectors (80 tracks)"
 
 [[image]]
-slot = 449
+slot = 111
 id = "bikes2-dsd"
 file = "bikes/Bikes 2 Dual.dsd"
 format = "dfs-ds80"
@@ -4736,7 +442,7 @@ title = "BIKES-2"
 notes = "Bikes (BBC Micro), double-sided DFS; short file. Side 0 DFS catalogue: 800 sectors (80 tracks)"
 
 [[image]]
-slot = 450
+slot = 120
 id = "bikes1-adl"
 file = "bikes/Bikes1.adl"
 format = "adfs-l"
@@ -4745,7 +451,7 @@ sha256 = "ab74fd9abe98f34a97750630fdc96d3d2259105f00d4978251273106f6d05b03"
 notes = "Bikes (BBC Master / ADFS)."
 
 [[image]]
-slot = 451
+slot = 121
 id = "bikes2-adl"
 file = "bikes/Bikes2.adl"
 format = "adfs-l"
@@ -4754,7 +460,7 @@ sha256 = "9992cc6e1f4d2f559b83e2d8d7a025db171bd38afd347bea29ee7c867f4b3798"
 notes = "Bikes (BBC Master / ADFS)."
 
 [[image]]
-slot = 452
+slot = 122
 id = "bikes-toolkit-adl"
 file = "bikes/Bikes Toolkit.adl"
 format = "adfs-l"
@@ -4763,7 +469,7 @@ sha256 = "2acfa7b545b3433e77411366cd06efc919c73aa48c8428b506feead6fa10946f"
 notes = "Bikes (BBC Master / ADFS)."
 
 [[image]]
-slot = 453
+slot = 200
 id = "freedos-720k-x86boot"
 file = "freedos/720k/x86BOOT.img"
 format = "ibm-720"
@@ -4772,7 +478,7 @@ sha256 = "cbca90627b944319f02043bc41f1715ff5366b23e5e8e75aa3ca23bb564e0789"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 454
+slot = 201
 id = "freedos-720k-x86dsk01"
 file = "freedos/720k/x86DSK01.img"
 format = "ibm-720"
@@ -4781,7 +487,7 @@ sha256 = "02650e6d952aec1b7465574cc8ddb0f29058444029050f06ab29094589b2b889"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 455
+slot = 202
 id = "freedos-720k-x86dsk02"
 file = "freedos/720k/x86DSK02.img"
 format = "ibm-720"
@@ -4790,7 +496,7 @@ sha256 = "ad2c055b22312f217a76bf0af25be6bd09b5e208b416d4d51cd7cc8bf9d0cd57"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 456
+slot = 203
 id = "freedos-720k-x86dsk03"
 file = "freedos/720k/x86DSK03.img"
 format = "ibm-720"
@@ -4799,7 +505,7 @@ sha256 = "49d79c2a4d36bb026008f31ebf8e7597330a04a0f396111862e6d36ba2398613"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 457
+slot = 204
 id = "freedos-720k-x86dsk04"
 file = "freedos/720k/x86DSK04.img"
 format = "ibm-720"
@@ -4808,7 +514,7 @@ sha256 = "17f756003d3436b5371ab3108c37a73e78eb028ed89a75b067abde3f5ceb7e62"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 458
+slot = 205
 id = "freedos-720k-x86dsk05"
 file = "freedos/720k/x86DSK05.img"
 format = "ibm-720"
@@ -4817,7 +523,7 @@ sha256 = "c3aeb780e1a2cabc5c50e30d2078741a3026da9085ef052d4edaa42ee2b9685c"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 459
+slot = 206
 id = "freedos-720k-x86dsk06"
 file = "freedos/720k/x86DSK06.img"
 format = "ibm-720"
@@ -4826,7 +532,7 @@ sha256 = "d54ce27af491a15128d61f6ee9581cec92c4e823e59e79bb8875147494a0123f"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 460
+slot = 207
 id = "freedos-720k-x86dsk07"
 file = "freedos/720k/x86DSK07.img"
 format = "ibm-720"
@@ -4835,7 +541,7 @@ sha256 = "ea342ba1cb40ba253540d4a935b2ae2834d96d0a35e943f32caaa38684601425"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 461
+slot = 208
 id = "freedos-720k-x86dsk08"
 file = "freedos/720k/x86DSK08.img"
 format = "ibm-720"
@@ -4844,7 +550,7 @@ sha256 = "69ee59879182cdad0bf1a03b318a30dd69c11cd9c4985d875e4bf1587c922fec"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 462
+slot = 209
 id = "freedos-720k-x86dsk09"
 file = "freedos/720k/x86DSK09.img"
 format = "ibm-720"
@@ -4853,7 +559,7 @@ sha256 = "f344088ceb48f05c718d0158a902e584c1f66a7e0d8d67ab2adf9069e122051e"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 463
+slot = 210
 id = "freedos-720k-x86dsk10"
 file = "freedos/720k/x86DSK10.img"
 format = "ibm-720"
@@ -4862,7 +568,7 @@ sha256 = "de31af59860e1f59a67a2036113a0af4db8f72bebb4812fe5aa291c5faf3cce0"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 464
+slot = 211
 id = "freedos-720k-x86dsk11"
 file = "freedos/720k/x86DSK11.img"
 format = "ibm-720"
@@ -4871,7 +577,7 @@ sha256 = "70e82a287d4d89b40c975d6a62700633cdd6dac0d55da53953edfc37c69a6c0b"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 465
+slot = 220
 id = "freedos-120m-x86boot"
 file = "freedos/120m/x86BOOT.img"
 format = "ibm-1200"
@@ -4880,7 +586,7 @@ sha256 = "03df6088be016e57a6c44275f5bb9ab0244db71de1360957fd76ba83243b6a77"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 466
+slot = 221
 id = "freedos-120m-x86dsk01"
 file = "freedos/120m/x86DSK01.img"
 format = "ibm-1200"
@@ -4889,7 +595,7 @@ sha256 = "83505b32f4165f393e76d5de3e59610bf49ffad6c349fd68a2f4795e0d5153af"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 467
+slot = 222
 id = "freedos-120m-x86dsk02"
 file = "freedos/120m/x86DSK02.img"
 format = "ibm-1200"
@@ -4898,7 +604,7 @@ sha256 = "05303837dbd336c3fdc20fe55ea3e2778de467ecf2a68dbce905c721b0ddb94c"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 468
+slot = 223
 id = "freedos-120m-x86dsk03"
 file = "freedos/120m/x86DSK03.img"
 format = "ibm-1200"
@@ -4907,7 +613,7 @@ sha256 = "f82ebe5153a2fb5a37a1569c8927447c086b2d06c77c979bea4ad65b14b4b111"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 469
+slot = 224
 id = "freedos-120m-x86dsk04"
 file = "freedos/120m/x86DSK04.img"
 format = "ibm-1200"
@@ -4916,7 +622,7 @@ sha256 = "ddbbeb52f90c86ef4952a6c4e8b923577071712427a9cbb1578964fa8c9c7487"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 470
+slot = 225
 id = "freedos-120m-x86dsk05"
 file = "freedos/120m/x86DSK05.img"
 format = "ibm-1200"
@@ -4925,7 +631,7 @@ sha256 = "e1687f7672e707cc7e70ac4b11a4a0bb6a4e37a05f1d93914d6867d481338768"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 471
+slot = 226
 id = "freedos-120m-x86dsk06"
 file = "freedos/120m/x86DSK06.img"
 format = "ibm-1200"
@@ -4934,7 +640,7 @@ sha256 = "57b2e375740c061438f8e1446afd202a718278f3c20713c444454cf379afc913"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 472
+slot = 227
 id = "freedos-120m-x86dsk07"
 file = "freedos/120m/x86DSK07.img"
 format = "ibm-1200"
@@ -4943,7 +649,7 @@ sha256 = "b5b7cc6dc0f85ad9c7a961311c3ccf2d811ae0dd37104f44bee8c31a2bc06fe3"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 473
+slot = 240
 id = "freedos-144m-x86boot"
 file = "freedos/144m/x86BOOT.img"
 format = "ibm-1440"
@@ -4952,7 +658,7 @@ sha256 = "552f7cbb0625960c050a3e682a4d2121cc2ffdfa9dc9d592ccd49edf179333dc"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 474
+slot = 241
 id = "freedos-144m-x86dsk01"
 file = "freedos/144m/x86DSK01.img"
 format = "ibm-1440"
@@ -4961,7 +667,7 @@ sha256 = "b9dd5315f50a8b770b3d2ecb623b18ed067660e22f421504d199254f7f653516"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 475
+slot = 242
 id = "freedos-144m-x86dsk02"
 file = "freedos/144m/x86DSK02.img"
 format = "ibm-1440"
@@ -4970,7 +676,7 @@ sha256 = "4a951f15da8dd98e54ea84f07fe2a7802e914aa8e66942f646d2e11ca3943e59"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 476
+slot = 243
 id = "freedos-144m-x86dsk03"
 file = "freedos/144m/x86DSK03.img"
 format = "ibm-1440"
@@ -4979,7 +685,7 @@ sha256 = "fbfd172e1ac4bc4abb3f656cae94e2727d2b48b4d02cef0362564048f83f35da"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 477
+slot = 244
 id = "freedos-144m-x86dsk04"
 file = "freedos/144m/x86DSK04.img"
 format = "ibm-1440"
@@ -4988,7 +694,7 @@ sha256 = "894d49c4dfdd294e33878ca317e19a0322f267f639b247a6b2a669799b4720f8"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 478
+slot = 245
 id = "freedos-144m-x86dsk05"
 file = "freedos/144m/x86DSK05.img"
 format = "ibm-1440"
@@ -4997,7 +703,7 @@ sha256 = "0362e084497c5c995ccab1523c4e39f94b7139f988ffa3a4f7e871452c352f3c"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 479
+slot = 246
 id = "freedos-144m-x86dsk06"
 file = "freedos/144m/x86DSK06.img"
 format = "ibm-1440"
@@ -5006,7 +712,54 @@ sha256 = "7a93d1d4e47f5edd5d0a9f17d57c3417ae135052db9449a67aa374a3b4316d80"
 notes = "FreeDOS 1.4 floppy set."
 
 [[image]]
-slot = 480
+slot = 300
+id = "cpm-plus"
+file = "zx/cpm-plus.dsk"
+contents = "zx/cpm-plus.img"
+format = "zx-plus3"
+role = "test"
+sha256 = "eace7c57ecfa9957f4478ab523faa1e290719e13cc8a8de448edd8145aeacb1c"
+notes = "Amstrad PCW CP/M Plus system disc: the +3's format. An extended .dsk."
+
+[[image]]
+slot = 301
+id = "scapeghost-a"
+file = "zx/scapeghost-a.dsk"
+contents = "zx/scapeghost-a.img"
+format = "zx-plus3"
+role = "test"
+sha256 = "61dcc60c40a54ff10977cb65954da215d8c5c3a35d5206f5adb71670f7399751"
+notes = "Amstrad PCW game: the +3's format. A standard (not extended) .dsk."
+
+[[image]]
+slot = 910
+id = "scratch-dfs-ss80"
+file = "scratch/dfs-ss80.ssd"
+format = "dfs-ss80"
+role = "scratch"
+sha256 = "0c0c4c5bad7e6285930e06f10efb8011eaa12fba372c0552db0762a42aa2f267"
+notes = "Blank, full size, every byte E5. Write tests use and change it."
+
+[[image]]
+slot = 911
+id = "scratch-dfs-ds80"
+file = "scratch/dfs-ds80.dsd"
+format = "dfs-ds80"
+role = "scratch"
+sha256 = "138559bf5e1149a9490d2dbd4169c83906308a23a2ff15d460a26134fbaee30c"
+notes = "Blank, full size, every byte E5. Write tests use and change it."
+
+[[image]]
+slot = 912
+id = "scratch-adfs-l"
+file = "scratch/adfs-l-640k.adl"
+format = "adfs-l"
+role = "scratch"
+sha256 = "38c8233a451a53b5db5d24a83ec59b5783d36c6ef24dad79bce9c31cef05c42f"
+notes = "Blank, full size, every byte E5. Write tests use and change it."
+
+[[image]]
+slot = 913
 id = "scratch-dfs-ss80-hfe"
 file = "scratch/dfs-ss80.hfe"
 contents = "scratch/dfs-ss80.ssd"
@@ -5016,7 +769,7 @@ sha256 = "5203d2fda7181aa900836d816998aa107e946aa43a31a10f24a1e4b4f4709944"
 notes = "dfs-ss80.ssd as an HFE, built by tools/make_hfe.py. Write tests use and change it."
 
 [[image]]
-slot = 481
+slot = 914
 id = "scratch-dfs-ds80-hfe"
 file = "scratch/dfs-ds80.hfe"
 contents = "scratch/dfs-ds80.dsd"
@@ -5026,7 +779,7 @@ sha256 = "1ae91f2089bc75e0c0b28ded930b0ecef610afedb8c92c850be814e66282c975"
 notes = "dfs-ds80.dsd as an HFE, built by tools/make_hfe.py. Write tests use and change it."
 
 [[image]]
-slot = 482
+slot = 915
 id = "scratch-adfs-l-hfe"
 file = "scratch/adfs-l.hfe"
 contents = "scratch/adfs-l-640k.adl"
@@ -5034,3 +787,67 @@ format = "adfs-l-hfe"
 role = "scratch"
 sha256 = "68d9af984ba8625de1b9960eaedc43038b2a143bb06105581a20ec1a59f3ab46"
 notes = "adfs-l-640k.adl as an HFE, built by tools/make_hfe.py. Write tests use and change it."
+
+[[image]]
+slot = 920
+id = "scratch-ibm-720"
+file = "scratch/pc-720k.img"
+format = "ibm-720"
+role = "scratch"
+sha256 = "4d403afec5ce78405c597d7d0dd638e492a2241890c25e8031a9534a378c70f7"
+notes = "Blank, full size, every byte E5. Write tests use and change it."
+
+[[image]]
+slot = 921
+id = "scratch-ibm-1200"
+file = "scratch/pc-1200k.img"
+format = "ibm-1200"
+role = "scratch"
+sha256 = "a709756b66689d394a908fb2ef05f2a47c0bbcef5fe44dfe1154aecc2cc9d865"
+notes = "Blank, full size, every byte E5. Write tests use and change it."
+
+[[image]]
+slot = 922
+id = "scratch-ibm-1440"
+file = "scratch/pc-1440k.img"
+format = "ibm-1440"
+role = "scratch"
+sha256 = "43fdd49c36eb7d5770e9e8d8b77abfffdf5c021a8685c0c0a275d629a3039338"
+notes = "Blank, full size, every byte E5. Write tests use and change it."
+
+[[image]]
+slot = 930
+id = "scratch-plus3"
+file = "scratch/plus3-180k.dsk"
+contents = "scratch/plus3-180k.img"
+format = "zx-plus3"
+role = "scratch"
+sha256 = "eac0705f3b16c7b4682bd98eb633790c3ad2588b1456bb973c402b2011bc06c0"
+notes = "Blank, full size, every byte E5. Write tests use and change it. Built by tools/make_zx_images.py."
+
+[[image]]
+slot = 931
+id = "scratch-plusd"
+file = "scratch/plusd-800k.mgt"
+format = "zx-plusd"
+role = "scratch"
+sha256 = "bd4a49b616e8e44b0e88a17b74ea13559e8383f910d896dc3eea73ea5e74157d"
+notes = "Blank, full size, every byte E5. Write tests use and change it. Built by tools/make_zx_images.py."
+
+[[image]]
+slot = 932
+id = "scratch-trdos"
+file = "scratch/trdos-640k.trd"
+format = "zx-trdos"
+role = "scratch"
+sha256 = "c29599bd01312a70db7ac9a560fe76ec2cd78e96f5102db7984e306081c2f991"
+notes = "Blank but for TR-DOS's disc details (C0/H0, sector 9), which FlashFloppy needs. Write tests use and change the rest. Built by tools/make_zx_images.py."
+
+[[image]]
+slot = 933
+id = "scratch-opus"
+file = "scratch/opus-720k.opd"
+format = "zx-opus"
+role = "scratch"
+sha256 = "4d403afec5ce78405c597d7d0dd638e492a2241890c25e8031a9534a378c70f7"
+notes = "Blank, full size, every byte E5. Write tests use and change it. Built by tools/make_zx_images.py."

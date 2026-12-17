@@ -3,7 +3,7 @@
 then read the whole slot back with Read Sectors (74, no cache) and compare
 it, pass after pass (docs/ISSUES.md no. 8).
 
-    whole_disc_fdc_write.py --device PORT --slot 441 --passes 5
+    whole_disc_fdc_write.py --device PORT --slot 921 --passes 5
 
 Each sector that fails is logged with its write status, what it now holds
 (new, old or other data) and its read-back status. A sector is judged by a
@@ -40,7 +40,9 @@ from disc_formats import FORMATS  # noqa: E402
 # The kit's format names and gwl_image's.
 GWL_FORMAT = {"dfs-ss80": "acorn.dfs.ss80", "dfs-ds80": "acorn.dfs.ds80",
               "adfs-l": "acorn.adfs.640", "ibm-720": "ibm.720",
-              "ibm-1200": "ibm.1200", "ibm-1440": "ibm.1440"}
+              "ibm-1200": "ibm.1200", "ibm-1440": "ibm.1440",
+              "zx-plus3": "zx.3dos.ss40", "zx-plusd": "zx.plusd.ds80",
+              "zx-trdos": "zx.trdos.ds80", "zx-opus": "zx.opus.ds80"}
 
 
 class Hung(Exception):
@@ -139,6 +141,8 @@ def main():
         gw.set_bus_type(gl.BUS_SHUGART)
         for n in range(args.passes):
             new = rng.randbytes(len(image))
+            track = fmt.track_bytes
+            new = img.format.keep(0, 0, new[:track], image) + new[track:]
             test.write_pass(new)
             bad = test.read_pass(new)
             wrong += bad
