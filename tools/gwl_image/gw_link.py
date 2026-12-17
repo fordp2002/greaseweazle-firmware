@@ -129,6 +129,7 @@ ACK_NAMES = {
 
 LSEC_OK = 0
 LSEC_NOT_FOUND = 1
+LSEC_DATA_CRC = 4
 LSEC_DELETED = 5
 LSEC_VERIFY_FAIL = 6
 LSEC_NOT_WRITTEN = 7
@@ -331,6 +332,18 @@ def list_greaseweazles():
                   key=lambda p: p.device)
 
 
+def _open_port(device, timeout):
+    """Open the port for this program alone: opening it resets the link, which
+    would spoil a command another copy of gwl_image is in the middle of.
+    (Programs that don't ask for the port alone, as `gw`, aren't kept out.)"""
+    import serial
+
+    try:
+        return serial.Serial(device, timeout=timeout, exclusive=True)
+    except serial.SerialException as exc:
+        raise GwError(f"Can't open {device}: is another program using it? ({exc})") from None
+
+
 def find_port(serial_number=None):
     """The device name of the Greaseweazle, found by its USB IDs.
 
@@ -367,18 +380,14 @@ class Greaseweazle:
 
     @classmethod
     def open(cls, device=None, serial_number=None, trace=None):
-        import serial
-
         if device is None:
             device = find_port(serial_number)
-        return cls(serial.Serial(device, timeout=_STOCK_TIMEOUT), trace)
+        return cls(_open_port(device, _STOCK_TIMEOUT), trace)
 
     @classmethod
     def probe(cls, device, timeout=1.0):
         """Ask the Greaseweazle on `device` what it is, quickly, and let it go."""
-        import serial
-
-        gw = cls(serial.Serial(device, timeout=timeout), timeout=timeout)
+        gw = cls(_open_port(device, timeout), timeout=timeout)
         gw.close()
         return gw
 

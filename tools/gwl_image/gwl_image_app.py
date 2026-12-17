@@ -34,6 +34,7 @@ import webbrowser
 from pathlib import Path
 
 import gw_link as gl
+import disc_images
 import sim_gw
 import disc_writer
 from disc_formats import EXTENSIONS, FORMATS
@@ -50,6 +51,7 @@ SIMULATED = "simulated"
 SIM_KINDS = {SIMULATED: "demo disc", SIMULATED + "-nodisc": "a drive with no disc in it",
              SIMULATED + "-nodrive": "no drive connected"}
 LOG_KEEP = 20000
+MAX_HINTS = 4         # formats named when a file is the wrong size for the one chosen
 _ENTRY = gl._SECTOR
 
 
@@ -555,10 +557,13 @@ class Session:
         try:
             image, padded = check_image(fmt, data)
         except UsageError as exc:
-            fits = [f for f in FORMATS.values() if f.image_bytes == len(data)]
+            fits = [f for f in disc_images.fits(data) if f is not fmt]
             hint = ""
             if fits:
-                hint = " It fits " + " or ".join(f"{f.platform} {f.label}" for f in fits) + "."
+                names = [f"{f.platform} {f.label}" for f in fits]
+                if len(names) > MAX_HINTS:
+                    names = names[:MAX_HINTS] + ["another format of that size"]
+                hint = " It fits " + " or ".join(names) + "."
             with self._lock:
                 self._wfile = None
             raise UsageError(f"{name}: {exc}.{hint}") from None
@@ -690,7 +695,7 @@ class Session:
                     "status": s.status, "status_name": s.status_name, "good": s.good,
                     "id": {"c": s.c, "h": s.h, "r": s.r, "n": s.n}, "attempts": s.attempts,
                     "crc": f"{s.data_crc:04x}", "size": len(s.data),
-                    "offset": fmt.track_offset(cyl, head) + pos * fmt.sector_size,
+                    "offset": disc_images.sector_offset(fmt, cyl, head, pos),
                     "rows": hexdump(s.data)}
 
     @api
@@ -700,9 +705,15 @@ class Session:
             if self._image is None:
                 raise UsageError("Read the disc first")
             ref = base64.b64decode(b64)
-            diffs = compare_image(self._fmt, self._image, ref, sorted(self._reads))
-        return {"diffs": diffs, "tracks": len(self._reads), "ref_bytes": len(ref),
-                "image_bytes": self._fmt.image_bytes}
+            fmt = self._fmt
+            loaded = disc_images.load_to_compare(fmt, ref)
+            diffs = compare_image(fmt, self._image, loaded.image, sorted(self._reads),
+                                  loaded.absent)
+        # A container's size says nothing: only a plain file can be short.
+        plain = fmt.image_type != "DSK"
+        return {"diffs": diffs, "tracks": len(self._reads),
+                "ref_bytes": len(ref) if plain else fmt.image_bytes,
+                "image_bytes": fmt.image_bytes}
 
     @api
     def image_info(self):
@@ -710,7 +721,7 @@ class Session:
             if self._image is None:
                 raise UsageError("Read the disc first")
             fmt = self._fmt
-            return {"name": f"disc{EXTENSIONS[fmt.image_type][0]}", "bytes": len(self._image),
+            return {"name": f"disc{EXTENSIONS[fmt.image_type][0]}", "bytes": len(self._image_file()),
                     "partial": len(self._reads) < fmt.cyls * fmt.heads}
 
     @api
@@ -728,14 +739,19 @@ class Session:
             return {"cancelled": True}
         path = picked if isinstance(picked, str) else picked[0]
         with self._lock:
-            data = bytes(self._image)
+            data = self._image_file()
         with open(path, "wb") as f:
             f.write(data)
         return {"path": str(path), "bytes": len(data)}
 
     def _image_bytes(self):
         with self._lock:
-            return None if self._image is None else bytes(self._image)
+            return None if self._image is None else self._image_file()
+
+    def _image_file(self):
+        """What was read, as the format's kind of image file."""
+        return disc_images.save(self._fmt, self._image,
+                                {k: t.reads[0].sectors for k, t in self._reads.items()})
 
     # --- The read job -------------------------------------------------------
 

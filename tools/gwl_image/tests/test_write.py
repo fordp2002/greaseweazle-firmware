@@ -11,7 +11,6 @@ import base64
 import dataclasses
 import os
 import random
-import re
 import struct
 import sys
 import time
@@ -32,6 +31,7 @@ from sim_gw import FakeDisc, FakeSerial, demo_disc  # noqa: E402
 
 # The firmware's preset table, from the gw-next worktree beside this repository.
 PRESETS_TABLE = os.path.join(HERE, "..", "..", "..", "..", "gw-next", "src", "presets_table.c")
+sys.path.insert(0, os.path.join(HERE, "..", "tools"))
 
 WRITABLE = [n for n, f in FORMATS.items() if f.rate_kbps <= 500]
 
@@ -91,34 +91,12 @@ def test_dfs_skew_and_interleave():
 
 
 @pytest.mark.skipif(not os.path.exists(PRESETS_TABLE), reason="no gw-next worktree beside this one")
-def test_layouts_match_the_firmware_table():
-    text = open(PRESETS_TABLE).read()
-
-    def array(name):
-        body = re.search(name + r"\[\] = \{(.*?)\n\};", text, re.S).group(1)
-        return [[x.strip() for x in m.split(",")] for m in re.findall(r"\{([^{}]*)\}", body)]
-
-    layouts = array("preset_layouts")
-    rules = array("preset_rules")
-    presets = {int(p[0]): p for p in array("preset_table")}
-    for name, fmt in FORMATS.items():
-        p = presets[fmt.preset]
-        assert p[1] == f'"{name}"'
-        rule = rules[int(p[4])]
-        assert int(rule[3]) == LAYOUTS[name].table_layout, name
-        (flags, rate, _rpm, nsec, size, rid, h, il, cskew, hskew, g1, g2, g3, g4a, gb,
-         _nr_ids) = layouts[int(rule[3])]
-        lay = LAYOUTS[name]
-        assert ("PL_IAM" in flags) == lay.iam, name
-        assert ("PL_MFM" in flags) == (fmt.encoding == gl.LENC_MFM), name
-        assert int(rate) == fmt.rate_kbps and int(nsec) == fmt.sectors, name
-        assert 128 << int(size) == fmt.sector_size and int(rid) == fmt.first_id, name
-        assert (int(il), int(cskew), int(hskew)) == (lay.interleave, lay.cskew, lay.hskew), name
-        assert (int(g1), int(g2), int(g3), int(g4a)) == (lay.gap1, lay.gap2, lay.gap3, lay.gap4a), name
-        assert int(gb, 16) == lay.gap_byte, name
-        assert ("PL_FIXED_H" in flags) == (lay.fixed_h is not None), name
-        if lay.fixed_h is not None:
-            assert int(h) == lay.fixed_h, name
+def test_preset_table_matches_the_firmware():
+    """preset_table.py is what tools/gen_preset_table.py makes of the
+    firmware's table today."""
+    import gen_preset_table
+    with open(PRESETS_TABLE) as f, open(gen_preset_table.OUTPUT) as made:
+        assert made.read() == gen_preset_table.generate(f.read())
 
 
 # --- The images ----------------------------------------------------------------
@@ -347,7 +325,7 @@ def test_open_image(session):
     r = opened(session, bytes(1000))
     assert r["padded"] and r["bytes"] == 1000 and r["format"] == "acorn.dfs.ss80"
     r = opened(session, bytes(737280), "dos.img")
-    assert "fits PC DOS 3.5in 720K" in r["error"]
+    assert "PC DOS 3.5in 720K" in r["error"]
     assert session._wfile is None
 
 

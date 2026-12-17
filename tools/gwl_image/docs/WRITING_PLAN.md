@@ -113,7 +113,7 @@ None of the window's 17 formats is among the presets whose tracks are longer tha
 | `gui/` | The write steps 3 and 4, the confirmation dialog, the map colours, and the log's decoding of the write replies |
 | `gwl_image.py` (command line) | `write acorn.dfs.ss80 Elite.ssd --drive 1`, with `--mode format\|sectors`, with `--command sectors\|track\|fdc`, `--no-verify`, `--cyls` and `--heads`. It asks *"Overwrite…? [y/N]"* unless given `--yes` |
 | `sim_gw.py` | Commands 66, 75 and 83 write into the simulated disc. A write-protect option, and a fault option for each error in §5 |
-| `disc_formats.py` | Each preset's track layout (gaps, interleave, skew, IAM), copied from `gw-next` `src/presets_table.c`, and the sector order of its `ps_write_arrange`, so Write Track (66) lays a track out as 75 does. A test reads `presets_table.c`, when the worktree is there, and checks the copy |
+| `preset_table.py`, `disc_formats.py` | Each preset's track layout (gaps, interleave, skew, IAM), generated from `gw-next` `src/presets_table.c`, and the sector order of its `ps_write_arrange`, so Write Track (66) lays a track out as 75 does. A test generates the table again, when the worktree is there, and checks it is the same |
 
 ## 7. Testing, in this order
 

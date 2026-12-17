@@ -94,13 +94,16 @@ async function main()
 		check("the drive search picked the Gotek on drive 1", await page.inputValue("#sel-drive") === "1" && (await page.textContent("#search-banner")).includes("Drive 1 (Shugart bus): Gotek, disc in, 300 rpm"), await page.textContent("#search-banner"));
 		check("a DFS check of a PC disc says the format is wrong", (await page.textContent("#drive-banner")).includes("is the disc format right?"), await page.textContent("#drive-banner"));
 		const platforms = await page.$$eval("#sel-platform option", (o) => o.map((x) => x.value));
-		check("platforms: Acorn DFS, Acorn ADFS, PC DOS", platforms.join("|") === "Acorn DFS|Acorn ADFS|PC DOS", platforms);
+		check("platforms: Acorn DFS, Acorn ADFS, ZX Spectrum, PC DOS", platforms.join("|") === "Acorn DFS|Acorn ADFS|ZX Spectrum|PC DOS", platforms);
 		await page.selectOption("#sel-platform", "Acorn DFS");
 		const dfs = await page.$$eval("#sel-format option", (o) => o.map((x) => x.value));
 		check("DFS formats: 80 SSD, 80 DSD, 40 SSD, 40 DSD", dfs.join("|") === "acorn.dfs.ss80|acorn.dfs.ds80|acorn.dfs.ss|acorn.dfs.ds", dfs);
 		await page.selectOption("#sel-platform", "Acorn ADFS");
 		const adfs = await page.$$eval("#sel-format option", (o) => o.map((x) => x.textContent));
 		check("ADFS formats: L, M, S, D/E, F", adfs.map((t) => t.split(",")[0]).join("|") === "ADFS L|ADFS M|ADFS S|ADFS D/E|ADFS F", adfs);
+		await page.selectOption("#sel-platform", "ZX Spectrum");
+		const zx = await page.$$eval("#sel-format option", (o) => o.map((x) => x.value));
+		check("Spectrum formats start with +3, +D, TR-DOS, Opus", zx.slice(0, 6).join("|") === "zx.3dos.ss40|zx.3dos.ds80|zx.plusd.ds80|zx.trdos.ds80|zx.opus.ss40|zx.opus.ds80", zx);
 		await page.selectOption("#sel-platform", "PC DOS");
 		check("PC DOS starts with its most common format", await page.inputValue("#sel-format") === "ibm.1440");
 		await page.selectOption("#sel-format", "ibm.720");

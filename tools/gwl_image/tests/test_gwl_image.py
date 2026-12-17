@@ -17,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
+import disc_images  # noqa: E402
 import gw_link as gl  # noqa: E402
 import gwl_image  # noqa: E402
 from disc_formats import FORMATS  # noqa: E402
@@ -54,7 +55,8 @@ def test_reads_every_format(tmp_path, name, command):
         assert code == 2 and data is None
         return
     assert code == 0
-    assert data == image
+    assert disc_images.load(fmt, data).image == image
+    assert (data == image) == (fmt.image_type != "DSK")
     assert ser.seeks == list(range(fmt.cyls))
     assert not ser.motor_on and ser.unit is None
 

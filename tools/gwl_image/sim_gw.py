@@ -440,19 +440,38 @@ class FakeSerial:
         return gl.ACK_OKAY, b""
 
 
+def trdos_info(name, files=0):
+    """TR-DOS's disc details (track 0's ninth sector) for an empty 640K disc:
+    FlashFloppy won't load a .trd without them."""
+    info = bytearray(256)
+    info[0xE1:0xE3] = bytes([0, 1])           # first free sector and track
+    info[0xE3] = 0x16                         # 80 tracks, double-sided
+    info[0xE4] = files
+    info[0xE5:0xE7] = (2544).to_bytes(2, "little")  # free sectors
+    info[0xE7] = 0x10                         # TR-DOS
+    info[0xEA:0xF3] = b" " * 9
+    info[0xF5:0xFD] = name[:8].ljust(8)
+    return bytes(info)
+
+
 def demo_disc(fmt, seed=1):
     """A disc in `fmt` with something to look at, and three faults:
     C2 H0's third sector always has a bad data CRC, C3 H0's fifth sector
     is missing, and C4 H0's second sector fails once, then reads."""
     rnd = random.Random(seed)
     image = bytearray(rnd.randbytes(fmt.image_bytes))
-    if fmt.image_type == "IMG":
+    if fmt.platform == "PC DOS":
         boot = b"\xeb\x3c\x90GWLDEMO " + bytes(50) + b"Greaseweazle Logical demo disc"
         image[:len(boot)] = boot
-    else:
+    elif fmt.platform.startswith("Acorn"):
         title = b"GWLDEMO\0"
         image[0:8] = title
         image[256:264] = bytes(8)
+    elif fmt.image_type == "TRD":
+        image[0x800:0x900] = trdos_info(b"GWLDEMO")
+    else:
+        boot = b"Greaseweazle Logical demo disc"
+        image[:len(boot)] = boot
     disc = FakeDisc.from_image(fmt, bytes(image))
     first = fmt.first_id
     disc.sector(2, 0, first + 2)["status"] = 4

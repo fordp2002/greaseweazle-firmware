@@ -251,15 +251,19 @@ class DiscReader:
             image[off:off + fmt.sector_size] = s.data
 
 
-def compare_image(fmt, image, ref, tracks):
+def compare_image(fmt, image, ref, tracks, absent=()):
     """Sectors of `tracks` ((cyl, head) pairs) that differ from the
-    reference image (padded with zeros, as FlashFloppy presents a short file)."""
+    reference, a plain dump (padded with zeros, as FlashFloppy presents a
+    short file). absent: (cyl, head, position) of sectors the reference
+    doesn't hold, as a .dsk file may say."""
     ref = bytes(ref[:fmt.image_bytes]).ljust(fmt.image_bytes, b"\0")
     diffs = []
     for cyl, head in tracks:
         base = fmt.track_offset(cyl, head)
         for p in range(fmt.sectors):
             off = base + p * fmt.sector_size
-            if image[off:off + fmt.sector_size] != ref[off:off + fmt.sector_size]:
+            if (cyl, head, p) in absent:
+                diffs.append(f"C{cyl} H{head} R{fmt.first_id + p}: not in the file")
+            elif image[off:off + fmt.sector_size] != ref[off:off + fmt.sector_size]:
                 diffs.append(f"C{cyl} H{head} R{fmt.first_id + p}")
     return diffs

@@ -20,6 +20,7 @@ A track that fails stops the whole write: nothing is retried.
 
 from dataclasses import dataclass, field
 
+import disc_images
 import gw_link as gl
 from disc_formats import LAYOUTS, sector_order
 from disc_reader import NO_DRIVE, DiscReader, ReadOptions, UsageError
@@ -119,15 +120,15 @@ def check_firmware(gw, fmt, options):
 
 
 def check_image(fmt, data):
-    """The image as the format's size: a short .ssd or .dsd is padded with
-    zeros (as FlashFloppy presents one); anything else must be exact.
-    Returns (image, padded)."""
-    if len(data) == fmt.image_bytes:
-        return bytes(data), False
-    if fmt.image_type in ("SSD", "DSD") and 0 < len(data) < fmt.image_bytes:
-        return bytes(data).ljust(fmt.image_bytes, b"\0"), True
-    raise UsageError(f"The file is {len(data):,} bytes; {fmt.description} is "
-                     f"{fmt.image_bytes:,}")
+    """An image file's contents, as the plain dump to write. Refuses a file
+    that isn't a whole disc in the format (see disc_images.load). Returns
+    (image, padded)."""
+    loaded = disc_images.load(fmt, data)
+    if loaded.problems:
+        more = len(loaded.problems) - 1
+        raise UsageError(f"The file isn't a plain {fmt.description} disc, so it can't be written: "
+                         + loaded.problems[0] + (f", and {more} more" if more else ""))
+    return loaded.image, loaded.padded
 
 
 class DiscWriter:

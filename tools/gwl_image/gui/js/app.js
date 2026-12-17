@@ -1030,11 +1030,23 @@ function finished(r)
 	banner("read-banner", bad > 0 || differ > 0 || r.state === "stopped" ? (bad === s.total ? "bad" : "warn") : "good", title, text);
 	const filler = GWL.readFirst === "sectors" ? "filled with \"MISSING SECTOR\"" : "zeros";
 	const notes = [];
-	if (bad > 0)
+	if (f.type === "DSK")
+	{
+		// The container says how each sector was read, so nothing is filled in.
+		if (bad > 0)
+		{
+			notes.push("The file marks sectors with a bad CRC, and leaves out those not found.");
+		}
+		if (!all)
+		{
+			notes.push("Tracks not read are marked as not formatted.");
+		}
+	}
+	else if (bad > 0)
 	{
 		notes.push("The " + bad + " sector" + (bad > 1 ? "s" : "") + " not read " + (bad > 1 ? "are " : "is ") + filler + " in the file.");
 	}
-	if (!all)
+	if (!all && f.type !== "DSK")
 	{
 		notes.push("Tracks not read are zeros.");
 	}
@@ -1683,7 +1695,7 @@ async function saveImage()
 	document.body.append(link);
 	link.click();
 	link.remove();
-	$("save-hint").textContent = "Downloading " + info.name + " to your browser's downloads folder" + (info.partial ? " (tracks not read are zeros)." : ".");
+	$("save-hint").textContent = "Downloading " + info.name + " to your browser's downloads folder" + (info.partial ? " (not every track was read)." : ".");
 }
 
 function toBase64(buffer)
@@ -1712,7 +1724,7 @@ async function compareWithFile()
 	GWL.cmpSectors.clear();
 	for (const d of result.diffs)
 	{
-		const m = /^C(\d+) H(\d+) R(\d+)$/.exec(d);
+		const m = /^C(\d+) H(\d+) R(\d+)/.exec(d);
 		GWL.cmpTracks.add(m[1] + "." + m[2]);
 		GWL.cmpSectors.add(m[1] + "." + m[2] + "." + m[3]);
 	}
