@@ -1,0 +1,5 @@
+# Images dropped here for adding to the hardware test suite are not kept in
+# git (size, and licences). Only this file and the README are.
+*
+!.gitignore
+!README.md
