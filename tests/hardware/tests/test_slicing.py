@@ -13,6 +13,8 @@ and the head ID of side 1. Every sector returned is checked against the
 image.
 """
 
+import time
+
 import pytest
 
 from hwtest import state
@@ -81,23 +83,36 @@ def test_slicing(gotek, load, image):
             t.check(t.read(first, 1, cmd=cmd), first, 1, f"{where} first ({cmd})")
             t.check(t.read(last_r, 1, cmd=cmd), last_r, 1, f"{where} last ({cmd})")
 
-        # Fill the cache, then answer from it: Read Sector in reverse order,
-        # and a partial Read Track from the middle. The cache keeps the
-        # first cache_sectors (16) good sectors decoded, in the order they
-        # pass the head, so a longer track (1.44M: 18) has some misses.
-        t.check(t.read(first, nsec), first, nsec, f"{where} fill")
-        cached = set()
+        # Fill the cache, then answer from it. The cache keeps the first
+        # cache_sectors (16) good sectors decoded, in the order they pass the
+        # head, so a longer track (1.44M: 18) has a few that are not in it, and
+        # which ones changes from fill to fill.
+        absent = max(0, nsec - gotek.info.cache_sectors)
+
+        def fill():
+            t.check(t.read(first, nsec), first, nsec, f"{where} fill")
+            return time.monotonic()
+
+        fill()
+        res = t.check(t.read(first, nsec, flags=0), first, nsec, f"{where} cached track")
+        assert res.nr_cached == nsec - absent, f"{where}: {res.nr_cached} of {nsec} from the cache"
+
+        # Read Sector in reverse order. The cache lasts 2 s and each miss takes
+        # up to a revolution, so fill it again before it can expire.
+        filled, misses = fill(), 0
         for r in range(last_r, first - 1, -1):
+            if time.monotonic() - filled > 1.2:
+                filled, misses = fill(), 0
             res = t.check(t.read(r, 1, flags=0, cmd="sector"), r, 1, f"{where} cached R={r}")
-            if res.nr_cached:
-                cached.add(r)
-        assert len(cached) == min(nsec, gotek.info.cache_sectors), \
-            f"{where}: {len(cached)} of {nsec} sectors from the cache"
-        mid = first + nsec // 3
-        part = set(range(mid, mid + nsec // 2))
-        res = t.check(t.read(mid, nsec // 2, flags=0), mid, nsec // 2, f"{where} cached part")
-        assert res.nr_cached == len(part & cached)
-        if part <= cached:
+            misses += not res.nr_cached
+            assert misses <= absent, f"{where}: R={r} is not cached, miss {misses} since the fill"
+
+        # A partial Read Track from the middle.
+        fill()
+        mid, count = first + nsec // 3, nsec // 2
+        res = t.check(t.read(mid, count, flags=0), mid, count, f"{where} cached part")
+        assert res.nr_cached >= count - absent
+        if res.nr_cached == count:
             assert res.revs_used == 0, "all cached, but the disc was read"
 
         # Past the end of the track: the real sectors, then not found.
