@@ -10,7 +10,7 @@ This fork of the Greaseweazle firmware (`fordp2002/greaseweazle-firmware`) adds 
 | Firmware version | **2.00** (FM), **2.01** (FM and MFM) and **2.02** (adds MFM high density, up to 500 kbit/s) and **2.03** (index time-outs mid-command; opt-in negative cylinders): Greaseweazle Logical builds are numbered 2.00 and up |
 | Upstream base | Greaseweazle firmware v1.8 (reported in the capability block) |
 | Boards | All: F1 (STM32F103), F7 (STM32F7), V4 / V4.1 (AT32F4) |
-| PC software | The stock Greaseweazle host tools work unchanged. Logical mode is used by [py8dis](https://github.com/fordp2002/py8dis) (`gw_logical.py`). |
+| PC software | The stock Greaseweazle host tools work unchanged. [`gw_logical.py`](https://github.com/fordp2002/greaseweazle-firmware/blob/logical-tools/tests/hardware/gw_logical.py), on the `logical-tools` branch, is a small Python client for logical mode. |
 
 | Firmware version | Branch | Phase | Encodings implemented |
 |---|---|---|---|
@@ -252,7 +252,7 @@ gap_byte until the index pulse
 
 Sync is 6 × `00` for FM and 12 × `00` for MFM; MFM ID and data marks are preceded by three `A1` bytes with a missing clock, which the CRC covers. If the index pulse comes round before the last data CRC has been written, the status is `ACK_TRACK_TOO_LONG` (the gaps are too long for the drive's speed). No index within 2 seconds gives `ACK_NO_INDEX`, with nothing written.
 
-Layouts used by py8dis:
+Layouts used in the tests:
 
 | Disc | Encoding | Sectors | gap4a | IAM | gap2 | gap3 | Bytes to the last CRC | Track capacity at 300 rpm |
 |---|---|---|---|---|---|---|---|---|
@@ -466,9 +466,11 @@ CI runs them on every push.
 
 ## Trying it from a PC
 
+On the `logical-tools` branch, in `tests/hardware`, with the Python that has the Greaseweazle host software:
+
 ```sh
-PYTHONPATH=py8dis python -m gw_logical --drive A --step 2 39 0          # DFS (FM)
-PYTHONPATH=py8dis python -m gw_logical --drive A --encoding mfm 12 1    # ADFS (MFM)
+python -m gw_logical --drive A --step 2 39 0          # DFS (FM)
+python -m gw_logical --drive A --encoding mfm 12 1    # ADFS (MFM)
 ```
 
 The bring-up check prints the capability block, then a track read, a sector read (normally answered from the cache), and the same sector again with `LFLAG_NO_CACHE`.

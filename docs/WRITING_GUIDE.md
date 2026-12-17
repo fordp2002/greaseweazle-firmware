@@ -279,7 +279,7 @@ revolutions per track, so make it an option: worth it when copying an archive to
 
 ## Reference hosts
 
-- [py8dis](https://github.com/fordp2002/py8dis) `gw_logical.py`: a small Python client for the whole of logical mode,
+- [`gw_logical.py`](https://github.com/fordp2002/greaseweazle-firmware/blob/logical-tools/tests/hardware/gw_logical.py): a small Python client for the whole of logical mode,
   including `write_track()`, and the layouts in the table above.
 - jsbeeb's Greaseweazle support (a BBC Micro emulator, in progress): writes back each track its emulated 8271 or
   1770 has written, once, when the head leaves it, with the emulated machine paused, as described here. The
