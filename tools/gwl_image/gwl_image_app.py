@@ -558,6 +558,9 @@ class Session:
             image, padded = check_image(fmt, data)
         except UsageError as exc:
             fits = [f for f in disc_images.fits(data) if f is not fmt]
+            # Many formats share a size: the file's extension narrows them down.
+            ext = os.path.splitext(name)[1].lower()
+            fits = [f for f in fits if ext in EXTENSIONS[f.image_type]] or fits
             hint = ""
             if fits:
                 names = [f"{f.platform} {f.label}" for f in fits]
@@ -593,7 +596,8 @@ class Session:
         if drive not in DRIVES:
             raise UsageError(f"Drive must be one of {', '.join(DRIVES)}")
         mode = params.get("mode") or "format"
-        command = params.get("command") or disc_writer.MODE_COMMANDS.get(mode, ("",))[0]
+        command = params.get("command") or (disc_writer.default_command(fmt, mode)
+                                            if mode in disc_writer.MODES else "")
         check_mode(mode, command)
         options = WriteOptions(mode, command, bool(params.get("verify", True)),
                                bool(params.get("double_step")), int(params.get("revs") or 0))
@@ -709,10 +713,9 @@ class Session:
             loaded = disc_images.load_to_compare(fmt, ref)
             diffs = compare_image(fmt, self._image, loaded.image, sorted(self._reads),
                                   loaded.absent)
-        # A container's size says nothing: only a plain file can be short.
-        plain = fmt.image_type != "DSK"
         return {"diffs": diffs, "tracks": len(self._reads),
-                "ref_bytes": len(ref) if plain else fmt.image_bytes,
+                # Only a short (or long) file's size matters: headers and packing change it too.
+                "ref_bytes": len(ref) if loaded.padded else fmt.image_bytes,
                 "image_bytes": fmt.image_bytes}
 
     @api

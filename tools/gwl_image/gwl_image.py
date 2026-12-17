@@ -99,11 +99,11 @@ def show(title, items):
 
 def cmd_formats(args, opener):
     print(f"{'Format':18} {'Type':4} {'Cyls':>4} {'Hd':>2} {'Secs':>4} {'Size':>4} "
-          f"{'ID':>2} {'Enc':3} {'kbps':>4} {'Preset':>6}  Description")
+          f"{'ID':>3} {'Enc':3} {'kbps':>4} {'Preset':>6}  Description")
     for f in FORMATS.values():
         print(f"{f.name:18} {f.image_type:4} {f.cyls:4} {f.heads:2} {f.sectors:4} "
-              f"{f.sector_size:4} {f.first_id:2} {gl.LENC_NAMES[f.encoding]:3} "
-              f"{f.rate_kbps:4} {f.preset:6}  {f.description}")
+              f"{f.sector_size:4} {f.first_id:3} {gl.LENC_NAMES[f.encoding]:3} "
+              f"{f.rate_kbps:4} {'-' if f.preset is None else f.preset:>6}  {f.description}")
     return 0
 
 
@@ -204,7 +204,7 @@ def cmd_read(args, opener):
 def cmd_write(args, opener, ask=input):
     fmt = FORMATS[args.format]
     mode = args.mode
-    command = args.command or disc_writer.MODE_COMMANDS[mode][0]
+    command = args.command or disc_writer.default_command(fmt, mode)
     check_mode(mode, command)
     drive = args.drive.upper()
     if drive not in DRIVES:

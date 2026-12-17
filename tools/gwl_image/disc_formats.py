@@ -12,27 +12,38 @@ In memory every image is a plain sector dump, track after track, each
 track's sectors in ID order, cylinder 0 head 0, cylinder 0 head 1 (if there
 are two), cylinder 1 head 0, ... Most image files are exactly that:
 
-    SSD, ADS, ADM, OPD (40 tracks)           one side
-    DSD, ADL, ADF, MGT, TRD, OPD, D80, IMG   two sides
+    SSD, ADS, ADM, OPD (40 tracks)                         one side
+    DSD, ADL, ADF, MGT, TRD, OPD, D80, ST, MSX, HDM, IMG   two sides
 
-so a track starts at (cyl x heads + head) x the track's size. DSK files
-(Spectrum +3, Amstrad PCW) hold the sectors in a container: disc_images.py
-turns each kind of file into the plain dump and back.
+so a track starts at (cyl x heads + head) x the track's size. The others:
+
+    DSK       (Spectrum +3, Amstrad) holds the sectors in a container
+    D81       (Commodore 1581) has head 1's track before head 0's
+    FD        (Thomson) has the whole of side 0, then the whole of side 1
+    ATR       (Atari 8-bit) has a header, and the data inverted: the Atari's
+              disc drives store each byte's bits the other way up
+    VDK       (Dragon) has a header
+
+disc_images.py turns each kind of file into the plain dump and back.
+
+Most formats are presets of the firmware. The Amstrad CPC's are not (their
+`preset` is None): they can be read and written only with the commands that
+are given the geometry, Read Track (64), Read Sector (65) and Write Track (66).
 
 FORMATS is in the order the window offers them: by platform, and within a
 platform the most common first (the owner's order, 15 December 2026).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from gw_link import LENC_FM, LENC_MFM
-from preset_table import PRESETS
+from preset_table import PRESETS, Preset
 
 
 @dataclass(frozen=True)
 class DiscFormat:
     name: str
-    preset: int          # the firmware's preset number
+    preset: int          # the firmware's preset number, or None
     image_type: str      # the kind of image file: a key of EXTENSIONS
     cyls: int
     heads: int
@@ -43,6 +54,7 @@ class DiscFormat:
     rate_kbps: int
     any_head: bool       # don't check H in the IDs (see below)
     description: str
+    layout: Preset       # the track layout, for Write Track (66)
     platform: str = ""   # the window's first choice: Acorn DFS, ZX Spectrum, ...
     label: str = ""      # the format's name within its platform
 
@@ -54,25 +66,21 @@ class DiscFormat:
     def image_bytes(self):
         return self.cyls * self.heads * self.track_bytes
 
-    @property
-    def layout(self):
-        """The preset's track layout (a preset_table.Preset)."""
-        return PRESETS[self.name]
-
     def track_offset(self, cyl, head):
         return (cyl * self.heads + head) * self.track_bytes
 
 
-def _format(name, image_type, platform, label, description, any_head=None):
-    """A format from the firmware's preset `name`. any_head: H in the IDs
-    isn't checked. By default that is so when every ID has the same H: discs
-    made by other tools (and FlashFloppy) may have H = 1 on side 1."""
-    p = PRESETS[name]
+def _format(name, image_type, platform, label, description, any_head=None, layout=None):
+    """A format from the firmware's preset `name`, or from `layout`.
+    any_head: H in the IDs isn't checked. By default that is so when H isn't
+    the head's number: discs made by other tools (and FlashFloppy) may have
+    H = 1 on side 1."""
+    p = layout or PRESETS[name]
     if any_head is None:
-        any_head = p.fixed_h is not None
+        any_head = p.fixed_h is not None or p.swap_h
     return DiscFormat(name, p.number, image_type, p.cyls, p.heads, p.sectors, p.sector_size,
                       p.first_id, LENC_MFM if p.mfm else LENC_FM, p.rate_kbps, any_head,
-                      description, platform, label)
+                      description, p, platform, label)
 
 
 def _dfs(name, label):
@@ -91,6 +99,21 @@ def _zx(name, image_type, label):
 
 def _pc(name, label):
     return _format(name, "IMG", "PC DOS", label, "PC " + label)
+
+
+def _on(platform, short, image_type, name, label):
+    """A format whose platform needs no rules of its own."""
+    return _format(name, image_type, platform, label, f"{short} {label}")
+
+
+def _amstrad(name, label, layout):
+    return _format(name, "DSK", "Amstrad CPC and PCW", label, "Amstrad " + label, layout=layout)
+
+
+# The CPC's own formats have no preset, as their sector IDs start at C1 and
+# 41 hex. As the CPC's firmware formats them: gap 3 of 82, 2:1 interleave.
+CPC_DATA = Preset(None, 40, 1, True, 250, 300, 9, 512, 0xC1, True, 80, 50, 22, 82, 0x4E, 2, 0, 0)
+CPC_SYSTEM = replace(CPC_DATA, first_id=0x41)
 
 
 FORMATS = {f.name: f for f in (
@@ -121,6 +144,37 @@ FORMATS = {f.name: f for f in (
     _zx("zx.rocky.ss40", "IMG", "Rocky, 200K (40 tracks, single-sided)"),
     _zx("zx.rocky.ds80", "IMG", "Rocky, 800K (80 tracks, double-sided)"),
     _zx("zx.quorum.ds80", "IMG", "Quorum (CP/M), 800K"),
+    _amstrad("amstrad.cpc.data", "CPC data disc, 178K", CPC_DATA),
+    _amstrad("amstrad.cpc.system", "CPC system disc, 169K + CP/M tracks", CPC_SYSTEM),
+    _amstrad("amstrad.pcw.180", "PCW, 180K (CF2; also Spectrum +3)", PRESETS["zx.3dos.ss40"]),
+    _amstrad("amstrad.pcw.720", "PCW, 720K (CF2DD; 80 tracks, double-sided)",
+             PRESETS["zx.3dos.ds80"]),
+    _on("Commodore", "Commodore", "D81", "commodore.1581", "1581, 800K (3.5in)"),
+    _on("Atari ST", "Atari ST", "ST", "atarist.720", "720K (double-sided, 9 sectors)"),
+    _on("Atari ST", "Atari ST", "ST", "atarist.360", "360K (single-sided, 9 sectors)"),
+    _on("Atari ST", "Atari ST", "ST", "atarist.800", "800K (double-sided, 10 sectors)"),
+    _on("Atari ST", "Atari ST", "ST", "atarist.880", "880K (double-sided, 11 sectors)"),
+    _on("Atari ST", "Atari ST", "ST", "atarist.400", "400K (single-sided, 10 sectors)"),
+    _on("Atari ST", "Atari ST", "ST", "atarist.440", "440K (single-sided, 11 sectors)"),
+    _on("Atari 8-bit", "Atari", "ATR", "atari.90", "810/1050 single density, 90K"),
+    _on("Atari 8-bit", "Atari", "ATR", "atari.130", "1050 enhanced density, 130K"),
+    _on("MSX", "MSX", "MSX", "msx.2dd", "2DD, 720K (80 tracks, double-sided)"),
+    _on("MSX", "MSX", "MSX", "msx.1dd", "1DD, 360K (80 tracks, single-sided)"),
+    _on("MSX", "MSX", "MSX", "msx.2d", "2D, 360K (40 tracks, double-sided)"),
+    _on("MSX", "MSX", "MSX", "msx.1d", "1D, 180K (40 tracks, single-sided)"),
+    _on("Dragon", "Dragon", "VDK", "dragon.40ss", "180K (40 tracks, single-sided)"),
+    _on("Dragon", "Dragon", "VDK", "dragon.40ds", "360K (40 tracks, double-sided)"),
+    _on("Dragon", "Dragon", "VDK", "dragon.80ss", "360K (80 tracks, single-sided)"),
+    _on("Dragon", "Dragon", "VDK", "dragon.80ds", "720K (80 tracks, double-sided)"),
+    _on("Tandy CoCo", "CoCo", "JVC", "coco.decb", "Disk BASIC, 157K (35 tracks)"),
+    _on("Tandy CoCo", "CoCo", "JVC", "coco.decb.40t", "Disk BASIC, 180K (40 tracks)"),
+    _on("Tandy CoCo", "CoCo", "JVC", "coco.os9.40ss", "OS-9, 180K (40 tracks, single-sided)"),
+    _on("Tandy CoCo", "CoCo", "JVC", "coco.os9.40ds", "OS-9, 360K (40 tracks, double-sided)"),
+    _on("Tandy CoCo", "CoCo", "JVC", "coco.os9.80ds", "OS-9, 720K (80 tracks, double-sided)"),
+    _on("Tandy CoCo", "CoCo", "JVC", "coco.os9.80ss", "OS-9, 360K (80 tracks, single-sided)"),
+    _on("Thomson", "Thomson", "FD", "thomson.1s320", "320K (3.5in, single-sided)"),
+    _on("Thomson", "Thomson", "FD", "thomson.2s320", "640K (3.5in, double-sided)"),
+    _on("PC-98 and X68000", "PC-98 and X68000", "HDM", "pc98.2hd", "2HD, 1.2M (360 rpm drive)"),
     _pc("ibm.1440", "3.5in 1.44M (HD)"),
     _pc("ibm.720", "3.5in 720K (DD)"),
     _pc("ibm.360", "5.25in 360K"),
@@ -128,12 +182,16 @@ FORMATS = {f.name: f for f in (
     _pc("ibm.180", "5.25in 180K, single-sided"),
     _pc("ibm.320", "5.25in 320K"),
     _pc("ibm.160", "5.25in 160K, single-sided"),
+    _pc("ibm.1680", "3.5in 1.68M (HD, 21 sectors; also Microsoft DMF)"),
+    _pc("ibm.800", "3.5in 800K (DD, 10 sectors)"),
     _pc("ibm.2880", "3.5in 2.88M (ED; beyond today's firmware)"),
 )}
 
 EXTENSIONS = {"SSD": (".ssd",), "DSD": (".dsd",), "ADS": (".ads",), "ADM": (".adm",),
               "ADL": (".adl",), "ADF": (".adf",), "DSK": (".dsk",), "MGT": (".mgt",),
-              "TRD": (".trd",), "OPD": (".opd",), "D80": (".d80",), "IMG": (".img", ".ima")}
+              "TRD": (".trd",), "OPD": (".opd",), "D80": (".d80",), "D81": (".d81",), "ST": (".st",),
+              "ATR": (".atr",), "MSX": (".dsk",), "VDK": (".vdk",), "JVC": (".dsk", ".jvc"),
+              "FD": (".fd",), "HDM": (".hdm", ".xdf"), "IMG": (".img", ".ima")}
 PLATFORMS = list(dict.fromkeys(f.platform for f in FORMATS.values()))
 
 
@@ -143,7 +201,7 @@ PLATFORMS = list(dict.fromkeys(f.platform for f in FORMATS.values()))
 # Track (66) has the host give it: the same gaps, interleave and skew, from
 # the same table, so the two commands write the same track.
 
-LAYOUTS = {name: PRESETS[name] for name in FORMATS}
+LAYOUTS = {f.name: f.layout for f in FORMATS.values()}
 
 
 def sector_order(nsec, layout, cyl, head):

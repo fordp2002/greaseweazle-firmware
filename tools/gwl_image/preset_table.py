@@ -29,6 +29,13 @@ class Preset:
     cskew: int
     hskew: int
     fixed_h: int = None  # H in every ID, or None for the head's number
+    swap_h: bool = False  # H in the IDs is the other head's number
+
+    def id_h(self, head):
+        """H in the IDs of the track under `head`."""
+        if self.swap_h:
+            return 1 - head
+        return head if self.fixed_h is None else self.fixed_h
 
 
 PRESETS = {
@@ -57,6 +64,10 @@ PRESETS = {
     "coco.os9.40ds": Preset(22, 40, 2, True, 250, 300, 18, 256, 1, False, 32, 0, 22, 24, 0x4E, 3, 0, 0),
     "coco.os9.80ss": Preset(23, 80, 1, True, 250, 300, 18, 256, 1, False, 32, 0, 22, 24, 0x4E, 3, 0, 0),
     "coco.os9.80ds": Preset(24, 80, 2, True, 250, 300, 18, 256, 1, False, 32, 0, 22, 24, 0x4E, 3, 0, 0),
+    "commodore.1581": Preset(25, 80, 2, True, 250, 300, 10, 512, 1, False, 80, 0, 22, 30, 0x4E, 1, 0, 0, None, True),
+    "commodore.cmd.fd2000.dd": Preset(26, 81, 2, True, 250, 300, 10, 512, 1, False, 80, 0, 22, 30, 0x4E, 1, 0, 0, None, True),
+    "commodore.cmd.fd2000.hd": Preset(27, 81, 2, True, 500, 300, 10, 1024, 1, False, 80, 0, 22, 116, 0x4E, 1, 0, 0, None, True),
+    "commodore.cmd.fd4000.ed": Preset(28, 81, 2, True, 1000, 300, 20, 1024, 1, False, 80, 0, 41, 116, 0x4E, 1, 0, 0, None, True),
     "dec.rx01": Preset(29, 77, 1, False, 250, 360, 26, 128, 1, True, 40, 26, 11, 26, 0xFF, 1, 0, 0),
     "dec.rx50": Preset(30, 80, 1, True, 250, 300, 10, 512, 1, True, 40, 50, 22, 36, 0x4E, 1, 0, 0),
     "dragon.40ss": Preset(31, 40, 1, True, 250, 300, 18, 256, 1, False, 32, 0, 22, 24, 0x4E, 2, 0, 0),
@@ -132,10 +143,6 @@ PRESETS = {
 
 # Their tracks are not all alike, so gwl_image can't offer them.
 NOT_UNIFORM = (
-    "commodore.1581",
-    "commodore.cmd.fd2000.dd",
-    "commodore.cmd.fd2000.hd",
-    "commodore.cmd.fd4000.ed",
     "ensoniq.mirage",
     "epson.qx10.logo",
     "epson.qx10.booter",

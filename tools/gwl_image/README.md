@@ -4,7 +4,7 @@
 
 **Greaseweazle Logical** is firmware for the Greaseweazle that can decode floppy sectors on the device itself. You ask for a track or a sector, and only the sector data comes back over USB, with no flux to decode on the host. gwl_image lets you try it before you decide whether to support it in an emulator. It reads discs into image files, writes image files to discs, and shows you every command and reply as it goes. How writing works, and why, is in [docs/WRITING_PLAN.md](docs/WRITING_PLAN.md).
 
-- **Images:** Acorn DFS `.ssd` and `.dsd` (40 or 80 tracks), Acorn ADFS (`.adl`, `.adm`, `.ads`, `.adf`), ZX Spectrum (+3 and Amstrad PCW `.dsk`, +D `.mgt`, TR-DOS `.trd`, Opus `.opd` and others), and PC `.img` from 160K to 2.88M.
+- **Images:** Acorn DFS `.ssd` and `.dsd` (40 or 80 tracks), Acorn ADFS (`.adl`, `.adm`, `.ads`, `.adf`), ZX Spectrum (+3 and Amstrad PCW `.dsk`, +D `.mgt`, TR-DOS `.trd`, Opus `.opd` and others), Amstrad CPC and PCW `.dsk`, Commodore 1581 `.d81`, Atari ST `.st` (and `.msa`, to write), Atari 8-bit `.atr`, MSX `.dsk`, Dragon `.vdk`, Tandy CoCo `.dsk`, Thomson `.fd`, PC-98 and X68000 `.hdm`, and PC `.img` from 160K to 2.88M.
 - **Commands:** Read Track (64), Read Sector (65) and the preset Read Sectors (74), or Read Sectors FDC (82) on boards with the FDC engine. Choose more than one, and each track is read with each of them and the results compared.
 - **Writing:** Write Sectors (75) or Write Track (66) to lay each track out afresh, or Write Sectors FDC (83) to replace only the sectors' data on a formatted disc.
 - **Firmware:** Greaseweazle Logical, protocol 2. The window needs 2.10 or later (it finds drives with Probe Drive). The command line works with earlier versions; its Read Sectors needs 2.05 or later.
@@ -21,7 +21,7 @@ A switch at the top chooses what to do: **Read a disc**, **Format and write** (e
 When reading, the window is four steps, each with a coloured note saying how it went:
 
 1. **Greaseweazle.** The list names each Greaseweazle plugged in by model and firmware, e.g. *Greaseweazle Next · Greaseweazle Logical 2.10 · /dev/ttyACM0*. The window needs **Greaseweazle Logical 2.10 or later**; anything older, or stock firmware, is listed as such and can't be connected. The window remembers the one used last. On connecting, it looks for drives with **Probe Drive (78)**: one command per drive number, whose whole check (`PROBE_O_WHOLE`) is done in the firmware: step to track 0, watch the index with the motors off, tell a Gotek from a real drive, and on a real drive start the motor and watch again. The window lists each drive number as it is probed: *nothing*, or e.g. *Gotek, disc in, 300 rpm*. The Shugart bus is searched first, the PC bus only if no disc turned up there. **Look for drives again** repeats it. On the bench the search takes about 5 s on the Greaseweazle Next: 1.4 s for each empty drive number, about 2.5 s for the Gotek.
-2. **Drive and disc.** This step, and the ones after it, can't be used until step 1 is done, search included. The drive found with a disc is already chosen, and the drive list shows what was found on each. Choose the **platform** (Acorn DFS, Acorn ADFS, ZX Spectrum, PC DOS), then the **disc format**: each list has the most common first, and names the file type (`.ssd`, `.adl`, `.dsk`, `.img`, ...). Each platform remembers the format last chosen on it. Then, and whenever the drive or format changes, the drive is checked:
+2. **Drive and disc.** This step, and the ones after it, can't be used until step 1 is done, search included. The drive found with a disc is already chosen, and the drive list shows what was found on each. Choose the **platform** (Acorn DFS, ZX Spectrum, Atari ST, PC DOS and so on), then the **disc format**: each list has the most common first, and names the file type (`.ssd`, `.adl`, `.dsk`, `.img`, ...). Each platform remembers the format last chosen on it. Then, and whenever the drive or format changes, the drive is checked:
    - **no drive** (track 0 never found);
    - **no disc** (no index pulses);
    - **the wrong format** (track 0 has no first sector in it);
@@ -151,9 +151,16 @@ Every command is: command byte, total length, arguments. Every answer starts wit
   - **+D (`.mgt`):** the two sides' tracks alternate in the file. Some `.img` files of +D discs hold all of side 0 first; they are the same size and can't be told apart, so don't open one as an `.mgt`.
   - **TR-DOS (`.trd`):** only the 80-track, double-sided disc has a preset. A file that says it is one of TR-DOS's other three sizes is refused. Both sides have H = 0 in their IDs.
   - **The rest** (Timex, Kempston, Watford, Turbodrive, Rocky, Quorum) use plain `.img` files, and have been tested against the simulation only.
-- **`.dsk` files** are containers, with each sector's ID and how its read ended. Both versions are read (standard and extended), and extended ones are written.
+- **Amstrad CPC:** the data format (sector IDs from C1) and the system format (from 41 hex), both 40 tracks, single-sided. The firmware has no preset for either, so they are read with Read Track or Read Sector and written with Write Track; Read Sectors, Write Sectors and Write by sectors can't be used, and the window greys them out. The PCW's two formats are the Spectrum +3's presets.
+- **Commodore 1581 (`.d81`):** the 1581 numbers its sides the other way round: H = 1 under head 0. The file has side 0's track first, which is head 1's. A `.d81` with error bytes at the end is accepted if they record no errors. The 1541's and 1571's discs are GCR, which the firmware can't decode yet.
+- **Atari ST (`.st`):** 9, 10 or 11 sectors a track, 80 tracks. A packed `.msa` can be opened to write or compare, but discs are saved as `.st`. Discs formatted to 81 or 82 tracks are refused.
+- **Atari 8-bit (`.atr`):** single density (FM) and the 1050's enhanced density. The Atari's drives store every byte inverted, so the hex view shows the disc's bytes and the file holds the true ones. The preset lays sectors out one after another, which a real Atari reads, but slowly. Double density (180K) has no preset. The rates (130 and 260 kbit/s) suit discs from the Atari's 288 rpm drives read at 300 rpm.
+- **MSX, Dragon and CoCo:** `.vdk` files have a header with the geometry, which is checked. CoCo `.dsk` (JVC) files are saved without a header, and one that is there is checked. On a Gotek, name a CoCo image `.jvc`, as FlashFloppy takes `.dsk` for another kind.
+- **Thomson (`.fd`):** the 3.5 in discs only. The file holds all of side 0, then all of side 1.
+- **PC-98 and X68000 (`.hdm`, `.xdf`):** the 1.2M 2HD format, which needs a 360 rpm drive. `.d88` files can't be opened yet.
+- **`.dsk` files** (Spectrum +3 and Amstrad) are containers, with each sector's ID and how its read ended. Both versions are read (standard and extended), and extended ones are written.
   - **Reading a disc:** a sector with a bad data CRC or a deleted data mark is marked so in the file. A sector never found is left out, and a track not read is marked as not formatted. Nothing is filled in.
-  - **Writing a disc:** the file must hold every sector of the format, all of them good. Copy-protected discs, CPC discs (whose sector IDs start at C1) and discs with data past track 39 are refused, with the first reason. Blank tracks past the last are left out.
+  - **Writing a disc:** the file must hold every sector of the format, all of them good. Copy-protected discs and discs with data past the format's last track are refused, with the first reason. Blank tracks past the last are left out.
 - **2.88M:** 2.88M discs need 1000 kbit/s. Today's firmware stops at 500 kbit/s for MFM, so it refuses them (ACK_BAD_RATE). The format is in the table to exercise that refusal.
 - **Data rate:** the rate setting (`--rate`) changes the rate for Read Track and Read Sector, e.g. 300 for a 360K disc in a 1.2M drive. Read Sectors always uses the preset's rate.
 - **Preset numbers, geometry and layouts** come from the firmware's preset table, through `preset_table.py`. Numbers are only ever added, never changed. After the firmware's table changes, run `tools/gen_preset_table.py`; a test fails until you do. Get Preset and Find Preset are not built yet, so the program can't ask the firmware for them.
@@ -171,7 +178,7 @@ Every command is: command byte, total length, arguments. Every answer starts wit
 | `disc_writer.py` | Writing a disc track by track: both modes, verify, and the checks before the first track |
 | `disc_formats.py` | The formats offered: which presets, their names and kinds of image file, and the order of a track's sectors |
 | `preset_table.py` | The firmware's presets: geometry, gaps, interleave and skew. Generated by `tools/gen_preset_table.py`; don't edit |
-| `disc_images.py` | Image files: `.dsk` containers read and written, and the checks on every other kind |
+| `disc_images.py` | Image files: `.dsk` containers, headers, track order and `.msa` unpacking, and the checks on every kind |
 | `sim_gw.py` | The simulated Greaseweazle and its demo disc |
 | `tests/` | Tests on the PC, all against the simulation |
 | `docs/WRITING_PLAN.md` | Writing: the two write modes, commands, safety, errors, code and tests |
@@ -223,8 +230,26 @@ Every common Spectrum format, with the same Greaseweazle Next on 2.10 and FlashF
 | `zx.trdos.ds80` | 99 s, same | 99 s, same | 74 s, same |
 | `zx.opus.ds80` | 99 s, same | 99 s, same | 75 s, same |
 
-- **Not yet tested:** the same formats as `.dsk`, `.mgt`, `.trd` and `.opd` files on the Gotek (slots 930–933, 300 and 301), which need the new tests stick. Real discs haven't been tried.
+- **As Spectrum files:** the `.dsk`, `.mgt`, `.trd` and `.opd` scratch discs on the Gotek (slots 930–933) were each written whole with 83 by the hardware kit and read back the same in logical mode and as stock flux. The CP/M Plus `.dsk` (slot 300) also read whole, the same. Real discs haven't been tried.
 - **Only one program at a time.** The first run failed because the PC tests opened the same port and reset the link. gwl_image now takes the port for itself, and the tests can't see a real Greaseweazle. `gw` doesn't take the port for itself, so it can still interrupt.
+
+### Other common formats (17 December 2026)
+
+Same method, on scratch slot 915 (an HFE), with the same firmware and FlashFloppy. Each disc was checked as it was written. Those written with 66 and 83 were then read whole with Read Track (64) and Read Sectors (74), and compared with the file. The slot was put back afterwards.
+
+| Format | Format and write, 75 | Format and write, 66 | Write by sectors, 83 |
+|---|---|---|---|
+| `amstrad.cpc.data` | no preset | 27 s, same (read with 64 and 65) | no preset |
+| `commodore.1581` | 99 s, same | 99 s, same | 75 s, same |
+| `atarist.720` | 83 s, same | 83 s, same | 73 s, same |
+| `dragon.80ds` | 99 s, same | 99 s, same | 74 s, same |
+| `coco.os9.80ds` | 99 s, same | 99 s, same | 74 s, same |
+| `thomson.2s320` | 99 s, same | 99 s, same | 73 s, same |
+| `ibm.800` | 99 s, same | 99 s, same | 75 s, same |
+| `atarist.880` | **failed:** C0 H0 R1 read back as not found | not run | not run |
+
+- **Atari ST 880K:** probably the scratch slot, not the format. At 261 kbit/s a turn is about 104,400 cells, and the HFE's tracks hold 100,000, so the end of the track would overwrite its first sector. An `.st` file on the stick would settle it. 440K is the same.
+- **Tested in simulation only:** Atari 8-bit (its rates don't fit the scratch HFEs either), PC-98 and 1.68M (no high-density HFE slot), and the other sizes of the formats above. MSX tracks are laid out as the PC's. None has been tried as its own file type on the Gotek, or on a real disc.
 
 ## Tests
 

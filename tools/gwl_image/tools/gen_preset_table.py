@@ -8,7 +8,8 @@ The firmware's table (gw-next src/presets_table.c) is itself generated from
 the Greaseweazle host's diskdefs, so gwl_image, the firmware and `gw` all
 lay a track out the same way. Presets whose tracks differ from one another,
 or that mix sector sizes or number their sectors from a list, are left out:
-gwl_image gives every track of a disc the same layout.
+gwl_image gives every track of a disc the same layout. The one difference
+allowed is H in the IDs: the Commodore 1581 has head 0's as 1, and head 1's 0.
 
     tools/gen_preset_table.py [path/to/presets_table.c]
 """
@@ -52,6 +53,13 @@ class Preset:
     cskew: int
     hskew: int
     fixed_h: int = None  # H in every ID, or None for the head's number
+    swap_h: bool = False  # H in the IDs is the other head's number
+
+    def id_h(self, head):
+        """H in the IDs of the track under `head`."""
+        if self.swap_h:
+            return 1 - head
+        return head if self.fixed_h is None else self.fixed_h
 
 
 '''
@@ -60,6 +68,15 @@ class Preset:
 def rows(text, name):
     body = re.search(name + r"\[\] = \{(.*?)\n\};", text, re.S).group(1)
     return [[x.strip() for x in m.split(",")] for m in re.findall(r"\{([^{}]*)\}", body)]
+
+
+def swapped_heads(layouts, rules):
+    """Two rules, one a head, for the same track but for H = 1, then H = 0."""
+    if len(rules) != 2 or rules[0][:2] != rules[1][:2] or [r[2] for r in rules] != ["1", "2"]:
+        return False
+    a, b = (layouts[int(r[3])] for r in rules)
+    return (a[:6] + a[7:] == b[:6] + b[7:] and "PL_FIXED_H" in a[0].split("|")
+            and (a[6], b[6]) == ("1", "0"))
 
 
 def generate(text):
@@ -71,6 +88,9 @@ def generate(text):
         name = name.strip('"')
         cyls, heads = int(cyls), int(heads)
         c0, c1, head_mask, layout = (int(x) for x in rules[int(first_rule)])
+        swap = swapped_heads(layouts, rules[int(first_rule):int(first_rule) + int(nr_rules)])
+        if swap:
+            nr_rules, head_mask = 1, 3
         all_heads = (1 << heads) - 1
         (flags, rate, rpm, nsec, size, first_id, h, interleave, cskew, hskew,
          gap1, gap2, gap3, gap4a, gap_byte, _nr_ids) = layouts[layout]
@@ -83,7 +103,7 @@ def generate(text):
                   128 << int(size), int(first_id), "PL_IAM" in flags, int(gap4a), int(gap1),
                   int(gap2), int(gap3)]
         text_values = ", ".join(str(v) for v in values)
-        fixed_h = f", {int(h)}" if "PL_FIXED_H" in flags else ""
+        fixed_h = ", None, True" if swap else f", {int(h)}" if "PL_FIXED_H" in flags else ""
         lines.append(f'    "{name}": Preset({text_values}, 0x{int(gap_byte, 16):02X}, '
                      f"{int(interleave)}, {int(cskew)}, {int(hskew)}{fixed_h}),")
     out = HEADER + "PRESETS = {\n" + "\n".join(lines) + "\n}\n"

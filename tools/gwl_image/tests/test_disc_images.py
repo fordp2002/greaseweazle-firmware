@@ -238,3 +238,128 @@ def test_demo_trdos_disc_is_one_flashfloppy_would_load():
     free_sec, free_trk = image[0x8E1], image[0x8E2]
     free = int.from_bytes(image[0x8E5:0x8E7], "little")
     assert free_sec + 16 * free_trk + free == TRDOS.image_bytes // 256
+
+
+# --- Headers, track order and inverted data ---------------------------------------
+
+def track_of(fmt, image, cyl, head):
+    off = fmt.track_offset(cyl, head)
+    return image[off:off + fmt.track_bytes]
+
+
+@pytest.mark.parametrize("name", list(FORMATS))
+def test_every_format_saves_and_loads(name):
+    fmt = FORMATS[name]
+    image = trdos_image() if fmt is TRDOS else random_image(fmt)
+    data = disc_images.save(fmt, image)
+    loaded = disc_images.load(fmt, data)
+    assert loaded.image == image and not loaded.padded and not loaded.problems
+    assert disc_images.load_to_compare(fmt, data).image == image
+    assert fmt in disc_images.fits(data)
+    for cyl, head, pos in ((0, 0, 0), (2, fmt.heads - 1, 3), (fmt.cyls - 1, 0, fmt.sectors - 1)):
+        off = disc_images.sector_offset(fmt, cyl, head, pos)
+        want = track_of(fmt, image, cyl, head)[pos * fmt.sector_size:(pos + 1) * fmt.sector_size]
+        got = data[off:off + fmt.sector_size]
+        assert (bytes(b ^ 0xFF for b in got) if fmt.image_type == "ATR" else got) == want
+
+
+@pytest.mark.parametrize("name, size", [
+    ("commodore.1581", 819200), ("atarist.720", 737280), ("atari.90", 92176),
+    ("atari.130", 133136), ("msx.2dd", 737280), ("dragon.40ss", 184332), ("coco.decb", 161280),
+    ("thomson.1s320", 327680), ("pc98.2hd", 1261568), ("ibm.1680", 1720320)])
+def test_file_sizes(name, size):
+    fmt = FORMATS[name]
+    assert len(disc_images.save(fmt, bytes(fmt.image_bytes))) == size
+
+
+@pytest.mark.parametrize("name, module, cls", [("commodore.1581", "d81", "D81"),
+                                               ("thomson.2s320", "fd", "FD"),
+                                               ("atarist.720", "img", "IMG"),
+                                               ("pc98.2hd", "hdm", "HDM")])
+def test_greaseweazle_host_agrees_on_track_order_and_ids(name, module, cls):
+    """The host's own image classes and disc definitions put the same data,
+    under the same IDs, on each track."""
+    import importlib
+    codec = pytest.importorskip("greaseweazle.codec.codec")
+    fmt = FORMATS[name]
+    image = random_image(fmt)
+    diskdef = codec.get_diskdef(name)
+    img = getattr(importlib.import_module("greaseweazle.image." + module), cls)("x", diskdef)
+    img.from_bytes(disc_images.save(fmt, image))
+    for cyl, head in ((0, 0), (0, 1), (5, 0), (fmt.cyls - 1, 1)):
+        track = img.get_track(cyl, head)
+        assert bytes(track.get_img_track()) == track_of(fmt, image, cyl, head)
+        assert {s.idam.h for s in track.sectors} == {fmt.layout.id_h(head)}
+
+
+def test_greaseweazle_host_msa_opens():
+    """An .msa the host packed is the .st it was made from."""
+    pytest.importorskip("greaseweazle.codec.codec")
+    from greaseweazle.image import msa
+    codec = sys.modules["greaseweazle.codec.codec"]
+    fmt = FORMATS["atarist.720"]
+    image = bytearray(random_image(fmt))
+    image[5000:40000] = b"\xe5" * 35000           # runs, of the marker byte itself too
+    image[100000:200000] = bytes(100000)
+    out = msa.MSA("x", None)
+    diskdef = codec.get_diskdef(fmt.name)
+    for cyl in range(fmt.cyls):
+        for head in range(2):
+            track = diskdef.mk_track(cyl, head)
+            track.set_img_track(track_of(fmt, bytes(image), cyl, head))
+            out.emit_track(cyl, head, track)
+    data = out.get_image()
+    assert len(data) < fmt.image_bytes
+    assert disc_images.load(fmt, data).image == image
+    assert disc_images.fits(data) == [fmt]
+    with pytest.raises(UsageError, match="cut short"):
+        disc_images.load(fmt, data[:-10])
+    with pytest.raises(UsageError, match="tracks 0 to 79"):
+        disc_images.load(FORMATS["atarist.360"], data)
+
+
+def test_atr_header_and_inverted_data():
+    fmt = FORMATS["atari.90"]
+    data = disc_images.save(fmt, b"\x00" * fmt.image_bytes)
+    assert data[:16] == bytes.fromhex("9602801680") + bytes(11)
+    assert set(data[16:]) == {0xFF}
+    assert disc_images.load(fmt, data[16:]).image == bytes(fmt.image_bytes)   # a headerless .xfd
+    double = data[:4] + b"\x00\x01" + data[6:]
+    with pytest.raises(UsageError, match="256-byte"):
+        disc_images.load(fmt, double)
+    # Nothing read: zeros in the file, not zeros inverted.
+    assert set(disc_images.save(fmt, bytes(fmt.image_bytes), {})[16:]) == {0}
+
+
+def test_vdk_geometry_is_checked():
+    ss, ds = FORMATS["dragon.80ss"], FORMATS["dragon.40ds"]   # the same size
+    data = disc_images.save(ds, random_image(ds))
+    with pytest.raises(UsageError, match="40 tracks and 2"):
+        disc_images.load(ss, data)
+    assert disc_images.fits(data) == [ds]
+
+
+def test_jvc_header():
+    fmt = FORMATS["coco.os9.40ds"]
+    image = random_image(fmt)
+    assert disc_images.load(fmt, bytes([18, 2]) + image).image == image
+    with pytest.raises(UsageError, match="header says"):
+        disc_images.load(FORMATS["coco.os9.80ss"], bytes([18, 2]) + image)
+
+
+def test_d81_with_error_bytes():
+    fmt = FORMATS["commodore.1581"]
+    image = random_image(fmt)
+    data = disc_images.save(fmt, image)
+    assert disc_images.load(fmt, data + b"\x01" * 3200).image == image
+    with pytest.raises(UsageError, match="errors"):
+        disc_images.load(fmt, data + b"\x01" * 3199 + b"\x05")
+
+
+def test_cpc_sector_ids():
+    for name, first in (("amstrad.cpc.data", 0xC1), ("amstrad.cpc.system", 0x41)):
+        fmt = FORMATS[name]
+        data = disc_images.save(fmt, random_image(fmt))
+        _cyls, _sides, tracks = disc_images.parse_dsk(data)
+        assert [s.r for s in tracks[(7, 0)]] == list(range(first, first + 9))
+        assert disc_images.fits(data) == [fmt]

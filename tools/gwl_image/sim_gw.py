@@ -17,10 +17,10 @@ import struct
 import time
 
 import gw_link as gl
-from disc_formats import FORMATS, LAYOUTS, sector_order
+from disc_formats import FORMATS, sector_order
 
 MISSING = b"MISSING SECTOR:"
-PRESETS = {f.preset: f for f in FORMATS.values()}
+PRESETS = {f.preset: f for f in reversed(FORMATS.values()) if f.preset is not None}
 RATES = {gl.LENC_FM: (100, 300), gl.LENC_MFM: (200, 500)}
 
 
@@ -41,7 +41,9 @@ class FakeDisc:
         n = gl.size_code(fmt.sector_size)
         for cyl in range(fmt.cyls):
             for head in range(fmt.heads):
-                h = head if head == 0 or side1_h is None else side1_h
+                h = fmt.layout.id_h(head) if fmt.layout.swap_h else head
+                if head == 1 and side1_h is not None:
+                    h = side1_h
                 base = fmt.track_offset(cyl, head)
                 disc.tracks[(cyl * step, head)] = [
                     {"c": cyl, "h": h, "r": fmt.first_id + p, "n": n, "status": gl.LSEC_OK,
@@ -401,8 +403,8 @@ class FakeSerial:
                 for i, st in enumerate(statuses))
 
         def finish_logical(data):
-            lay = LAYOUTS[fmt.name]
-            h = head if lay.fixed_h is None else lay.fixed_h
+            lay = fmt.layout
+            h = lay.id_h(head)
             st = gl.LSEC_DELETED if flags & gl.PFLAG_DELETED else gl.LSEC_OK
             sectors = [{"c": cyl, "h": h, "r": fmt.first_id + i, "n": n, "status": st,
                         "data": data[i * size:(i + 1) * size]}

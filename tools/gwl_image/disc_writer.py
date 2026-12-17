@@ -8,7 +8,7 @@ The plan is docs/WRITING_PLAN.md. Two modes:
 
   format   Format and write: every track written whole in the format's
            layout, with Write Sectors (75, the firmware lays the track out)
-           or Write Track (66, laid out here from disc_formats.LAYOUTS).
+           or Write Track (66, laid out here from the format's layout).
            The disc needn't be formatted. Verify reads each track back with
            Read Sectors (74), not from the cache, and compares it.
   sectors  Write by sectors: Write Sectors FDC (83) finds each sector's ID
@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 import disc_images
 import gw_link as gl
-from disc_formats import LAYOUTS, sector_order
+from disc_formats import sector_order
 from disc_reader import NO_DRIVE, DiscReader, ReadOptions, UsageError
 
 MODES = {
@@ -85,6 +85,18 @@ class TrackWrite:
         return sum(1 for s in self.statuses if s == gl.LSEC_OK)
 
 
+def default_command(fmt, mode):
+    """The usual command: Format and write needs a preset for Write Sectors."""
+    if mode == "format" and fmt.preset is None:
+        return "track"
+    return MODE_COMMANDS[mode][0]
+
+
+def verify_command(fmt):
+    """The command Format and write reads a track back with."""
+    return "track" if fmt.preset is None else "sectors"
+
+
 def command_name(how):
     return COMMANDS[how]
 
@@ -111,7 +123,10 @@ def check_firmware(gw, fmt, options):
     if fmt.rate_kbps > 500:
         raise UsageError(f"{fmt.description} needs {fmt.rate_kbps} kbit/s: logical mode "
                          "writes MFM at up to 500")
-    if options.command in ("sectors", "fdc") or options.verify:
+    if options.command in ("sectors", "fdc") and fmt.preset is None:
+        raise UsageError(f"The firmware has no preset for {fmt.name}, so it can only be written "
+                         "with Write Track (Format and write)")
+    if options.command in ("sectors", "fdc") or (options.verify and fmt.preset is not None):
         if lg.nr_presets == 0 or fmt.preset >= lg.nr_presets:
             raise UsageError("This firmware has no preset for this format")
     if options.command == "fdc" and not fw.fork_features & gl.GW_FEAT_FDC:
@@ -140,7 +155,7 @@ class DiscWriter:
         self.fmt = fmt
         self.opt = options
         self.image = image
-        self.reader = DiscReader(gw, fmt, ReadOptions(["sectors"], double_step=options.double_step))
+        self.reader = DiscReader(gw, fmt, ReadOptions([verify_command(fmt)], double_step=options.double_step))
 
     def seek_cyl(self, cyl):
         try:
@@ -156,9 +171,9 @@ class DiscWriter:
 
     def _write_track_66(self, cyl, head, data):
         fmt = self.fmt
-        lay = LAYOUTS[fmt.name]
+        lay = fmt.layout
         n = gl.size_code(fmt.sector_size)
-        h = head if lay.fixed_h is None else lay.fixed_h
+        h = lay.id_h(head)
         order = sector_order(fmt.sectors, lay, cyl, head)
         sectors = [(cyl, h, fmt.first_id + i, n, 0) for i in order]
         ordered = b"".join(data[i * fmt.sector_size:(i + 1) * fmt.sector_size] for i in order)
@@ -224,7 +239,7 @@ class DiscWriter:
 
     def _verify(self, tw, data):
         fmt = self.fmt
-        got, _results = self.reader._read_positions("sectors", tw.cyl, tw.head,
+        got, _results = self.reader._read_positions(verify_command(fmt), tw.cyl, tw.head,
                                                     list(range(fmt.sectors)), no_cache=True)
         for p in range(fmt.sectors):
             s = got[p]

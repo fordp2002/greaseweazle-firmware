@@ -94,7 +94,17 @@ async function main()
 		check("the drive search picked the Gotek on drive 1", await page.inputValue("#sel-drive") === "1" && (await page.textContent("#search-banner")).includes("Drive 1 (Shugart bus): Gotek, disc in, 300 rpm"), await page.textContent("#search-banner"));
 		check("a DFS check of a PC disc says the format is wrong", (await page.textContent("#drive-banner")).includes("is the disc format right?"), await page.textContent("#drive-banner"));
 		const platforms = await page.$$eval("#sel-platform option", (o) => o.map((x) => x.value));
-		check("platforms: Acorn DFS, Acorn ADFS, ZX Spectrum, PC DOS", platforms.join("|") === "Acorn DFS|Acorn ADFS|ZX Spectrum|PC DOS", platforms);
+		const wanted = "Acorn DFS|Acorn ADFS|ZX Spectrum|Amstrad CPC and PCW|Commodore|Atari ST|Atari 8-bit|MSX|Dragon|Tandy CoCo|Thomson|PC-98 and X68000|PC DOS";
+		check("platforms, in order", platforms.join("|") === wanted, platforms);
+		// The CPC has no preset, so Read Sectors gives way to Read Track, and comes back after.
+		await page.check("#chk-details");
+		await page.check('#cmd-list input[value="sectors"]');
+		await page.selectOption("#sel-platform", "Amstrad CPC and PCW");
+		check("CPC: Read Sectors is greyed out, Read Track used", await page.isDisabled('#cmd-list input[value="sectors"]') && (await page.textContent("#read-using")).startsWith("Reads with Read Track"), await page.textContent("#read-using"));
+		await page.selectOption("#sel-platform", "Atari ST");
+		check("Atari ST: Read Sectors again", (await page.textContent("#read-using")).startsWith("Reads with Read Sectors"), await page.textContent("#read-using"));
+		await page.check('#cmd-list input[value="track"]');
+		await page.uncheck("#chk-details");
 		await page.selectOption("#sel-platform", "Acorn DFS");
 		const dfs = await page.$$eval("#sel-format option", (o) => o.map((x) => x.value));
 		check("DFS formats: 80 SSD, 80 DSD, 40 SSD, 40 DSD", dfs.join("|") === "acorn.dfs.ss80|acorn.dfs.ds80|acorn.dfs.ss|acorn.dfs.ds", dfs);

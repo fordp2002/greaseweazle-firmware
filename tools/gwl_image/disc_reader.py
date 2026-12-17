@@ -126,6 +126,9 @@ def check_firmware(gw, fmt, commands, fdc):
     if fmt.sector_size > 128 << lg.max_size_code:
         raise UsageError(f"This firmware can't read {fmt.sector_size}-byte sectors")
     if "sectors" in commands:
+        if fmt.preset is None:
+            raise UsageError(f"The firmware has no preset for {fmt.name}, so Read Sectors can't "
+                             "read it: use Read Track or Read Sector")
         if lg.nr_presets == 0:
             raise UsageError("This firmware has no preset commands (Greaseweazle Logical "
                              "2.05 or later)")

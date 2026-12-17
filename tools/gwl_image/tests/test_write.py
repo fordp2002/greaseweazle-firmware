@@ -120,6 +120,10 @@ def test_format_and_write_every_format(name, command):
     fmt = FORMATS[name]
     ser = FakeSerial(FakeDisc())  # a blank disc
     image = image_for(fmt)
+    if fmt.preset is None and command == "sectors":
+        with pytest.raises(UsageError, match="no preset"):
+            disc_writer.check_firmware(running(ser), fmt, WriteOptions("format", command))
+        return
     done = write_disc(running(ser), fmt, WriteOptions("format", command), image)
     assert len(done) == fmt.cyls * fmt.heads
     assert all(t.verified and not t.failed and t.good == fmt.sectors for t in done)
@@ -128,7 +132,8 @@ def test_format_and_write_every_format(name, command):
     assert {c for c, _, _ in ser.writes} == {cmd}
 
 
-@pytest.mark.parametrize("name", ["acorn.dfs.ds80", "acorn.adfs.640", "ibm.1440"])
+@pytest.mark.parametrize("name", ["acorn.dfs.ds80", "acorn.adfs.640", "commodore.1581",
+                                  "coco.decb", "ibm.1440"])
 def test_write_track_lays_out_as_write_sectors(name):
     """66 with the layouts copied here writes what 75 does from the firmware's table."""
     fmt = FORMATS[name]
@@ -326,6 +331,7 @@ def test_open_image(session):
     assert r["padded"] and r["bytes"] == 1000 and r["format"] == "acorn.dfs.ss80"
     r = opened(session, bytes(737280), "dos.img")
     assert "PC DOS 3.5in 720K" in r["error"]
+    assert "Atari" not in r["error"]  # the same size, but not a .img
     assert session._wfile is None
 
 

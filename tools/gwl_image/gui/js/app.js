@@ -177,12 +177,12 @@ function saveSettings()
 		details: $("chk-details").checked,
 		mode: chosenMode(),
 		verify: $("chk-verify").checked,
-		writeWith: chosenWriteCommand(),
+		writeWith: hasPreset() ? chosenWriteCommand() : readSettings().writeWith,
 		format: $("sel-format").value,
 		formatFor: Object.assign(readSettings().formatFor || {}, { [$("sel-platform").value]: $("sel-format").value }),
 		drive: $("sel-drive").value,
 		double: $("chk-double").checked,
-		command: chosenCommand(),
+		command: tickedCommand(),
 		cyls: $("in-cyls").value,
 		heads: $("in-heads").value,
 		retries: $("in-retries").value,
@@ -280,7 +280,7 @@ function chosenWriteCommand()
 		return "fdc";
 	}
 	const radio = document.querySelector('#write-cmd-list input[name="write-with-format"]:checked');
-	return radio ? radio.value : "sectors";
+	return !hasPreset() ? "track" : (radio ? radio.value : "sectors");
 }
 
 function chosenMode()
@@ -322,10 +322,24 @@ function refreshMap()
 	renderTrack();
 }
 
-function chosenCommand()
+// The firmware has no preset for a few formats (the Amstrad CPC's), so the commands that name one can't be used.
+function hasPreset()
+{
+	const f = GWL.hello && formatByName($("sel-format").value);
+	return !f || f.preset !== null;
+}
+
+// What is ticked under Read with, whether or not this format can use it (so it is remembered).
+function tickedCommand()
 {
 	const radio = document.querySelector("#cmd-list input:checked");
 	return radio ? radio.value : USUAL.command;
+}
+
+function chosenCommand()
+{
+	const c = tickedCommand();
+	return !hasPreset() && (c === "sectors" || c === "fdc") ? "track" : c;
 }
 
 // As the back end takes them: a list of commands, and whether Read Sectors goes through the FDC.
@@ -1028,7 +1042,7 @@ function finished(r)
 		text += " Is the disc format right?";
 	}
 	banner("read-banner", bad > 0 || differ > 0 || r.state === "stopped" ? (bad === s.total ? "bad" : "warn") : "good", title, text);
-	const filler = GWL.readFirst === "sectors" ? "filled with \"MISSING SECTOR\"" : "zeros";
+	const filler = GWL.readFirst === "sectors" && f.type !== "ATR" ? "filled with \"MISSING SECTOR\"" : "zeros";
 	const notes = [];
 	if (f.type === "DSK")
 	{
@@ -1089,12 +1103,14 @@ function updateButtons()
 	$("btn-save").textContent = "Save as " + (GWL.readFormat ? GWL.readFormat.extensions[0] : "image") + " file…";
 	$("btn-compare").disabled = !have;
 	$("btn-reread").disabled = !logical || reading || GWL.checking || !GWL.selected || !GWL.readFormat || GWL.jobKind !== "read" || viewKind() !== "read";
-	// Read Sectors needs the preset commands, and its FDC form the FDC engine.
+	// Read Sectors needs the preset commands and a preset, and its FDC form the FDC engine too.
+	const preset = hasPreset();
 	const lg = GWL.info && GWL.info.logical;
 	for (const radio of document.querySelectorAll("#cmd-list input"))
 	{
-		radio.disabled = reading || Boolean(lg && ((radio.value === "sectors" && !lg.nr_presets) || (radio.value === "fdc" && !lg.fdc)));
-		radio.parentElement.title = radio.disabled && !reading ? "This firmware doesn't have it" : "";
+		const byPreset = radio.value === "sectors" || radio.value === "fdc";
+		radio.disabled = reading || (byPreset && !preset) || Boolean(lg && ((radio.value === "sectors" && !lg.nr_presets) || (radio.value === "fdc" && !lg.fdc)));
+		radio.parentElement.title = radio.disabled && !reading ? (byPreset && !preset ? "The firmware has no preset for this format" : "This firmware doesn't have it") : "";
 	}
 	// Each step waits for the one before: no Greaseweazle, or the drive search still running.
 	const ready = Boolean(GWL.info) && !GWL.searching;
@@ -1119,15 +1135,19 @@ function updateButtons()
 	{
 		what += " This Greaseweazle has no FDC engine, so it can't write by sectors: that needs the Greaseweazle Next's FDC image.";
 	}
+	else if (mode === "sectors" && !preset)
+	{
+		what += " The firmware has no preset for this format, so it can't be written by sectors: use Format and write.";
+	}
 	$("write-what").textContent = what;
 	const writing = GWL.state === "writing";
-	$("btn-write").disabled = !logical || reading || GWL.checking || !GWL.wfile || GWL.driveLevel !== "good" || noFdc;
+	$("btn-write").disabled = !logical || reading || GWL.checking || !GWL.wfile || GWL.driveLevel !== "good" || noFdc || (mode === "sectors" && !preset);
 	$("btn-write").title = $("btn-write").disabled && !reading ? (!GWL.wfile ? "Open an image file first" : (GWL.driveLevel !== "good" ? "The drive check in step 2 must say the drive is ready" : "")) : "";
 	$("btn-write-stop").disabled = !writing;
 	$("chk-verify").disabled = reading;
 	for (const radio of document.querySelectorAll("#write-cmd-list input"))
 	{
-		radio.disabled = reading || Boolean(lg && radio.value === "fdc" && !lg.fdc);
+		radio.disabled = reading || (!preset && radio.value === "sectors") || Boolean(lg && radio.value === "fdc" && !lg.fdc);
 	}
 	$("write-using").textContent = writeUsing();
 	if (!have && !reading && GWL.tracks.size === 0)
@@ -1149,7 +1169,7 @@ function writeUsing()
 	text += cyls || heads ? "; only cylinders " + (cyls || "all") + ", heads " + (heads || "all") : ", every track";
 	if ($("chk-verify").checked)
 	{
-		text += how === "fdc" ? ", each sector read back by the command (Verify)" : ", then reads each track back with Read Sectors (74) and compares it";
+		text += how === "fdc" ? ", each sector read back by the command (Verify)" : ", then reads each track back with " + (hasPreset() ? "Read Sectors (74)" : "Read Track (64)") + " and compares it";
 	}
 	else
 	{

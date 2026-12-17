@@ -50,13 +50,18 @@ def test_reads_every_format(tmp_path, name, command):
     image = random_image(fmt)
     ser = FakeSerial(FakeDisc.from_image(fmt, image))
     code, data = run(tmp_path, ser, "read", name, "OUT", "--command", command)
+    if fmt.preset is None and command == "sectors":
+        assert code == 2 and data is None  # the firmware has no preset to name
+        return
     if fmt.rate_kbps > 500:
         # 2.88M: MFM above 500 kbit/s is refused, and nothing is written.
         assert code == 2 and data is None
         return
     assert code == 0
     assert disc_images.load(fmt, data).image == image
-    assert (data == image) == (fmt.image_type != "DSK")
+    one_sided = fmt.heads == 1
+    plain = fmt.image_type not in ("DSK", "D81", "ATR", "VDK") and (fmt.image_type != "FD" or one_sided)
+    assert (data == image) == plain
     assert ser.seeks == list(range(fmt.cyls))
     assert not ser.motor_on and ser.unit is None
 

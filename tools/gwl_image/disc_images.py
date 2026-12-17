@@ -18,6 +18,10 @@ they pass the head. Both versions are read; EDSK is written.
 
 Written from the format's published description, and checked against
 FlashFloppy's reader (src/image/dsk.c, public domain).
+
+The others need less: a header (.atr, .vdk, .jvc), the tracks in another
+order (.d81, .fd) or the data inverted (.atr). An Atari ST .msa, which is a
+packed .st, can be opened but not saved.
 """
 
 import struct
@@ -184,7 +188,7 @@ def _save_dsk(fmt, image, tracks):
             base = fmt.track_offset(cyl, head)
             for p in range(fmt.sectors):
                 st1 = st2 = 0
-                h = head if fmt.layout.fixed_h is None else fmt.layout.fixed_h
+                h = fmt.layout.id_h(head)
                 if tracks is not None:
                     s = tracks.get((cyl, head), {}).get(p)
                     if s is None or s.status not in (gl.LSEC_OK, gl.LSEC_DATA_CRC,
@@ -210,6 +214,152 @@ def _save_dsk(fmt, image, tracks):
     head = struct.pack("<34s14sBBH", b"EXTENDED CPC DSK File\r\nDisk-Info\r\n", CREATOR,
                        fmt.cyls, fmt.heads, 0)
     return (head + bytes(sizes)).ljust(HEADER, b"\0") + bytes(body)
+
+
+# --- Plain files: headers, track order and inverted data --------------------------
+
+ATR_SIG = 0x0296
+VDK_HEADER = 12
+D81_SECTORS = 3200      # a .d81 may end with a status byte for each 256-byte block
+MSA_SIG = b"\x0e\x0f"
+
+
+def _file_track(fmt, cyl, head):
+    """A track's place in the file, in tracks."""
+    if fmt.image_type == "FD":
+        return head * fmt.cyls + cyl
+    if fmt.image_type == "D81":
+        head = 1 - head
+    return cyl * fmt.heads + head
+
+
+def _invert(data):
+    return bytes(b ^ 0xFF for b in data)
+
+
+def _reorder(fmt, data, to_file):
+    """The plain dump's tracks in the file's order, or back."""
+    if fmt.image_type not in ("FD", "D81"):
+        return bytes(data)
+    out = bytearray(fmt.image_bytes)
+    size = fmt.track_bytes
+    for cyl in range(fmt.cyls):
+        for head in range(fmt.heads):
+            a, b = fmt.track_offset(cyl, head), _file_track(fmt, cyl, head) * size
+            if to_file:
+                out[b:b + size] = data[a:a + size]
+            else:
+                out[a:a + size] = data[b:b + size]
+    return bytes(out)
+
+
+def _make_header(fmt):
+    if fmt.image_type == "ATR":
+        paragraphs = fmt.image_bytes // 16
+        return struct.pack("<HHHH8x", ATR_SIG, paragraphs & 0xFFFF, fmt.sector_size,
+                           paragraphs >> 16)
+    if fmt.image_type == "VDK":
+        # Format 1.0, compatible with 1.0; source unknown; not compressed.
+        return struct.pack("<2sH8B", b"dk", VDK_HEADER, 0x10, 0x10, 0, 0, fmt.cyls, fmt.heads,
+                           0, 0)
+    return b""
+
+
+def _strip_header(fmt, data):
+    """The sectors of a file that may have a header, which is checked."""
+    size = fmt.image_bytes
+    if fmt.image_type == "ATR" and len(data) >= 16 and data[:2] == struct.pack("<H", ATR_SIG):
+        sector = struct.unpack_from("<H", data, 4)[0]
+        if sector != fmt.sector_size:
+            raise UsageError(f"The .atr file has {sector}-byte sectors; {fmt.description} has "
+                             f"{fmt.sector_size}")
+        return data[16:]
+    if fmt.image_type == "VDK" and data[:2] == b"dk" and len(data) >= VDK_HEADER:
+        length, cyls, heads, packed = struct.unpack_from("<2xH4xBBxB", data)
+        if packed:
+            raise UsageError("The .vdk file is compressed, which gwl_image can't read")
+        if (cyls, heads) != (fmt.cyls, fmt.heads):
+            raise UsageError(f"The .vdk file has {cyls} tracks and {heads} side(s); "
+                             f"{fmt.description} has {fmt.cyls} and {fmt.heads}")
+        return data[max(length, VDK_HEADER):]
+    if fmt.image_type == "JVC" and len(data) % 256:
+        length = len(data) % 256
+        given = bytes(data[:min(length, 5)])
+        head = given + bytes([18, 1, 1, 1, 0])[len(given):]
+        if head != bytes([fmt.sectors, fmt.heads, gl.size_code(fmt.sector_size), fmt.first_id, 0]):
+            raise UsageError(f"The file's header says {head[0]} sectors of {128 << (head[2] & 3)} "
+                             f"bytes and {head[1]} side(s), which isn't {fmt.description}")
+        return data[length:]
+    if fmt.image_type == "D81" and len(data) == size + D81_SECTORS:
+        if any(b not in (0, 1) for b in data[size:]):
+            raise UsageError("The .d81 file records sectors with errors, so it isn't a good copy")
+        return data[:size]
+    return data
+
+
+def is_msa(data):
+    return data[:2] == MSA_SIG
+
+
+def _load_msa(fmt, data):
+    """An Atari ST .msa file: each track may be packed, E5 b n n for a run."""
+    if len(data) < 10:
+        raise UsageError("The .msa file is cut short")
+    sectors, sides, first, last = struct.unpack_from(">4H", data, 2)
+    if (sectors, sides + 1, first, last + 1) != (fmt.sectors, fmt.heads, 0, fmt.cyls):
+        raise UsageError(f"The .msa file has tracks {first} to {last}, {sides + 1} side(s) and "
+                         f"{sectors} sectors; {fmt.description} has tracks 0 to {fmt.cyls - 1}, "
+                         f"{fmt.heads} and {fmt.sectors}")
+    out = bytearray()
+    pos = 10
+    for _ in range(fmt.cyls * fmt.heads):
+        if pos + 2 > len(data):
+            raise UsageError("The .msa file is cut short")
+        length = struct.unpack_from(">H", data, pos)[0]
+        packed = data[pos + 2:pos + 2 + length]
+        if len(packed) != length:
+            raise UsageError("The .msa file is cut short")
+        pos += 2 + length
+        track = bytearray()
+        at = 0
+        if length == fmt.track_bytes:
+            track += packed
+            at = length
+        while at < length and len(track) <= fmt.track_bytes:
+            if packed[at] != 0xE5:
+                track.append(packed[at])
+                at += 1
+            elif at + 4 <= length:
+                track += packed[at + 1:at + 2] * struct.unpack_from(">H", packed, at + 2)[0]
+                at += 4
+            else:
+                break
+        if at != length or len(track) != fmt.track_bytes:
+            raise UsageError("The .msa file is damaged")
+        out += track
+    return bytes(out)
+
+
+def _save_plain(fmt, image, tracks):
+    data = _reorder(fmt, image, True)
+    if fmt.image_type == "ATR":
+        out = bytearray(_invert(data))
+        # What wasn't read is zeros in the file, not zeros inverted.
+        for cyl in range(fmt.cyls if tracks is not None else 0):
+            for head in range(fmt.heads):
+                for p in range(fmt.sectors):
+                    s = tracks.get((cyl, head), {}).get(p)
+                    if s is None or s.status not in (gl.LSEC_OK, gl.LSEC_DATA_CRC,
+                                                     gl.LSEC_DELETED):
+                        off = fmt.track_offset(cyl, head) + p * fmt.sector_size
+                        out[off:off + fmt.sector_size] = bytes(fmt.sector_size)
+        data = bytes(out)
+    return _make_header(fmt) + data
+
+
+def _to_dump(fmt, data):
+    """A plain file's sectors (its header gone, its size right) as the dump."""
+    return _invert(data) if fmt.image_type == "ATR" else _reorder(fmt, data, False)
 
 
 # --- Every type -----------------------------------------------------------------
@@ -241,8 +391,11 @@ def load(fmt, data):
     may_pad = fmt.image_type in ("SSD", "DSD")
     if fmt.image_type == "TRD":
         may_pad = _check_trdos(fmt, data)
+    if fmt.image_type == "ST" and is_msa(data) and len(data) != fmt.image_bytes:
+        return Loaded(_load_msa(fmt, data))
+    data = _strip_header(fmt, data)
     if len(data) == fmt.image_bytes:
-        return Loaded(bytes(data))
+        return Loaded(_to_dump(fmt, data))
     if may_pad and 0 < len(data) < fmt.image_bytes:
         return Loaded(bytes(data).ljust(fmt.image_bytes, b"\0"), True)
     raise UsageError(f"The file is {len(data):,} bytes; {fmt.description} is "
@@ -254,15 +407,18 @@ def load_to_compare(fmt, data):
     padded with zeros, or cut, to the format's."""
     if is_dsk(data) or fmt.image_type == "DSK":
         return load(fmt, data)
-    return Loaded(bytes(data[:fmt.image_bytes]).ljust(fmt.image_bytes, b"\0"),
-                  len(data) != fmt.image_bytes)
+    if fmt.image_type == "ST" and is_msa(data) and len(data) != fmt.image_bytes:
+        return Loaded(_load_msa(fmt, data))
+    data = _strip_header(fmt, data)
+    plain = bytes(data[:fmt.image_bytes]).ljust(fmt.image_bytes, b"\0")
+    return Loaded(_to_dump(fmt, plain), len(data) != fmt.image_bytes)
 
 
 def save(fmt, image, tracks=None):
     """The image file for the plain dump `image`; `tracks` as for _save_dsk."""
     if fmt.image_type == "DSK":
         return _save_dsk(fmt, image, tracks)
-    return bytes(image)
+    return _save_plain(fmt, image, tracks)
 
 
 def fits(data):
@@ -272,9 +428,8 @@ def fits(data):
         if is_dsk(data) != (fmt.image_type == "DSK"):
             continue
         try:
-            if not is_dsk(data) and len(data) != fmt.image_bytes:
-                continue
-            if not load(fmt, data).problems:
+            loaded = load(fmt, data)
+            if not loaded.problems and not loaded.padded:
                 out.append(fmt)
         except UsageError:
             pass
@@ -283,7 +438,7 @@ def fits(data):
 
 def sector_offset(fmt, cyl, head, pos):
     """Where a sector's data sits in a complete image file."""
-    off = fmt.track_offset(cyl, head) + pos * fmt.sector_size
+    off = _file_track(fmt, cyl, head) * fmt.track_bytes + pos * fmt.sector_size
     if fmt.image_type == "DSK":
-        off += HEADER + (cyl * fmt.heads + head + 1) * HEADER
-    return off
+        return off + HEADER + (cyl * fmt.heads + head + 1) * HEADER
+    return off + len(_make_header(fmt))
