@@ -246,9 +246,9 @@ Same method, on scratch slot 915 (an HFE), with the same firmware and FlashFlopp
 | `coco.os9.80ds` | 99 s, same | 99 s, same | 74 s, same |
 | `thomson.2s320` | 99 s, same | 99 s, same | 73 s, same |
 | `ibm.800` | 99 s, same | 99 s, same | 75 s, same |
-| `atarist.880` | **failed:** C0 H0 R1 read back as not found | not run | not run |
+| `atarist.880` | **failed** on `d7s`; works on `d8s`, see below | not run | not run |
 
-- **Atari ST 880K:** a limit of our FlashFloppy build, not of the format or the tool (17 December 2026, scratch slot 960, an `.st` file). At 261 kbit/s the track is longer than the one FlashFloppy makes itself. Our build plays back the track as written until the head steps away, and that hides sector 1. The data is stored correctly: with `--no-verify`, the whole disc reads back the same, by logical reads and by stock flux. 440K is the same.
+- **Atari ST 880K** needs FlashFloppy `3.44-d8` or later on the Gotek. At 261 kbit/s its track is longer than the one FlashFloppy makes itself, and our builds up to `d7` hid sector 1 until the head stepped away, so the check failed although the data was stored correctly (with those, use `--no-verify`). With `3.44-d8s` (17 December 2026, scratch slot 960) the whole disc was written with 75 and with 66, 97 s each, every track checked, and read back the same.
 - **As their own file types on the Gotek** (17 December 2026): `atarist.880`, `atari.90`, `atari.130`, `pc98.2hd`, `ibm.1680`, `commodore.1581`, `dragon.40ss` and `coco.decb`. Each was written whole with 75 and with 66 and read back the same, by logical reads and by stock flux. Write Sectors FDC (83) then wrote each whole disc, 11,062 sectors, with none wrong.
 - **Tested in simulation only:** the other sizes of the formats above. MSX tracks are laid out as the PC's. None has been tried on a real disc.
 

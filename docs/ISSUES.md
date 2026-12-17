@@ -12,8 +12,8 @@
 | 6 | No write precompensation | 9 Dec 2026 | **Done** in 2.09 |
 | 7 | Write Sectors FDC wrote an unreadable data field on a real disc | 9 Dec 2026 | **Open**: tried three times, twice unreadable and once marginal; the drive had not warmed up |
 | 8 | FlashFloppy `3.44-d5` loses sectors, then hangs, under repeated Write Sectors FDC | 15 Dec 2026 | **Fixed** in our builds `d6` (the hang) and `d7` (the lost sectors) |
-| 9 | Our FlashFloppy build can store a sector in the wrong place when a track was first rewritten in a different sector order | 17 Dec 2026, `3.44-d7s` | **Open** |
-| 10 | Our FlashFloppy build hides sector 1 of a track longer than its own, until the head steps away | 17 Dec 2026, `3.44-d7s` | **Open** |
+| 9 | Our FlashFloppy build can store a sector in the wrong place when a track was first rewritten in a different sector order | 17 Dec 2026, `3.44-d7s` | **Fixed** in our build `d8` (17 Dec 2026) |
+| 10 | Our FlashFloppy build hides sector 1 of a track longer than its own, until the head steps away | 17 Dec 2026, `3.44-d7s` | **Fixed** in our build `d8` (17 Dec 2026) |
 
 ## 1. A disc change goes unnoticed, and writes go to the wrong disc
 
@@ -498,7 +498,8 @@ Found 17 December 2026 by `test_fdc_crossed[scratch-coco-157]`: Greaseweazle Nex
 - **Cause** (from the code, and it predicts both places exactly). When only a data field is written, there is no ID to go by, so `raw_find_first_write_sector()` in `src/image/img.c` finds the sector from its place on the track, in FlashFloppy's own layout: 3:1 for a JVC. With `write-drain = background`, the track being played back was still the one the host wrote, at 5:1.
 - **When it matters.** A track is rewritten in another order, and single sectors are replaced before the head moves. Real discs are not affected, and the Greaseweazle sent the right sectors.
 - **Not checked:** stock FlashFloppy. It should make the track again in its own layout after a write, and so not have this fault ⚠.
-- **Fix, not started:** use the sector order of the track being played back.
+- **Fixed in `3.44-d8`** (17 December 2026). The ID that the host has just read is still in the track buffer, just before the write. FlashFloppy now reads it there as the write begins, and it decides the sector. The place on the track is used only when there is no such ID. `.dsk` images had the same fault and the same fix.
+- **Proof.** Two new PC tests (FM on an SSD, MFM on a `.dsk`) write a track in another order and then replace single sectors. They failed before the fix and pass now. On the Gotek, the CoCo tests that failed pass. Whole-disc Write Sectors FDC on all 21 scratch slots (35,102 sectors) had none wrong. The kit's quick level gave 431 passed and 4 failed; those 4 also failed on `d7s`, and are not about stored data (Detect Gotek at off-grid rates, three; `test_slicing` on Atari 130K, one).
 
 ## 10. Our FlashFloppy build hides sector 1 of a long track until the head steps away
 
@@ -506,5 +507,7 @@ Found 17 December 2026 with Atari ST 880K (11 sectors, 261 kbit/s), scratch slot
 
 - **What happened.** A whole track written with 75, 66 or stock `gw write` fails its verify: R = 1 is not found. After the head steps away and back, every sector is there and correct.
 - **Cause.** The written track is about 104,400 cells and FlashFloppy's own is about 102,547. With `write-drain = background` the track is played back as written, and its end covers sector 1.
-- **Until it is fixed:** write 880K and 440K on the Gotek with `--no-verify`, then read the disc back.
+- **Fixed in `3.44-d8`** (17 December 2026). When a write covers a whole revolution, FlashFloppy measures the host's cell time and gives its track buffer as many cells as fit one revolution at that rate (up to 6% more or fewer than its own). It does this for slow writes too, so the end of an older, longer track can't be left behind a shorter one. Images of raw cells (HFE) keep their own length.
+- **Proof.** A new PC test writes tracks up to 2% fast and slow, in turn; it failed before the fix. On the Gotek, the 880K tests that failed pass. gwl_image wrote 880K whole with 75 and with 66, every track verified as it was written, and the disc read back the same.
+- **On builds before `d8`:** write 880K and 440K on the Gotek with `--no-verify`, then read the disc back.
 - **Related:** at such rates Detect Gotek (80) answers "not certain", because the pulses are not a whole number of µs apart. That fails safe.
