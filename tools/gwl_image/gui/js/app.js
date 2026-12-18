@@ -687,6 +687,11 @@ function describeDrive(d)
 {
 	let text = d.kind === "Gotek" ? "Gotek" : "drive";
 	text += d.disc ? ", disc in, " + d.rpm + " rpm" : ", no disc";
+	// Measured by Probe Drive (2.12): writes wait this long after a seek.
+	if (d.settle)
+	{
+		text += ", settles in " + d.settle.ms + " ms";
+	}
 	return text + (d.wrprot ? ", write-protected" : "");
 }
 

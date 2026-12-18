@@ -21,12 +21,15 @@ already in the format).
     gwl_image.py read acorn.dfs.ds side.dsd --command track,sectors
     gwl_image.py write acorn.dfs.ss80 games.ssd --drive 1
     gwl_image.py write acorn.dfs.ss80 games.ssd --drive 1 --mode sectors
+    gwl_image.py probe --drive 1 --report teac.json
 
 Needs only pyserial (the Greaseweazle host software's Python has it).
 """
 
 
 import argparse
+import datetime
+import json
 import os
 import sys
 import time
@@ -201,6 +204,82 @@ def cmd_read(args, opener):
     return 1 if (problems or mismatches or diffs) else 0
 
 
+def swing_chart(swing, limit=gl.PROBE_SETTLE_LIMIT_PPM):
+    """One line a 10 ms window: the worst speed swing after a seek."""
+    lines = []
+    for i, ppm in enumerate(swing):
+        bar = "#" * min(40, round(abs(ppm) / 500))
+        side = "slow" if ppm > 0 else "fast" if ppm < 0 else ""
+        mark = " over the limit" if abs(ppm) > limit else ""
+        lines.append(f"  {i * gl.PROBE_SETTLE_WINDOW_MS:3}-{(i + 1) * gl.PROBE_SETTLE_WINDOW_MS:3} ms "
+                     f"{ppm / 1e4:+6.2f}% {side:4} {bar}{mark}")
+    return lines
+
+
+def cmd_probe(args, opener):
+    if args.drive.upper() not in DRIVES:
+        raise UsageError(f"Drive must be one of {', '.join(DRIVES)}")
+    bus, unit = DRIVES[args.drive.upper()]
+    gw = opener(args)
+    try:
+        fw = gw.firmware
+        if not fw.fork_features & gl.GW_FEAT_PROBE_DRIVE:
+            raise UsageError("This firmware has no Probe Drive (78): it needs "
+                             "Greaseweazle Logical 2.10 or later")
+        settle = bool(fw.fork_features & gl.GW_FEAT_SETTLE)
+        gw.set_bus_type(bus)
+        print(f"Checking drive {args.drive.upper()}"
+              + (" and measuring how its spindle settles after a seek (about 7 s)..."
+                 if settle else "..."))
+        p = gw.probe_drive(unit, 84, 600, whole=True, settle=settle)
+        kind = {gl.PROBE_DRIVE_NONE: "none", gl.PROBE_DRIVE_REAL: "real drive",
+                gl.PROBE_DRIVE_GOTEK: "Gotek"}.get(p.drive, f"unknown ({p.drive})")
+        print(f"Drive:      {kind}")
+        if p.drive != gl.PROBE_DRIVE_NONE:
+            print(f"Disc:       " + (f"turning, {p.rpm} rpm ({p.index_us} us a revolution)"
+                                     if p.turning else "none, or not turning"))
+            print(f"Track 0:    found after {p.steps} steps"
+                  + (", write-protected" if p.flags & gl.PROBE_F_WRPROT else ""))
+        if not settle:
+            print("Settle:     not measured (firmware before 2.12)")
+        elif p.settled:
+            print(f"Settle:     {p.settle_ms} ms after a seek; the firmware now holds writes "
+                  f"back that long")
+            print(f"            worst swing {p.worst_ppm / 1e4:.2f}%, {p.trials} seeks measured")
+            for line in swing_chart(p.swing):
+                print(line)
+        elif p.drive == gl.PROBE_DRIVE_GOTEK:
+            print("Settle:     0 ms (a Gotek has no spindle)")
+        else:
+            print("Settle:     not measured (no disc, or no flux at track 0); writes wait "
+                  "the default 100 ms after a seek")
+        if args.report:
+            report = {
+                "report": "gwl_image drive probe", "version": 1,
+                "date": datetime.date.today().isoformat(),
+                "greaseweazle": {"model": fw.model_name,
+                                 "firmware": f"{fw.major}.{fw.minor}",
+                                 "logical": f"{fw.fork_major}.{fw.fork_minor:02d}"},
+                "drive_number": args.drive.upper(),
+                "drive_make_model": args.make_model or "",
+                "probe": {"drive": kind, "rpm": p.rpm, "index_us": p.index_us,
+                          "steps": p.steps, "flags": p.flags,
+                          "elapsed_us": p.elapsed_us},
+                "settle": None if not p.settled else {
+                    "settle_ms": p.settle_ms, "worst_ppm": p.worst_ppm,
+                    "trials": p.trials, "window_ms": gl.PROBE_SETTLE_WINDOW_MS,
+                    "limit_ppm": gl.PROBE_SETTLE_LIMIT_PPM, "swing_ppm": p.swing},
+            }
+            with open(args.report, "w", encoding="utf-8") as f:
+                json.dump(report, f, indent=2)
+                f.write("\n")
+            print(f"Report:     {args.report} (nothing is sent anywhere; send it in by "
+                  "hand if you'd like to)")
+    finally:
+        gw.close()
+    return 0
+
+
 def cmd_write(args, opener, ask=input):
     fmt = FORMATS[args.format]
     mode = args.mode
@@ -298,6 +377,17 @@ def build_parser():
     p = sub.add_parser("info", help="show what the firmware offers")
     link_options(p)
     p.set_defaults(run=cmd_info)
+
+    p = sub.add_parser("probe", help="check a drive, and (2.12) how its spindle "
+                       "settles after a seek")
+    link_options(p)
+    p.add_argument("--drive", default="A",
+                   help="A or B (IBM PC bus), 0-3 (Shugart bus); default A")
+    p.add_argument("--report", metavar="FILE",
+                   help="save what was found as a JSON report, to send in by hand")
+    p.add_argument("--make-model", metavar="TEXT",
+                   help="the drive's make and model, for the report (e.g. \"TEAC FD-235HG\")")
+    p.set_defaults(run=cmd_probe)
 
     p = sub.add_parser("read", help="read a disc into an image file")
     p.add_argument("format", choices=list(FORMATS), metavar="format",
