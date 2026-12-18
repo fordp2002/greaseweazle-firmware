@@ -88,8 +88,11 @@ on a PC through the NEC USB drive and Linux's FAT driver.
   stops any read or write, stock flux commands included, with a new ACK (27,
   "disc changed") once the index pulses stop for 1 s; stock `gw` reports it
   as an unknown error. We have built nothing on pin 34 and would rather follow
-  whatever you prefer. The TEAC's figures (quickest disc change, what it puts
-  on pin 34) are still to be measured.
+  whatever you prefer. On a TEAC FD-235HG (18 Dec), the fastest hand swaps
+  we could make stopped the index pulses for 3.5 to 4.1 s, so a 1 s limit has
+  plenty of margin. The TEAC drives Disc Change on pin 34 even when selected
+  as Shugart DS1: low 0.10 s after the eject, held through further swaps,
+  cleared by a step with a disc in.
 - **How you would like our code offered,** if at all, and in what order.
 
 ## Done
