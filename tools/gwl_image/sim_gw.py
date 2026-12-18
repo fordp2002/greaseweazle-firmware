@@ -207,8 +207,11 @@ class FakeSerial:
         if len(args) not in (4, 5):
             return gl.ACK_BAD_COMMAND, b""
         _unit, max_steps, max_ms = struct.unpack_from("<BBH", args)
-        whole = len(args) == 5 and args[4] & gl.PROBE_O_WHOLE
-        if whole and max_steps == 0:
+        options = args[4] if len(args) == 5 else 0
+        whole = options & gl.PROBE_O_WHOLE
+        settle = options & gl.PROBE_O_SETTLE
+        known = gl.PROBE_O_WHOLE | (gl.PROBE_O_SETTLE if self.fork_minor >= 12 else 0)
+        if (whole and max_steps == 0) or (options & ~known) or (settle and not whole):
             return 15, b""  # ACK_BAD_LOGICAL_ARGS
         flags = 0
         if here and max_steps:
@@ -230,6 +233,16 @@ class FakeSerial:
                             rev, 1000 if turning else 0, 1000)
         if whole:
             reply += struct.pack("<BBH", drive, 0, 0)
+        if settle:
+            # A real drive with a disc is measured: the TEAC FD-235HG's swing
+            # (18 Dec 2026), slow for 20 ms, fast to 60 ms.
+            if drive == gl.PROBE_DRIVE_REAL and turning:
+                swing = [24, 24, -10, -10, -10, -10] + [0] * 14
+                reply = bytearray(reply)
+                reply[1] |= gl.PROBE_F_SETTLE
+                reply = bytes(reply) + struct.pack("<HH20bB3x", 60, 12000, *swing, 6)
+            else:
+                reply += bytes(28)
         return gl.ACK_OKAY, reply
 
     def get_info(self, idx):
@@ -243,6 +256,8 @@ class FakeSerial:
                 features |= gl.GW_FEAT_FDC
             if self.fork_minor >= 10:
                 features |= gl.GW_FEAT_PROBE_DRIVE | gl.GW_FEAT_DETECT_GOTEK
+            if self.fork_minor >= 12:
+                features |= gl.GW_FEAT_SETTLE
             tag = b"GL" if self.logical else b"\0\0"
             raw = struct.pack("<4BI4B3H2x2s2BI", 1, 6, 1, 22, 72_000_000, 0x23, 1, 1, 0, 288, 256,
                               128, tag, 2, self.fork_minor, features)

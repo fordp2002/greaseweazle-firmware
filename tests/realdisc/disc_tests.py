@@ -250,9 +250,16 @@ def real_sector_write_problems(before, after, written):
     n = len(after.sectors)
     for i, (b, a) in enumerate(zip(before.sectors, after.sectors)):
         if a.r not in written:
-            # Sync, ID, gap 2, data field: all as before, cell for cell.
-            if (before.cells[b.id.start - pre:b.data.end]
-                    != after.cells[a.id.start - pre:a.data.end]):
+            # Sync and ID, then the data field from its mark: as before,
+            # cell for cell. Gap 2 is left out: a sector written earlier
+            # has its splice there, and on a real drive the PLL can gain
+            # or lose a cell over a splice from one read to the next
+            # (TEAC, DFS C3/H1, 18 Dec 2026: 2 of 7 plain reads), which
+            # would shift every cell after it.
+            if (before.cells[b.id.start - pre:b.id.end]
+                    != after.cells[a.id.start - pre:a.id.end]
+                    or before.cells[b.data.start:b.data.end]
+                    != after.cells[a.data.start:a.data.end]):
                 out.append(f"R={a.r} was not written, but has changed")
             continue
         mark, data = written[a.r]

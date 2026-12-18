@@ -75,3 +75,15 @@ def test_a_change_elsewhere_found(fmt):
     found = dt.real_sector_write_problems(before, layout.Track(fmt.encoding, other),
                                           {4: (layout.DATA, sector)})
     assert any("R=7 was not written" in f for f in found), found
+
+
+@pytest.mark.parametrize("fmt", [DFS_FMT, ADFS_FMT], ids=lambda f: f.name)
+def test_a_splice_in_gap2_passes(fmt):
+    """A splice in an unwritten sector's gap 2, left by an earlier write,
+    can read one cell longer next time (TEAC, 18 Dec 2026): not a change."""
+    cells = whole_track(fmt, 0, 0, content(fmt, 1))
+    before = layout.Track(fmt.encoding, cells)
+    s = next(x for x in before.sectors if x.r == 5)
+    at = s.id.end + 16 * 6
+    after = layout.Track(fmt.encoding, cells[:at] + cells[at] + cells[at:])
+    assert dt.real_sector_write_problems(before, after, {}) == []

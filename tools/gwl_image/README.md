@@ -85,6 +85,7 @@ $PY gwl_image.py read ibm.720 t0.img --drive 1 --cyls 0 --verbose
 $PY gwl_image.py write acorn.dfs.ss80 game.ssd --drive 1
 $PY gwl_image.py write ibm.1440 dos.img --drive 1 --command track
 $PY gwl_image.py write acorn.dfs.ss80 game.ssd --drive 1 --mode sectors
+$PY gwl_image.py probe --drive 1 --report drive.json --make-model "TEAC FD-235HG"
 ```
 
 - **Which Greaseweazle:** it finds the Greaseweazle by its USB IDs. If more than one is plugged in, choose with `--serial` (the start of its USB serial number) or `--device /dev/ttyACM1`.
@@ -118,6 +119,11 @@ $PY gwl_image.py write acorn.dfs.ss80 game.ssd --drive 1 --mode sectors
 - **`--no-verify`:** don't read each track back. With it on (the default), Format and write reads each track back with Read Sectors (74) and compares it with the file; Write by sectors sets 83's Verify flag.
 - **`--cyls`, `--heads`, `--double-step`:** as for `read`.
 - It stops at the first track that fails. Exit status 0 if every track was written (and checked), 1 if not, 2 if nothing was written.
+
+**Checking a drive** (`probe`): one Probe Drive (78) with the whole check finds out whether there is a drive, a Gotek or a real one, with or without a disc, and its speed. From firmware 2.12 it also measures how long a real drive's spindle speed takes to settle after a seek (`PROBE_O_SETTLE`, about 7 s in all), shows the swing in 10 ms steps, and the firmware then holds that drive's writes back that long (a Gotek gets 0; a drive never measured, 100 ms). The window's drive check does the same and shows the settle time beside the drive.
+
+- **`--report FILE`:** saves what was found as JSON (the Greaseweazle model and firmware, the probe result and the swing curve; no serial numbers). Nothing is sent anywhere: the user can send it in by hand, so that we learn how other drives behave.
+- **`--make-model TEXT`:** the drive's make and model, which the firmware can't know, for the report.
 
 ## What a client has to do
 

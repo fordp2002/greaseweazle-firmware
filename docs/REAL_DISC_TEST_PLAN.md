@@ -215,6 +215,40 @@ Preset `ibm.720` throughout. The 4-byte guard is 256 µs at 250 kbit/s.
 - **Head check afterwards:** disc 1 read 104 of 106 sectors matching its expected image, at 199.5–199.7 ms. The two misses are its known weak sectors. The heads are fine.
 - **Lesson:** an HD disc with its hole taped isn't a DD stand-in on this drive. Part A waits for real DD discs (the owner is getting some). Raw backups use `gw read` without `--format`, and always with `--tracks c=0-79`.
 
+### 7.2 The drive profile and Write Sectors FDC on every DD format (18 December 2026)
+
+At the owner's request (Write Sectors FDC on a real disc, Acorn, Spectrum and PC first). TEAC FD-235HG on the Greaseweazle Next (2.11, FDC image) at drive select 1; the V4.1 only supplies the drive's power from the stronger supply. **eBay DD disc 2** (PC 720K as it came, read whole first; raw flux kept in `2026-12-18-phase0R/`).
+
+**Drive profile (read only)**, `2026-12-18-phase0/` and `2026-12-18-phase0R/`:
+
+| | Result |
+|---|---|
+| Spin-up, 10 trials, motor delay 0 | First index 570–592 ms after motor-on; the first revolution already at speed (199.52–199.61 ms) |
+| Speed, 5 minutes | 300.7 rpm; 206 revolutions within 199.517–199.597 ms, sd 13 µs; sample means 199.540–199.573 ms (no drift); largest change between revolutions 40 µs |
+| Stepping, 10 sweeps 0–79 | TRACK 0 right every time; 1.61 s a sweep; right cylinder at all 20 places checked (both heads, C0–C79) |
+| Repeated reads | Five whole-disc `gw read --format ibm.720 --retries 0`: 1440/1440 each time, all five images identical |
+| Layout check dry run | No false alarms on three untouched tracks |
+
+**Write Sectors FDC**, `tests/realdisc/fdc_platforms.py`, `2026-12-18-fdc-dd/`. Each track: logical Write Sectors (75) for the whole track to format it, then six FDC writes (one sector mid-track, a run of three, the first, the last, one with verify, the whole track with verify), each checked by logical, FDC and stock flux reads and the layout from flux. An outer, a middle and an inner cylinder per format, both heads. 10 s of warm-up per track.
+
+| Format | Tracks | Result |
+|---|---|---|
+| PC 720K | C2, C30, C79 | All good |
+| Acorn DFS (FM) | C3, C31, C78 | All good (see the checker fix below) |
+| Acorn ADFS L | C4, C32, C77 | All good |
+| Spectrum +3 | C5, C33, C39 (head 0) | All good |
+| Spectrum +D | C6, C34, C75 | All good |
+| TR-DOS | C7, C35, C74 | All good |
+| Opus Discovery | C8, C36, C73 | All good |
+| Commodore 1581 | C9, C37, C72 | All good |
+| Atari ST 880K | C10, C38, C71 | On 2.11, C10 passed and it **stopped at C38/H0**: the end of one sector write took 2 bytes of the next ID's sync (`ISSUES.md` no. 12, the spindle's swing after a seek). **On 2.12, with the settle time, all six tracks passed**, C10 again included |
+
+- **47 tracks passed**, 282 FDC writes, with no late writes held back. A read-only check of all 47 at the end, after all the writing, found them all still right.
+- **Where the data fields land:** +14 to +17 µs from the layout check's nominal place in MFM, +11 to +13 µs in FM, on nearly every write: steady, and well inside the 64 µs limit. Exceptions: the first-sector write on ADFS L C77 was +24 µs (H0) and +32 µs (H1), and some others reached +8 to +22 µs. Worth watching ⚠: it may be the drive's speed wobble within a revolution, or the engine's timing on a 16-sector track.
+- **A fault in the checker, fixed:** the first try of DFS C3/H1 stopped with "R=5 was not written, but has changed". With nothing written, R5 read differently in 2 of 7 reads: the splice left in its gap 2 by an earlier write gained or lost a cell in the PLL. `real_sector_write_problems()` no longer compares gap 2 (sync and ID, then the data field from its mark, are still compared cell for cell). A new offline test covers it. The track then passed.
+- **The write budget used:** 97 track writes and 342 sector writes on this disc, all within the tracks of the map; 109 and 384 after the Atari tracks on 2.12 (of 110 and 400). About 25 more track writes went on the diagnosis, on C38/H1 and the spare C50/H0, with the owner's agreement.
+- **The Atari tracks on 2.12** (18 Dec 2026, evening): Probe Drive measured the TEAC's settle time at 120 ms (`ISSUES.md` §12.2), and the six Atari tracks were written again: 36 FDC writes, 0 late, all reads good. A read-only check of all **51 tracks** then found 0 problems. Every DD format in the map has now passed Write Sectors FDC on this disc.
+
 **Acorn option, only if Part A passes:** ADFS L (16 × 256) on a second DD disc, steps 0, 1, 4 and 8 only. It is the BBC Master's own format and the 1770's.
 
 ## 8. Part B: HD

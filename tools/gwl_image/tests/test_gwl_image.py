@@ -6,6 +6,7 @@ SPDX-License-Identifier: MIT
 Run from tools/gwl_image:  python -m pytest tests
 """
 
+import json
 import os
 import random
 import struct
@@ -302,6 +303,36 @@ def test_info(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "Greaseweazle Logical 2.10" in out
     assert "FM,MFM" in out
+
+
+def test_probe_real_drive_with_report(tmp_path, capsys):
+    """2.12: the probe measures how the drive settles, and saves a report."""
+    ser = FakeSerial(FakeDisc(), fork_minor=12, gotek=False)
+    report = tmp_path / "drive.json"
+    assert run(tmp_path, ser, "probe", "--drive", "1", "--report", str(report),
+               "--make-model", "TEAC FD-235HG")[0] == 0
+    out = capsys.readouterr().out
+    assert "real drive" in out and "300 rpm" in out
+    assert "Settle:     60 ms after a seek" in out and "over the limit" in out
+    args = commands_sent(ser, gl.CMD_PROBE_DRIVE)
+    assert args == [bytes([1, 84, 600 & 0xff, 600 >> 8, gl.PROBE_O_WHOLE | gl.PROBE_O_SETTLE])]
+    r = json.loads(report.read_text())
+    assert r["drive_make_model"] == "TEAC FD-235HG" and r["drive_number"] == "1"
+    assert r["greaseweazle"]["logical"] == "2.12"
+    assert r["settle"]["settle_ms"] == 60 and r["settle"]["trials"] == 6
+    assert r["settle"]["swing_ppm"][:3] == [12000, 12000, -5000]
+
+
+@pytest.mark.parametrize("fork_minor, gotek, says", [
+    (12, True, "0 ms (a Gotek has no spindle)"),
+    (11, False, "not measured (firmware before 2.12)"),
+])
+def test_probe_no_measurement(tmp_path, capsys, fork_minor, gotek, says):
+    ser = FakeSerial(FakeDisc(), fork_minor=fork_minor, gotek=gotek)
+    assert run(tmp_path, ser, "probe", "--drive", "1")[0] == 0
+    assert says in capsys.readouterr().out
+    options = commands_sent(ser, gl.CMD_PROBE_DRIVE)[0][4]
+    assert options == gl.PROBE_O_WHOLE | (gl.PROBE_O_SETTLE if fork_minor >= 12 else 0)
 
 
 def test_info_stock(tmp_path, capsys):

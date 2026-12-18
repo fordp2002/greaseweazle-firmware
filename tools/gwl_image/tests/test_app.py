@@ -244,7 +244,7 @@ def test_find_drives_picks_the_gotek(session):
     r = session.find_drives({"prefer": "A"})
     assert r["pick"] == "1"
     assert r["drives"] == [{"kind": "Gotek", "disc": True, "rpm": 300, "wrprot": False,
-                            "drive": "1", "bus": "Shugart"}]
+                            "settle": None, "drive": "1", "bus": "Shugart"}]
     names = [e["name"] for e in list(session._log)]
     assert names.count("Probe Drive") == 4 and "Detect Gotek" not in names  # 3 drives, 3 refused
     # The check then says what was found.
@@ -273,6 +273,36 @@ def test_connect_refuses_old_firmware(monkeypatch):
     r = s.connect("/dev/ttyACM9")
     assert "2.06, too old" in r["error"] and "2.10 or later" in r["error"]
     assert s._gw is None and s._device is None
+
+
+@pytest.mark.parametrize("fork_minor, gotek, settled", [
+    (12, False, True),    # 2.12, a real drive: measured
+    (12, True, False),    # 2.12, a Gotek: asked, but nothing to measure
+    (11, False, False),   # 2.11: not asked
+])
+def test_find_drives_settle(monkeypatch, fork_minor, gotek, settled):
+    """From 2.12 the drive check asks for the settle measurement too, and the
+    drive's description says how long the drive takes to settle."""
+    disc, _image = sim_gw.demo_disc(app.FORMATS["acorn.dfs.ss80"])
+    ser = sim_gw.FakeSerial(disc, fork_minor=fork_minor, gotek=gotek)
+    monkeypatch.setattr(app.gl.Greaseweazle, "open",
+                        classmethod(lambda cls, dev, trace=None: cls(ser, trace=trace)))
+    s = app.Session(None)
+    s.connect("/dev/ttyACM9")
+    try:
+        r = s.find_drives({})
+        probes = [a for c, a in ser.log if c == app.gl.CMD_PROBE_DRIVE]
+        options = app.gl.PROBE_O_WHOLE | (app.gl.PROBE_O_SETTLE if fork_minor >= 12 else 0)
+        assert probes and all(a[4] == options for a in probes)
+        d = r["drives"][0]
+        assert d["kind"] == ("Gotek" if gotek else "drive") and d["disc"]
+        if settled:
+            assert d["settle"] == {"ms": 60, "worst_ppm": 12000, "trials": 6,
+                                   "swing_ppm": [12000, 12000] + [-5000] * 4 + [0] * 14}
+        else:
+            assert d["settle"] is None
+    finally:
+        s.disconnect()
 
 
 def test_find_drives_one_command_per_drive(session):

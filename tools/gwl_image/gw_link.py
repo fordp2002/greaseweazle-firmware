@@ -68,6 +68,8 @@ GW_FEAT_PRESETS = 1 << 1
 GW_FEAT_FDC = 1 << 2
 GW_FEAT_PROBE_DRIVE = 1 << 3
 GW_FEAT_DETECT_GOTEK = 1 << 4
+GW_FEAT_PRECOMP = 1 << 5
+GW_FEAT_SETTLE = 1 << 6       # 2.12: write settle time, PROBE_O_SETTLE
 
 PROBE_F_TRK0 = 1 << 0
 PROBE_F_WRPROT = 1 << 1
@@ -75,7 +77,12 @@ PROBE_F_RECAL_OK = 1 << 2
 PROBE_F_PIN34_VALID = 1 << 3
 PROBE_F_PIN34 = 1 << 4
 PROBE_F_MOTOR = 1 << 5
+PROBE_F_SETTLE = 1 << 6
 PROBE_O_WHOLE = 1 << 0
+PROBE_O_SETTLE = 1 << 1
+PROBE_SETTLE_WINDOW_MS = 10   # each swing[] entry
+PROBE_SETTLE_STEP_PPM = 500   # swing[] units
+PROBE_SETTLE_LIMIT_PPM = 2500
 PROBE_DRIVE_NONE = 0
 PROBE_DRIVE_REAL = 1
 PROBE_DRIVE_GOTEK = 2
@@ -266,6 +273,16 @@ class ProbeResult:
     elapsed_us: int
     drive: int = None    # PROBE_DRIVE_*, from the whole check only
     gotek_doubts: int = None
+    # The settle measurement (PROBE_O_SETTLE, 2.12) only:
+    settle_ms: int = None   # the firmware now holds writes back this long
+    worst_ppm: int = None   # largest swing, parts per million
+    swing: list = None      # worst swing per 10 ms window, in ppm (+ slow)
+    trials: int = None
+
+    @property
+    def settled(self):
+        """The settle measurement ran and set this drive's settle time."""
+        return bool(self.flags & PROBE_F_SETTLE)
 
     @property
     def turning(self):
@@ -493,7 +510,7 @@ class Greaseweazle:
     def head(self, head):
         self.command(CMD_HEAD, [head])
 
-    def probe_drive(self, unit, max_steps=0, max_ms=0, whole=False):
+    def probe_drive(self, unit, max_steps=0, max_ms=0, whole=False, settle=False):
         """Probe Drive (78): select `unit`, step out up to `max_steps` times
         looking for track 0, and watch the index for up to `max_ms` (0: 500).
         Never touches a motor. Needs fork feature GW_FEAT_PROBE_DRIVE.
@@ -501,8 +518,18 @@ class Greaseweazle:
         whole: the whole check of one drive (from the 15 Dec 2026 2.10):
         motors off, track 0, index; then Detect Gotek's checks if it turns
         by itself, or its motor on and the index watched again. The result's
-        `drive` says none, real or Gotek."""
-        if whole:
+        `drive` says none, real or Gotek.
+
+        settle (with whole; firmware 2.12, GW_FEAT_SETTLE): a real drive with a
+        disc goes on to the settle measurement (about 5.5 s more): how long its
+        spindle speed takes to settle after a seek. The firmware then holds
+        this drive's writes back that long after a step (0 for a Gotek)."""
+        if settle:
+            if not whole:
+                raise ValueError("the settle measurement needs the whole check")
+            args = struct.pack("<BBHB", unit, max_steps, max_ms, PROBE_O_WHOLE | PROBE_O_SETTLE)
+            reply, timeout = 48, max_steps * 0.02 + 2 * (max_ms or 500) / 1000 + 6 + 8
+        elif whole:
             args = struct.pack("<BBHB", unit, max_steps, max_ms, PROBE_O_WHOLE)
             reply, timeout = 20, max_steps * 0.02 + 2 * (max_ms or 500) / 1000 + 6
         else:
@@ -512,8 +539,12 @@ class Greaseweazle:
         _status, flags, nr_index, steps, index_us, first_us, elapsed_us = \
             struct.unpack_from("<4B3I", raw)
         drive, doubts = (raw[16], raw[17]) if whole else (None, None)
-        return ProbeResult(flags, nr_index, steps, index_us, first_us, elapsed_us, drive,
-                           doubts)
+        res = ProbeResult(flags, nr_index, steps, index_us, first_us, elapsed_us, drive, doubts)
+        if settle:
+            res.settle_ms, res.worst_ppm = struct.unpack_from("<HH", raw, 20)
+            res.swing = [v * PROBE_SETTLE_STEP_PPM for v in struct.unpack_from("<20b", raw, 24)]
+            res.trials = raw[44]
+        return res
 
     def detect_gotek(self, unit):
         """Detect Gotek (80): (is_gotek, doubts, rev_us). Turns every motor

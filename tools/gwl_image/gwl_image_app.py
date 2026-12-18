@@ -298,13 +298,21 @@ class Session:
 
         One Probe Drive with the whole check (PROBE_O_WHOLE): it steps to
         track 0 (84 steps covers an 80-track drive with its head anywhere),
-        tells a Gotek from a real drive, and runs a real drive's motor."""
-        p = self._gw.probe_drive(unit, 84, 600, whole=True)
+        tells a Gotek from a real drive, and runs a real drive's motor.
+        From 2.12 it also measures how long a real drive's spindle takes to
+        settle after a seek (PROBE_O_SETTLE, about 5.5 s more), and the
+        firmware holds that drive's writes back that long."""
+        settle = bool(self._gw.firmware.fork_features & gl.GW_FEAT_SETTLE)
+        p = self._gw.probe_drive(unit, 84, 600, whole=True, settle=settle)
         if p.drive == gl.PROBE_DRIVE_NONE:
             return None
-        return {"kind": "Gotek" if p.drive == gl.PROBE_DRIVE_GOTEK else "drive",
-                "disc": p.turning, "rpm": p.rpm,
-                "wrprot": bool(p.flags & gl.PROBE_F_WRPROT)}
+        found = {"kind": "Gotek" if p.drive == gl.PROBE_DRIVE_GOTEK else "drive",
+                 "disc": p.turning, "rpm": p.rpm,
+                 "wrprot": bool(p.flags & gl.PROBE_F_WRPROT), "settle": None}
+        if p.settled:
+            found["settle"] = {"ms": p.settle_ms, "worst_ppm": p.worst_ppm,
+                               "swing_ppm": p.swing, "trials": p.trials}
+        return found
 
     def _find_drives(self, prefer):
         gw = self._gw

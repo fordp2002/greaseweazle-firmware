@@ -15,6 +15,7 @@
 | 9 | Our FlashFloppy build can store a sector in the wrong place when a track was first rewritten in a different sector order | 17 Dec 2026, `3.44-d7s` | **Fixed** in our build `d8` (17 Dec 2026) |
 | 10 | Our FlashFloppy build hides sector 1 of a track longer than its own, until the head steps away | 17 Dec 2026, `3.44-d7s` | **Fixed** in our build `d8` (17 Dec 2026) |
 | 11 | After image changes, one sector read back wrong for a time, though the image on the stick was right | 17 Dec 2026, `3.44-d8s` | **Open**: not reproduced on purpose; cause unknown |
+| 12 | Write Sectors FDC on the Atari ST 880K format ran into the next ID's sync | 18 Dec 2026, Greaseweazle Next 2.11, TEAC FD-235HG, a real DD disc | **Cause found** (§12.1): the TEAC's spindle speed swings by about 1% for some 60 ms after a seek, and the track had been formatted inside that time. Fixed in 2.12 (§12.2): writes wait for a settle time that Probe Drive measures; the six Atari tracks then passed |
 
 ## 1. A disc change goes unnoticed, and writes go to the wrong disc
 
@@ -567,3 +568,42 @@ Found 17 December 2026 during the tests of §1.6: Greaseweazle Next 2.10, FlashF
 - **Not reproduced:** 72 cycles of write, change image and read back, and the read-backs after 40 more changes by button, were all right.
 - **Not known:** whether the stick or only FlashFloppy's memory was wrong in the first case, and whether stock FlashFloppy does it. Our background writes are the first suspect ⚠.
 - **Until it is understood:** after a test that changes images during a write, compare the whole image again after a fresh start of the Gotek.
+
+## 12. Write Sectors FDC on the Atari ST 880K format runs into the next ID's sync
+
+Found 18 December 2026: Greaseweazle Next 2.11 (FDC image), TEAC FD-235HG, eBay DD disc 2, `tests/realdisc/fdc_platforms.py`; readings in `~/fordp2002/realdisc-runs/2026-12-18-fdc-dd/`.
+
+- **What happened.** On C38/H0, preset `atarist-880` (11 × 512, 261 kbit/s, gap 3 of 3 bytes), the whole-track Write Sectors FDC with verify took 3 revolutions, where every other track took 2. The layout check found that the sync before R3's ID had changed. All logical, FDC and flux reads were good, then and afterwards.
+- **Measured (read only).** R2's data field sits +21.5 µs from its normal place; the others on the track, and on C10, are at +14 to +17 µs. Only 10 bytes of zeros are left before R3's ID mark, where every other ID on both tracks has 12. The track reads the same in 6 reads, so this is a real change and not a misread.
+- **Why only here.** With 3 bytes of gap 3, the end of a sector write (its last gap byte and the write gate turning off) has about one byte to spare before the next sync. A data field 0.2 bytes later than usual is enough to reach it. Every other format tested has a gap 3 of at least 22 bytes. The same tracks passed the single-sector writes before it.
+- **How much it matters.** A WD1772 in an ST writing single sectors has the same small margin, and an ID with 10 sync bytes still reads. But a few more writes in the same place could take more of the sync. The 11-sector format is meant to be written a whole track at a time.
+- **To decide:** superseded by §12.1.
+
+### 12.1 Cause: the spindle speed swings after a seek (18 December 2026)
+
+Found the same afternoon with `tests/realdisc/tail_diag.py`, `tests/realdisc/seek_speed.py` and short scripts; readings in `~/fordp2002/realdisc-runs/2026-12-18-tail/`. The owner allowed the writes the diagnosis needed (about 25 track writes, on C38/H1 and the spare C50/H0).
+
+- **The engine is not at fault.** Counted in cells, every sector write starts at the same place: 34.44 bytes after the ID's CRC (22 of gap 2, 12 of sync, and 7 cells of steady lateness). The tail ends 1.1 to 1.4 bytes after the CRC (its one gap byte and the write gate turning off). Each data field is 15.91 ms long in real flux time, the same for every sector. The data mark offsets of +21 µs and more came from the PLL's own clock, which wanders by ±5 µs from read to read: not a late start.
+- **The IDs were unevenly spaced.** The whole-track write (75) laid down even cells, but on some tracks the first three or four ID spacings after the index were off by up to ±300 µs (±1.7%). A later sector write, right in itself, then ended as much as 3 bytes nearer the next ID than the format intends. With a 3-byte gap 3 that reaches the sync.
+- **Why.** The TEAC's spindle speed swings for about 60 ms after a seek ends: the first 20 ms 0.5 to 1.7% slow, then about 0.5% fast, and within ±0.25% after 60 to 80 ms (5, 38 and 50 steps measured). It follows the end of the seek, not the disc's angle. A write that starts at an index pulse falling inside that time records the swing into the track. Reads see it only while it lasts.
+- **Proof.** On C38/H1: 75 right after a seek whose end fell just before an index, disturbed 5 times out of 5. With the head at C38 for 10 s first, 2 even of 2. With a 0.5 s pause before the seek (the index then fell about 170 ms after it), 8 even of 8. Stock `gw write` was even in 5 of 5 (C50 and C38): the host spends long enough preparing the flux between the seek and the write. Of this morning's tracks, those disturbed (C33–C38, C75, C77) were the ones whose 75 write began within about 60 ms of the seek.
+- **The drive's own** (settled 18 Dec 2026, evening): on a supply that can deliver 4.6 A, after 30 s of warm-up, Probe Drive's measurement gave the same swing as on the old feed through the V4.1 (§12.2).
+
+**Proposed** ⚠ (awaiting the owner):
+
+1. **A settle time before a write** in our logical and FDC write commands: no write starts until about 100 ms after the head last moved, configurable in `PARAMS_LOGICAL` (0 for a Gotek, which doesn't need it). On average it costs about 100 ms for each write that follows a seek, because the write then waits for the next index. Stock flux commands stay as they are; the host can already set `gw delays --settle`.
+2. **Writing the data field a little earlier** (the owner's idea): it gains about 0.4 byte (13 µs), against the 5 bytes a 1% swing can take over a 512-byte field. Worth doing for margin, but it doesn't fix this.
+3. **Re-test:** the three Atari tracks not yet written, and C38/H0 again, with the settle time.
+4. **For Keir:** stock Greaseweazle's settle time (15 ms by default) is the head's, for reading. On this drive a write needs the spindle settled as well.
+
+
+### 12.2 Built in 2.12: a settle time, measured by Probe Drive (18 December 2026)
+
+Owner's decision: measure in the drive detection, make it faster later if needed, and ask people to send their results in. In `gw-next` (uncommitted) and on the Greaseweazle Next; described in `docs/LOGICAL_MODE.md` there, under "The settle measurement".
+
+- **Proposal 1 is built.** Logical writes (66, 75) and Write Sectors FDC (83) wait `write_settle_ms` after the head last moved: 100 ms by default, the drive's own measured time once Probe Drive's whole check has run with `PROBE_O_SETTLE`, and 0 for a Gotek.
+- **The measurement:** six seeks (1, 1, 10, 10, 35 and 35 steps) back to track 0. Each 10 ms window after a seek is compared with the same stretch of track one revolution later. About 7 s for the whole check of a real drive.
+- **First version wrong on a real disc.** It compared with the last 50 ms of the capture, and on the DOS disc's track 0 reported ±0.8% everywhere and 150 ms. That track's cells differ by 2.3% from place to place (its boot sector, FAT and directory were written at different times, by different drives). The simulated tests had an even track. Fixed by comparing each stretch with itself a revolution later, now tested with an uneven simulated track too.
+- **The TEAC, 2.12 as fixed:** 80 ms and 120 ms in two runs (`gwl_image.py probe`, reports `teac-probe-2.json` and `-3.json` in `~/fordp2002/realdisc-runs/2026-12-18-fdc-dd/`). The swing: 2 to 3% slow for the first 10 ms, 1 to 2% fast or slow to 60 ms, 0.3% at most from 70 ms, ±0.15% after 130 ms. The run-to-run difference is a tail at 0.25 to 0.35%, at the limit.
+- **Proposal 3 done: the Atari tests pass.** All six Atari ST 880K tracks of `fdc_platforms.py` (C10, C38 and C71, both heads), written again on 2.12 with the TEAC's measured 120 ms: each a 75 whole track then six 83 writes (18 sectors, three with Verify), 0 late, every read good (logical, FDC and stock flux). C38/H0, which failed on 2.11, passes. A read-only `check` of all 51 tracks written today then found 0 problems. Budget used: 109 track writes of 110, 384 sector writes of 400.
+- **The power feed plays no part.** The TEAC on a supply that can deliver 4.6 A, warmed for 30 s, measured three times: 120, 70 and 110 ms, worst swing 3.5%, 1.1% and 2.1%, within ±0.3% from 70 to 80 ms (reports `teac-probe-4-newpsu.json` to `-6-newpsu.json`). On the old feed: 80 and 120 ms, worst 3.1% and 2.2%. The swing is the drive's own. The runs differ because each trial's seek ends at a different point of the revolution; all settle by about 120 ms.
