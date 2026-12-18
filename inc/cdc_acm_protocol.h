@@ -130,8 +130,8 @@
 /* CMD_PROBE_DRIVE, length=6 or 7 (Greaseweazle Logical 2.10 and up).
  * Argument is gw_probe_req (its options byte may be left out). Selects the
  * unit, optionally steps out to track 0, and watches the index line; after
- * the ACK, returns a gw_probe_result reply block: 16 bytes, or 20 with
- * PROBE_O_WHOLE. Without PROBE_O_WHOLE it never touches a motor. The
+ * the ACK, returns a gw_probe_result reply block: 16 bytes, 20 with
+ * PROBE_O_WHOLE, or 48 with PROBE_O_SETTLE (2.12). Without PROBE_O_WHOLE it never touches a motor. The
  * previous drive selection is restored. */
 #define CMD_PROBE_DRIVE    78
 /* CMD_DETECT_GOTEK, length=3, drive# (Greaseweazle Logical 2.06 and up).
@@ -264,6 +264,8 @@ extern struct gw_info gw_info;
 #define GW_FEAT_PROBE_DRIVE (1u<<3) /* Probe Drive (78), from 2.10 */
 #define GW_FEAT_DETECT_GOTEK (1u<<4) /* Detect Gotek (80), from 2.06 */
 #define GW_FEAT_PRECOMP     (1u<<5) /* MFM write precomp, PARAMS_LOGICAL, 2.09 */
+#define GW_FEAT_SETTLE      (1u<<6) /* write settle: PROBE_O_SETTLE and
+                                     * write_settle_ms, from 2.12 */
 
 /* CMD_GET_INFO, index 1 */
 #define GETINFO_BW_STATS 1
@@ -334,13 +336,23 @@ struct packed gw_sink_source_bytes {
  * more after goes early by this much; 3 or more before and 2 after, late.
  * The rule and the 125 ns default are those of gw's --precomp and the PC's
  * 82077. FM writes are never precompensated.
+ * write_settle_ms (2.12 and up): no logical or FDC write starts until this
+ * long after the head last moved, 0 to 255 ms (default
+ * LOGICAL_WRITE_SETTLE_MS). A real drive's spindle speed swings for a
+ * while after a seek, and a write made then records the swing. A drive
+ * measured by Probe Drive (PROBE_O_SETTLE), or found to be a Gotek by its
+ * whole check, has its own value, which this default doesn't override;
+ * sending write_settle_ms clears those, so the host's value then holds for
+ * every drive. Stock flux writes are unchanged.
  * CMD_SET_PARAMS may send fewer bytes than the struct: the rest keep their
  * values, so a host that sends only min_cyl leaves precomp at the default. */
 #define PARAMS_LOGICAL 0x40
 #define LOGICAL_PRECOMP_NS 125
+#define LOGICAL_WRITE_SETTLE_MS 100
 struct packed gw_params_logical {
     int8_t min_cyl;
     uint8_t mfm_precomp_ns;
+    uint8_t write_settle_ms;
 };
 
 /* CMD_{GET,SET}_PARAMS, index 0 */
@@ -415,7 +427,12 @@ struct packed gw_probe_req {
     uint8_t options;      /* PROBE_O_*; may be left out (length 6): 0 */
 };                        /* 5 bytes */
 #define PROBE_O_WHOLE (1u<<0) /* the whole check of one drive: see below */
-struct packed gw_probe_result {   /* 16 bytes, 20 with PROBE_O_WHOLE */
+#define PROBE_O_SETTLE (1u<<1) /* 2.12, with PROBE_O_WHOLE: measure the
+                                * write settle time (see below) */
+#define PROBE_SETTLE_WINDOWS 20
+#define PROBE_SETTLE_TRIALS  6
+#define PROBE_SETTLE_LIMIT_PPM 2500
+struct packed gw_probe_result {   /* 16, 20 (WHOLE) or 48 (SETTLE) bytes */
     uint8_t status;       /* ACK_OKAY */
     uint8_t flags;        /* PROBE_F_* */
     uint8_t nr_index;     /* index pulses seen while watching (max 255) */
@@ -427,8 +444,18 @@ struct packed gw_probe_result {   /* 16 bytes, 20 with PROBE_O_WHOLE */
     uint8_t drive;        /* PROBE_DRIVE_* */
     uint8_t gotek_doubts; /* GOTEK_D_*, if Detect Gotek's checks ran */
     uint16_t _rsvd;       /* 0 */
+    /* With PROBE_O_SETTLE only (all 0 unless PROBE_F_SETTLE): */
+    uint16_t settle_ms;   /* from the end of a seek until the speed stays
+                           * within PROBE_SETTLE_LIMIT_PPM */
+    uint16_t worst_ppm;   /* largest swing seen, in any window */
+    int8_t swing[PROBE_SETTLE_WINDOWS]; /* worst swing in each 10 ms window
+                           * from the end of a seek, in 0.05% steps (500 ppm),
+                           * signed: + is slow (long cells) */
+    uint8_t trials;       /* seeks measured, of PROBE_SETTLE_TRIALS */
+    uint8_t _rsvd2[3];    /* 0 */
 };
 #define PROBE_RESULT_SHORT 16  /* bytes sent without PROBE_O_WHOLE */
+#define PROBE_RESULT_WHOLE 20  /* with PROBE_O_WHOLE alone */
 /* PROBE_O_WHOLE: every motor off (and left off), select, step out to
  * track 0 (max_steps, at least 1), watch the index with the motors off.
  * No TRK0 and no index: PROBE_DRIVE_NONE. Index with the motors off:
@@ -445,6 +472,18 @@ struct packed gw_probe_result {   /* 16 bytes, 20 with PROBE_O_WHOLE */
 #define PROBE_F_PIN34_VALID (1u<<3) /* this board can read pin 34 */
 #define PROBE_F_PIN34       (1u<<4) /* pin 34 asserted (READY or DSKCHG) */
 #define PROBE_F_MOTOR       (1u<<5) /* PROBE_O_WHOLE: watched with the motor on */
+#define PROBE_F_SETTLE      (1u<<6) /* PROBE_O_SETTLE: measured (flux found) */
+/* PROBE_O_SETTLE: after the whole check finds a real drive turning with its
+ * motor on, with the head at track 0: for each trial, step in N cylinders,
+ * wait 200 ms, step back to track 0 and time the flux there for one
+ * revolution plus 200 ms (N = 1, 1, 10, 10, 35, 35). The speed in each 10 ms
+ * window is the flux intervals' length per unit of a grid (half the mean
+ * shortest interval), so any encoding and rate will do, against the same
+ * stretch of track one revolution later (the swing is over by then). A
+ * Gotek, or a drive with no disc or no flux at track 0, isn't measured.
+ * The unit's own write settle time is then set from settle_ms, as if by
+ * write_settle_ms for that unit alone. From 2.12 any whole check that finds
+ * a Gotek sets the unit's own write settle time to 0. */
 
 /* CMD_DETECT_GOTEK (fork, 2.06) */
 struct packed gw_gotek_result {   /* 20 bytes */

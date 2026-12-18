@@ -55,6 +55,7 @@ static void logical_params_reset(void)
 {
     memset(&logical_params, 0, sizeof(logical_params));
     logical_params.mfm_precomp_ns = LOGICAL_PRECOMP_NS;
+    logical_params.write_settle_ms = LOGICAL_WRITE_SETTLE_MS;
 }
 
 static const struct gw_delay factory_delay_params = {
@@ -166,6 +167,7 @@ static struct index {
 static void index_timer(void *unused);
 
 #include "floppy_disc.c"
+#include "floppy_settle.c"
 
 /* A DMA buffer for running a timer associated with a floppy-data I/O pin. */
 static struct dma_ring {
@@ -495,6 +497,7 @@ static void step_once(void)
     delay_us(15);
     write_pin(step, FALSE);
     delay_us(delay_params.step_delay);
+    settle_head_moved();
 }
 
 static uint8_t floppy_seek_initialise(struct unit *u)
@@ -727,6 +730,7 @@ void floppy_init(void)
     floppy_mcu_init();
 
     logical_params_reset();
+    settle_forget_units();
 
     gw_info.fw_major = fw_major;
     gw_info.fw_minor = fw_minor;
@@ -1401,6 +1405,7 @@ static void floppy_write_drain(void)
 #include "floppy_logical.c"
 #include "floppy_presets.c"
 #include "floppy_gotek.c"
+#include "floppy_probe_settle.c"
 #include "floppy_probe.c"
 #ifdef GW_FDC
 #include "floppy_fdc.c"
@@ -1665,6 +1670,7 @@ static void process_command(void)
             gi.fork_features = GW_FEAT_LOGICAL | GW_FEAT_DETECT_GOTEK
                 | GW_FEAT_PROBE_DRIVE
                 | GW_FEAT_PRECOMP
+                | GW_FEAT_SETTLE
                 | (ps_nr_presets() ? GW_FEAT_PRESETS : 0);
 #ifdef GW_FDC
             if (fdc_job.engine_ok)
@@ -1753,6 +1759,10 @@ static void process_command(void)
             if ((lp.min_cyl < -16) || (lp.min_cyl > 0))
                 goto bad_command;
             logical_params = lp;
+            /* The host's write_settle_ms holds for every drive. */
+            if ((len - 3) > offsetof(struct gw_params_logical,
+                                     write_settle_ms))
+                settle_forget_units();
             /* Re-initialise on the next seek, with the new rules. */
             for (i = 0; i < ARRAY_SIZE(unit); i++)
                 unit[i].initialised = FALSE;
@@ -1909,6 +1919,7 @@ static void process_command(void)
             goto bad_command;
         delay_params = factory_delay_params;
         logical_params_reset();
+    settle_forget_units();
         _set_bus_type(BUS_NONE);
         reset_user_pins();
 #ifdef GW_FDC

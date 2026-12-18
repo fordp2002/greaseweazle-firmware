@@ -166,6 +166,11 @@ static void fdc_run(void)
     if (!fdc.posted) {
         if (fdc_job.done != fdc_job.seq)
             return;     /* an aborted job is still winding up */
+        if ((fdc.op == FDC_OP_WRITE_SECTOR) && !settle_ready()) {
+            /* The head moved too recently (floppy_settle.c). */
+            watchdog_kick();
+            return;
+        }
         fdc_job.op = fdc.op;
         fdc_job.buf = u_buf;
         fdc_job.reply_len = 0;

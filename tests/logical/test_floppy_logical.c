@@ -162,9 +162,12 @@ static void make_read_packet(unsigned int n)
 }
 
 /* PARAMS_LOGICAL lives in floppy.c, which this test does not include. */
-static struct gw_params_logical logical_params = { 0, LOGICAL_PRECOMP_NS };
+static struct gw_params_logical logical_params = {
+    0, LOGICAL_PRECOMP_NS, LOGICAL_WRITE_SETTLE_MS };
+static int unit_nr = 0;
 
 #include "../../src/floppy_disc.c"
+#include "../../src/floppy_settle.c"
 #include "../../src/floppy_logical.c"
 #include "../../src/floppy_presets.c"
 
@@ -792,7 +795,7 @@ static void test_info(void)
     CHECK(li.max_size_code == 4 && li.max_sectors == 29, "limits");
 #endif
     CHECK(li.buf_bytes == U_BUF_SZ, "buf bytes");
-    CHECK(li.fork_major == 2 && li.fork_minor == 11, "fork version");
+    CHECK(li.fork_major == 2 && li.fork_minor == 12, "fork version");
     CHECK(li.upstream_major == 1 && li.upstream_minor == 8, "upstream version");
     CHECK(sizeof(struct gw_logical_req) == 10, "request size");
     CHECK(sizeof(struct gw_write_track) == 12, "write track size");
@@ -1010,6 +1013,56 @@ static void test_write_dfs(void)
     printf("  %-44s ok (%u bytes, %u us)\n",
            "Write Track (FM DFS), read back", res.track_bytes,
            res.elapsed_us);
+}
+
+/* Write settle (floppy_settle.c, 2.12): a write asked for just after a
+ * step waits for the first index pulse at least the settle time after it;
+ * once the head has been still, or with a settle time of 0, it doesn't. */
+static uint32_t settle_write_us(unsigned int settle, int unit_ms, int moved)
+{
+    static struct track t;
+    struct drive dr;
+    struct gw_write_track wt = { LENC_FM, 0, 0, 10, 1, 16, 0, 11, 16, 0xff };
+    unsigned int len;
+    fill_track(&t, 0, 0);
+    encode_track(&t, &clean);
+    drive_init(&dr, &t, 9000);
+    settle_forget_units();
+    if (unit_ms >= 0)
+        settle_set_unit(0, unit_ms);
+    logical_params.write_settle_ms = settle;
+    if (moved)
+        settle_head_moved();
+    len = make_write(10, 1, 21, 0, 0, 3 * 21, -1);
+    CHECK(do_write(&dr, &wt, len) == ACK_OKAY, "settle: ack");
+    CHECK(wres()->status == ACK_OKAY, "settle: status %u", wres()->status);
+    return wres()->elapsed_us - wres()->index_us;
+}
+
+static void test_write_settle(void)
+{
+    uint32_t still, soon, zero, unit0;
+    /* The simulated write starts at an index about 160ms after the
+     * command: 250ms of settle must push it to the next revolution. */
+    still = settle_write_us(250, -1, 0);
+    soon = settle_write_us(250, -1, 1);
+    zero = settle_write_us(0, -1, 1);
+    /* This unit's own time (as Probe Drive sets it) overrides the default. */
+    unit0 = settle_write_us(250, 0, 1);
+    CHECK(still < 200000, "settle: still head waited %u us", still);
+    CHECK(soon > still + 150000, "settle: moved head did not wait (%u, %u)",
+          soon, still);
+    CHECK(soon >= 250000, "settle: started %u us after the step", soon);
+    CHECK(zero == still, "settle 0: waited %u us", zero);
+    CHECK(unit0 == still, "settle: unit's 0 ignored (%u us)", unit0);
+    /* An old step from before the clock wrapped counts as settled. */
+    settle_forget_units();
+    settle.moving = TRUE;
+    settle.moved = time_now() + 0x80000000u + 5;
+    CHECK(settle_ready(), "settle: a step from before the wrap held back");
+    logical_params.write_settle_ms = LOGICAL_WRITE_SETTLE_MS;
+    printf("  %-44s ok (index after %u us; %u us after a step)\n",
+           "Write settle after a step", still, soon);
 }
 
 static void test_write_adfs_deleted(void)
@@ -1696,7 +1749,7 @@ static void test_preset_info(void)
     lg_get_info(&li);
     CHECK(li.nr_presets == preset_count && preset_count >= 121,
           "pi: presets %u", li.nr_presets);
-    CHECK(li.fork_minor == 11, "pi: version");
+    CHECK(li.fork_minor == 12, "pi: version");
 }
 
 int main(void)
@@ -1725,6 +1778,7 @@ int main(void)
     test_mfm_track_then_sectors_small_buffer();
     test_encoding_change_discards_cache();
     test_write_dfs();
+    test_write_settle();
     test_write_adfs_deleted();
     test_write_pc360();
     test_write_too_long();

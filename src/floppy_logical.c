@@ -35,7 +35,7 @@
  * (FW_MAJOR.FW_MINOR in the Makefile), and the upstream version it is
  * based on. */
 #define LOGICAL_FORK_MAJOR  2
-#define LOGICAL_FORK_MINOR  11
+#define LOGICAL_FORK_MINOR  12
 #define LOGICAL_UPSTREAM_MAJOR 1
 #define LOGICAL_UPSTREAM_MINOR 8
 #if defined(FW_MAJOR) && (FW_MAJOR != LOGICAL_FORK_MAJOR || FW_MINOR != LOGICAL_FORK_MINOR)
@@ -794,6 +794,12 @@ static void lg_write_process(void)
         if (index.count == 0) {
             if (time_since(flux_op.start) > time_ms(2000))
                 lg_write_finish(ACK_NO_INDEX);
+            break;
+        }
+        if (!settle_ready()) {
+            /* The head moved too recently (floppy_settle.c): wait for the
+             * next index. */
+            index.count = 0;
             break;
         }
         /* Index: start the timer and enable the write. */

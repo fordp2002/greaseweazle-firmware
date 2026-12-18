@@ -9,6 +9,8 @@ tests/logical/test_floppy_logical_128k
 tests/logical/test_floppy_gotek
 tests/logical/test_floppy_gotek_rp2350
 tests/logical/test_floppy_probe
+tests/logical/test_floppy_probe_settle
+tests/logical/test_floppy_probe_settle_rp2350
 tests/logical/test_sector_encode
 /build-rp2350
 /build-rp2350-debug

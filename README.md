@@ -12,7 +12,7 @@ releases. Find the tools repository [here][tools].
 ### This fork: Greaseweazle Logical
 
 This branch (`gw-next` of `fordp2002/greaseweazle-firmware`) holds
-**Greaseweazle Logical 2.11**, based on Greaseweazle firmware 1.8. It adds
+**Greaseweazle Logical 2.12**, based on Greaseweazle firmware 1.8. It adds
 sector-level access to a floppy drive, for programs such as emulators that
 want to use a real disc live. It is a hobby project, separate from the
 official firmware, and no hardware is sold.
@@ -33,7 +33,8 @@ sectors itself:
   table generated from the host tools' disk definitions. Writing is whole
   tracks only
 * **Probe Drive**, **Detect Gotek**: what is connected, and is it safe to
-  treat as a Gotek?
+  treat as a Gotek? Probe Drive also measures how long a real drive's
+  spindle speed takes to settle after a seek, and writes wait that long
 
 It works with properly formatted discs, in FM and MFM today. Other encodings
 are defined in the protocol and answered "not implemented".

@@ -25,9 +25,14 @@
  * off goes on to Detect Gotek's checks (floppy_gotek.c, which hands back
  * through probe_gotek_done()); one that isn't has its motor turned on and
  * the index watched again, then the motor turned off. The reply says
- * which: no drive, a real drive, or a Gotek.
+ * which: no drive, a real drive, or a Gotek. From 2.12 a Gotek found so gets
+ * a write settle time of 0 (floppy_settle.c).
  *
- * Nothing here writes to the disc, or touches the flux paths.
+ * With PROBE_O_SETTLE (2.12) as well, a real drive found turning with its
+ * motor on goes on to the settle measurement (floppy_probe_settle.c, which
+ * hands back through probe_settle_done()) before its motor is turned off.
+ *
+ * Nothing here writes to the disc. Only the settle measurement reads flux.
  *
  * Included by floppy.c so that it shares the drive and index state.
  *
@@ -45,6 +50,7 @@ static struct {
     int prev_unit;           /* unit_nr before the command (-1: none) */
     bool_t motor_on;         /* PROBE_O_WHOLE: watching with the motor on */
     bool_t finishing;        /* PROBE_O_WHOLE: back from Detect Gotek */
+    bool_t settled;          /* PROBE_O_SETTLE: the measurement has run */
     uint8_t drive;           /* PROBE_DRIVE_* */
     uint8_t gotek_doubts;
     uint8_t flags;
@@ -112,7 +118,9 @@ static uint8_t probe_prep(const struct gw_probe_req *rq)
     unsigned int i;
     uint8_t rc;
 
-    if ((rq->max_ms > PROBE_MAX_MS) || (rq->options & ~PROBE_O_WHOLE)
+    if ((rq->max_ms > PROBE_MAX_MS)
+        || (rq->options & ~(PROBE_O_WHOLE | PROBE_O_SETTLE))
+        || ((rq->options & PROBE_O_SETTLE) && !(rq->options & PROBE_O_WHOLE))
         || ((rq->options & PROBE_O_WHOLE) && (rq->max_steps == 0)))
         return ACK_BAD_LOGICAL_ARGS;
 
@@ -149,6 +157,7 @@ static uint8_t probe_prep(const struct gw_probe_req *rq)
 static void probe_finish(void)
 {
     struct gw_probe_result *res = (struct gw_probe_result *)u_buf;
+    unsigned int len = PROBE_RESULT_SHORT;
     uint8_t level;
 
     if (get_trk0() == LOW)
@@ -178,9 +187,19 @@ static void probe_finish(void)
     res->elapsed_us = time_since(flux_op.start) / time_us(1);
     res->drive = probe.drive;
     res->gotek_doubts = probe.gotek_doubts;
+    if (probe.settled) {
+        int ms = pst_result(res);
+        if (ms >= 0) {
+            res->flags |= PROBE_F_SETTLE;
+            settle_set_unit(probe.req.unit, ms);
+        }
+    }
 
-    usb_write(EP_TX, res, (probe.req.options & PROBE_O_WHOLE)
-              ? sizeof(*res) : PROBE_RESULT_SHORT);
+    if (probe.req.options & PROBE_O_SETTLE)
+        len = sizeof(*res);
+    else if (probe.req.options & PROBE_O_WHOLE)
+        len = PROBE_RESULT_WHOLE;
+    usb_write(EP_TX, res, len);
     u_cons = u_prod = 0;
     watchdog_arm();
     act_led(FALSE);
@@ -195,6 +214,11 @@ static void probe_process(void)
     if (probe.finishing) {
         if (ep_tx_ready(EP_TX))
             probe_finish();
+        return;
+    }
+
+    if (pst.active) {
+        pst_process();
         return;
     }
 
@@ -244,9 +268,24 @@ static void probe_process(void)
         return;
     }
 
+    if ((probe.req.options & PROBE_O_SETTLE) && probe.motor_on
+        && (probe.nr_index >= 2) && !probe.settled) {
+        /* A real drive, turning: how long does it take to settle after a
+         * seek? Back through probe_settle_done(). */
+        probe.settled = TRUE;
+        pst_start(probe.index_us);
+        return;
+    }
+
 done:
     if (ep_tx_ready(EP_TX))
         probe_finish();
+}
+
+/* The settle measurement, started by pst_start(), is done: finish. */
+static void probe_settle_done(void)
+{
+    probe.finishing = TRUE;
 }
 
 /* Detect Gotek's checks, started by gk_chain_start(), are done: back to
@@ -255,6 +294,8 @@ static void probe_gotek_done(bool_t is_gotek, uint8_t doubts)
 {
     probe.drive = is_gotek ? PROBE_DRIVE_GOTEK : PROBE_DRIVE_REAL;
     probe.gotek_doubts = doubts;
+    if (is_gotek)
+        settle_set_unit(probe.req.unit, 0); /* no spindle to settle */
     probe.finishing = TRUE;
     floppy_state = ST_probe;
 }
