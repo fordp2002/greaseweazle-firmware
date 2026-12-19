@@ -41,7 +41,7 @@ His reply to the write-up was friendly, but he has not agreed to take anything y
 | 5 | 83 once wrote a sector 2.9 ms late. Cause unknown | Guarded since 2.08: it now waits a revolution instead |
 | 3 | Seven track rules, in four presets, are longer than one revolution | Must be fixed before Format Track |
 | 12 | Probe Drive's settle measurement can over-read straight after motor-on (200 ms instead of about 100 ms) ⚠ | Harmless (a write waits a revolution longer); fix: wait for a steady speed first. `ISSUES.md` §12.2 |
-| – | Detect Gotek was not certain with Atari ST 880K and Atari 90K and 130K images | **Fixed in 2.13** (19 Dec, uncommitted in `../gw-next`): FlashFloppy plays them on a 0.961 or 0.972 µs grid, not 1 µs; the grid is now fitted on the first revolution, and the limit is 16 ns (from 25), measured on 21 Gotek formats and the TEAC's real discs (`../gw-next/docs/LOGICAL_MODE.md`, Detect Gotek). On the V4.1; **the Next still runs 2.12** |
+| – | Detect Gotek was not certain with Atari ST 880K and Atari 90K and 130K images | **Fixed in 2.13** (19 Dec, `71046d5` in `../gw-next`): FlashFloppy plays them on a 0.961 or 0.972 µs grid, not 1 µs; the grid is now fitted on the first revolution, and the limit is 16 ns (from 25), measured on 21 Gotek formats and the TEAC's real discs (`../gw-next/docs/LOGICAL_MODE.md`, Detect Gotek). On both boards: quick level 326 passed on the V4.1, 435 on the Next (FDC image, FDC tests included) |
 
 Details are in `ISSUES.md`. No. 7 (83 on real discs) is closed: the owner cleared 83 for real discs on 19 Dec. No. 2 (a hang when the index pulses stop) is closed: fixed in 2.03. No. 12 (the spindle swing after a seek) is fixed in 2.12.
 
@@ -71,7 +71,7 @@ Windows versions are hoped for from a contributor.
 ## 6. Housekeeping
 
 - `test-code` is on this machine only. Uncommitted on 19 Dec: the 18 Dec results in the docs, this file, and `tests/realdisc/disc_change_watch.py` and `settle_off.py`.
-- The Next runs 2.12; the V4.1 runs 2.13 (19 Dec, uncommitted in `../gw-next`).
+- Both boards run 2.13 (`71046d5`, 19 Dec), the Next with the FDC image.
 - Uncommitted work in old worktrees: `../gw-p1` (16 entries) and `../gw-p2` (11). Probe Drive from `gw-p2` is already in `gw-next`. The rest should be looked at before either is removed.
 - PyAcornDFS: the test of its writing on the Gotek, and the merge to `master`, are deferred (owner, 17 December 2026).
 
