@@ -12,7 +12,7 @@ releases. Find the tools repository [here][tools].
 ### This fork: Greaseweazle Logical
 
 This branch (`gw-next` of `fordp2002/greaseweazle-firmware`) holds
-**Greaseweazle Logical 2.12**, based on Greaseweazle firmware 1.8. It adds
+**Greaseweazle Logical 2.13**, based on Greaseweazle firmware 1.8. It adds
 sector-level access to a floppy drive, for programs such as emulators that
 want to use a real disc live. It is a hobby project, separate from the
 official firmware, and no hardware is sold.

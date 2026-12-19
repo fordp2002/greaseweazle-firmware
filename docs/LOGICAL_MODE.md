@@ -26,6 +26,7 @@ This fork of the Greaseweazle firmware (`fordp2002/greaseweazle-firmware`) adds 
 | 2.10 | `gw-next` | 2 | As 2.09, with Probe Drive (78), from the unreleased 2.04: finds drives and discs without reading flux; new in 2.10, its whole check (`PROBE_O_WHOLE`) also runs the motor and Detect Gotek's checks, one command per drive. `fork_features` bit 3 |
 | 2.11 | `gw-next` | 2 | As 2.10. A read or write stops with `ACK_DISC_CHANGED` (27) when the disc is taken out part-way, in every mode |
 | 2.12 | `gw-next` | 2 | As 2.11. Logical and FDC writes wait for the spindle to settle after a seek (`write_settle_ms` in `PARAMS_LOGICAL`, 100 ms by default); Probe Drive's settle measurement (`PROBE_O_SETTLE`) sets it for each drive, and the whole check sets 0 for a Gotek. `fork_features` bit 6 |
+| 2.13 | `gw-next` | 2 | As 2.12. Detect Gotek (and Probe Drive's whole check) fits the flux grid on the first revolution instead of assuming 1 µs, so images that play at odd rates (Atari 8-bit, Atari ST 11-sector) are recognised; the limit is 16 ns, from 25 |
 
 Protocol 2 replaces the four encoding-specific READ FM/MFM commands of the earlier fork versions (0.1, 0.2). Commands 64–67 now mean Read Track, Read Sector, Write Track and Write Sector, with the encoding as a parameter.
 
@@ -282,7 +283,7 @@ struct packed gw_gotek_result {   /* 20 bytes */
     uint32_t rev_us;      /* last revolution (0: fewer than 2 pulses) */
     uint32_t rev_spread_ns; /* longest revolution less the shortest */
     uint32_t pulses;      /* flux intervals measured */
-    uint16_t pulse_error_ns; /* their mean distance from a whole us */
+    uint16_t pulse_error_ns; /* their mean distance from the grid */
     uint16_t _rsvd;       /* 0 */
 };
 ```
@@ -294,9 +295,11 @@ The command turns every motor off, waits half a second, and measures five revolu
 | Index pulses with the motors off | All six | Yes | Bit 0, `GOTEK_D_NO_INDEX`: a real drive that has stopped, no drive, or no image loaded |
 | Revolutions the same length | 5 µs | 0.04 µs | Bit 1, `GOTEK_D_UNSTEADY`: a motor, or a disc slowing down |
 | Enough flux to judge by | 10,000 intervals | 200,000 | Bit 2, `GOTEK_D_FEW_PULSES`: a blank track, or nothing there |
-| Flux a whole number of µs apart | 25 ns on average | 0.6 ns | Bit 3, `GOTEK_D_RAGGED`: a real disc |
+| Flux a whole number of grid steps apart | 16 ns on average (25 ns before 2.13) | 0.6 to 9.5 ns | Bit 3, `GOTEK_D_RAGGED`: a real disc |
 
 The measured figures are from stock flux reads on an RP2350 board, 7 Dec 2026. The command itself, there, gives a spread of 0 or 1 µs (its clock counts whole µs) and an error of 0 to 3 ns, over nine disc formats. ⚠ Not yet tried on a real drive, or on the STM32 and AT32 boards.
+
+**The grid (2.13).** The step is 1 µs at the usual rates, but FlashFloppy plays some images at odd rates: Atari 8-bit discs (288 rpm) at a 0.961 µs step, the Atari ST's 11-sector tracks at 0.972 µs. Up to 2.12 the error was measured from whole µs, so those came out 146 to 201 ns and the Gotek was refused. From 2.13 the step is fitted on the first revolution (the sum of the gaps under 12 µs over their lengths in whole µs, so a step up to 4% short still rounds right), and the other revolutions are measured against it. Measured on 19 Dec 2026 with the grid fitted, 21 formats: a Gotek gives 0.6 to 4.6 ns at 72 MHz (the V4.1) and up to 9.5 ns at 50 MHz (the RP2350's sample step); real discs read on a TEAC FD-235HG gave 28 ns at the least (a good HD disc, warm) and up to 255 ns. Fitting the grid changes a real disc's figure by under 1 ns. 16 ns sits about 1.7 times from each.
 
 What a host needs to know:
 

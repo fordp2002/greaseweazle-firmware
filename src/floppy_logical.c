@@ -35,7 +35,7 @@
  * (FW_MAJOR.FW_MINOR in the Makefile), and the upstream version it is
  * based on. */
 #define LOGICAL_FORK_MAJOR  2
-#define LOGICAL_FORK_MINOR  12
+#define LOGICAL_FORK_MINOR  13
 #define LOGICAL_UPSTREAM_MAJOR 1
 #define LOGICAL_UPSTREAM_MINOR 8
 #if defined(FW_MAJOR) && (FW_MAJOR != LOGICAL_FORK_MAJOR || FW_MINOR != LOGICAL_FORK_MINOR)

@@ -795,7 +795,7 @@ static void test_info(void)
     CHECK(li.max_size_code == 4 && li.max_sectors == 29, "limits");
 #endif
     CHECK(li.buf_bytes == U_BUF_SZ, "buf bytes");
-    CHECK(li.fork_major == 2 && li.fork_minor == 12, "fork version");
+    CHECK(li.fork_major == 2 && li.fork_minor == 13, "fork version");
     CHECK(li.upstream_major == 1 && li.upstream_minor == 8, "upstream version");
     CHECK(sizeof(struct gw_logical_req) == 10, "request size");
     CHECK(sizeof(struct gw_write_track) == 12, "write track size");
@@ -1749,7 +1749,7 @@ static void test_preset_info(void)
     lg_get_info(&li);
     CHECK(li.nr_presets == preset_count && preset_count >= 121,
           "pi: presets %u", li.nr_presets);
-    CHECK(li.fork_minor == 12, "pi: version");
+    CHECK(li.fork_minor == 13, "pi: version");
 }
 
 int main(void)

@@ -9,7 +9,9 @@
  *  - a Gotek gives index pulses whatever the motor line says (FlashFloppy's
  *    default, motor-delay = ignore); a real disc is not turning;
  *  - a Gotek's revolutions are timed by a crystal; a real motor wanders;
- *  - a Gotek's flux lies on an exact grid; a real disc's is ragged.
+ *  - a Gotek's flux lies on an exact grid; a real disc's is ragged. The
+ *    grid is fitted on the first revolution, as some images play at odd
+ *    rates (Atari 8-bit 0.961 us, Atari ST 11-sector 0.972 us).
  * The last two are for a real drive that turns all the same: still slowing
  * down, or jumpered to turn when selected. All three must hold. Anything
  * else, a fault included, is "not certain".
@@ -28,9 +30,12 @@
 #define GK_SETTLE_MS      500  /* after the motors are turned off */
 #define GK_REVS           5
 #define GK_NO_INDEX_MS    2000
-/* Measured on a Gotek (7 Dec 2026): 40ns and 0.6ns. */
+/* Measured on a Gotek (7 Dec 2026): 40ns and 0.6ns. Pulse error with the
+ * grid fitted (19 Dec 2026), 21 formats: Gotek 0.6 to 4.6ns at 72MHz, up to
+ * 9.5ns at 50MHz (the RP2350's, from the sample step); real discs read on
+ * a TEAC FD-235HG 28 to 255ns. */
 #define GK_MAX_SPREAD_NS  5000
-#define GK_MAX_ERROR_NS   25
+#define GK_MAX_ERROR_NS   16
 #define GK_MIN_PULSES     10000
 
 /* Probe Drive's whole check (floppy_probe.c) starts these checks with
@@ -46,8 +51,11 @@ static struct {
     unsigned int nr_index;
     time_t last_index;
     uint32_t rev, rev_min, rev_max;  /* time_t ticks */
-    uint32_t pulses;
-    uint32_t error;          /* sample ticks from the grid, summed */
+    uint32_t pulses;         /* measured against the grid */
+    uint64_t fit_ticks;      /* first revolution: pulse gaps, summed */
+    uint32_t fit_steps;      /* ... and their lengths in whole us */
+    uint32_t grid;           /* sample ticks per grid step, << 16 */
+    uint64_t error;          /* sample ticks from the grid << 16, summed */
 } gk;
 
 static void gk_restore_select(void)
@@ -137,6 +145,34 @@ static void gk_index(void)
     watchdog_kick();
 }
 
+/* Every format's flux is a whole number of grid steps apart. The step is
+ * 1us at the usual rates, a little less for some images; it is fitted on
+ * the first revolution (gaps under 12us, so that a step up to 4% short
+ * still rounds right), and the rest are measured against it. */
+static void gk_pulse(uint32_t curr)
+{
+    uint32_t x, q, e;
+
+    if (gk.nr_index < 2) {
+        if (curr < sample_us(12)) {
+            gk.fit_ticks += curr;
+            gk.fit_steps += (curr + sample_us(1)/2) / sample_us(1);
+        }
+        return;
+    }
+
+    if (gk.grid == 0)
+        gk.grid = (gk.fit_steps != 0)
+            ? udiv64(gk.fit_ticks << 16, gk.fit_steps)
+            : sample_us(1) << 16;
+
+    x = curr << 16;
+    q = (x + gk.grid/2) / gk.grid;
+    e = (x > q * gk.grid) ? x - q * gk.grid : q * gk.grid - x;
+    gk.error += e;
+    gk.pulses++;
+}
+
 static void gk_flux(void)
 {
     const uint16_t buf_mask = ARRAY_SIZE(dma.buf) - 1;
@@ -149,12 +185,8 @@ static void gk_flux(void)
         next = dma.buf[cons];
         curr = next - prev;
         prev = next;
-        if (!gk.skip && (curr > sample_us(3)/2) && (curr < sample_us(20))) {
-            /* Every usual format's flux is a whole number of us apart. */
-            unsigned int over = curr % sample_us(1);
-            gk.error += min_t(unsigned int, over, sample_us(1) - over);
-            gk.pulses++;
-        }
+        if (!gk.skip && (curr > sample_us(3)/2) && (curr < sample_us(20)))
+            gk_pulse(curr);
         gk.skip = FALSE;
     }
 
@@ -182,7 +214,7 @@ static void gk_finish(void)
     spread_ns = udiv64((uint64_t)(gk.rev_max - gk.rev_min) * 1000u,
                        time_us(1));
     if (gk.pulses != 0)
-        error_ns = udiv64((uint64_t)gk.error * 1000u,
+        error_ns = udiv64((gk.error >> 16) * 1000u,
                           gk.pulses * sample_us(1));
 
     if (gk.nr_index <= GK_REVS)

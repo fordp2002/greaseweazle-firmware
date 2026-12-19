@@ -253,6 +253,11 @@ static void test_drives(void)
     expect("Gotek, FM", gotek, 0);
     d = gotek; d.cell_us = 1; d.rev_us = 166654;
     expect("Gotek, high density at 360 rpm", d, 0);
+    /* Images that play at odd rates: the grid is not 1us (19 Dec 2026). */
+    d = gotek; d.cell_us = 4 * 0.9613;
+    expect("Gotek, Atari 8-bit (0.961us grid)", d, 0);
+    d = gotek; d.cell_us = 2 * 0.9722;
+    expect("Gotek, Atari ST 11-sector (0.972us grid)", d, 0);
 
     expect("nothing there", (struct sim_drive) { 0 },
            GOTEK_D_NO_INDEX | GOTEK_D_FEW_PULSES);
@@ -268,6 +273,12 @@ static void test_drives(void)
     expect("unsteady", d, GOTEK_D_UNSTEADY);
     d = gotek; d.jitter_us = 0.06;
     expect("ragged", d, GOTEK_D_RAGGED);
+    /* As ragged as the best real disc measured (28ns from the grid): a
+     * TEAC FD-235HG on a good HD disc, warm. */
+    d = gotek; d.cell_us = 1; d.jitter_us = 0.025;
+    expect("ragged, a good HD disc", d, GOTEK_D_RAGGED);
+    d = gotek; d.cell_us = 4 * 0.9613; d.jitter_us = 0.025;
+    expect("ragged, at an odd rate", d, GOTEK_D_RAGGED);
     d = gotek; d.slowing = 0.001;
     expect("slowing down", d, GOTEK_D_UNSTEADY);
     d = gotek; d.no_flux = 1;
