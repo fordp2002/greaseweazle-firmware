@@ -30,11 +30,13 @@ def build(image):
     fmt, data = image.format, image.read()
     diskdef = fmt.flux_diskdef()
     hfe = HFE(image.path, None)
+    if fmt.track_sectors:
+        hfe.opts.version = 3   # the bit rate changes from zone to zone
     for cyl in range(fmt.cyls):
         for head in range(fmt.heads):
             track = diskdef.mk_track(cyl, head)
             off = fmt.track_offset(cyl, head)
-            track.set_img_track(data[off:off + fmt.track_size])
+            track.set_img_track(data[off:off + fmt.track_bytes(cyl, head)])
             hfe.emit_track(cyl, head, track)
     return hfe.get_image()
 

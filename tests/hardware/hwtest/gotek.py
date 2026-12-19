@@ -348,6 +348,18 @@ class Gotek:
                 if time.monotonic() > end:
                     raise
 
+    def read_any(self, fmt, cyl, head, max_revs=2):
+        """(data, problems) for the track under the head: through logical
+        mode, or for a flux-only format, stock flux and Greaseweazle's
+        decoder."""
+        if not fmt.flux_only:
+            data, problems, _ = read_track(self.unit, fmt, cyl, head, max_revs=max_revs)
+            return data, problems
+        trk = fmt.flux_diskdef().decode_flux(cyl, head, self.unit.read_track(revs=max_revs))
+        data = bytes(trk.get_img_track())[:fmt.track_bytes(cyl, head)]
+        missing = trk.nr_missing()
+        return data, [f"C{cyl}/H{head}: {missing} sectors not found"] if missing else []
+
     def leave(self, fmt=None, settle_s=6.0):
         """Step back to cylinder 0 (leaving DA mode, so FlashFloppy mounts
         the selected image). With `fmt`, wait until track 0 reads in it."""
@@ -358,7 +370,7 @@ class Gotek:
         end = time.monotonic() + settle_s
         while True:
             try:
-                _, problems, _ = read_track(self.unit, fmt, 0, 0, max_revs=2)
+                _, problems = self.read_any(fmt, 0, 0)
             except gl.LogicalError as exc:
                 problems = [str(exc)]
             if not problems:
@@ -395,10 +407,10 @@ class Gotek:
         expected = image.read() if expected is None else expected
         for cyl, head in (tracks or self.sample_tracks(fmt)):
             self.unit.seek(cyl, head)
-            data, problems, _ = read_track(self.unit, fmt, cyl, head)
+            data, problems = self.read_any(fmt, cyl, head, max_revs=3)
             off = fmt.track_offset(cyl, head)
             if problems:
                 raise WrongImage(f"slot {image.slot} ({image.id}): {problems[0]}")
-            if data != expected[off:off + fmt.track_size]:
+            if data != expected[off:off + fmt.track_bytes(cyl, head)]:
                 raise WrongImage(f"slot {image.slot} ({image.id}): C{cyl}/H{head} data is "
                                  f"not what is expected. Has the image changed?")

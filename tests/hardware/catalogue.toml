@@ -392,6 +392,30 @@ write_iam = true
 write_skew = 3
 write_interleave = 2
 
+[formats.c1541-hfe]
+description = "Commodore 1541 (GCR, four speed zones), as an HFE v3 (bit cells, rate changes)"
+representative = "galway-test-hfe"   # used by the confidence check
+gw_diskdef = "commodore.1541"
+encoding = "gcr"
+rate_kbps = 250          # zone 4; zones 1 to 3 are 307.7, 285.7 and 266.7
+rpm = 300
+cyls = 35
+heads = 1
+sectors = 21             # the most on a track; see track_sectors
+sector_size = 256
+first_sector = 0
+extension = "HFE"
+file_layout = "sequential"
+min_firmware = "2.00"    # any Greaseweazle Logical, for Direct Access; read by stock flux
+write_gap4a = 0          # no Write Track layout for GCR yet
+write_gap1 = 0
+write_gap2 = 0
+write_gap3 = 0
+write_iam = false
+write_skew = 0
+track_sectors = "21*17,19*7,18*6,17*5"
+flux_only = true
+
 [formats.c1581]
 description = "Commodore 1581 800K (MFM DD; H in the IDs is the other head's)"
 representative = "scratch-c1581"   # used by the confidence check
@@ -927,6 +951,16 @@ format = "zx-plus3"
 role = "test"
 sha256 = "61dcc60c40a54ff10977cb65954da215d8c5c3a35d5206f5adb71670f7399751"
 notes = "Amstrad PCW game: the +3's format. A standard (not extended) .dsk."
+
+[[image]]
+slot = 400
+id = "galway-test-hfe"
+file = "c64/galway-test.hfe"
+contents = "c64/galway-test.d64"
+format = "c1541-hfe"
+role = "test"
+sha256 = "5f87e1bec32c0d6fdf3f252669dbf439318bdf93524efec0fdf220306489ef5d"
+notes = "\"Galway Test\", a 35-track 1541 disc (.d64) from the owner's files, made into an HFE v3 by tools/make_hfe.py. The first Commodore GCR image: checks that FlashFloppy plays the 1541's four bit rates. Read by stock flux until logical mode has GCR."
 
 [[image]]
 slot = 910

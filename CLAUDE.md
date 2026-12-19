@@ -47,6 +47,7 @@ This is a fork of Keir Fraser's Greaseweazle firmware (`origin` = keirf/greasewe
 | `docs/GCR_LOGICAL_MODE.md` | **Plan (15 Dec 2026):** the Commodore 1541 and the Apple II in logical mode (reserved encodings, Keir's public-domain host codecs as the reference, protocol mapping, tests). Owner: add at least these two; the Amiga stays flux |
 | `tools/gwl_image/docs/PLATFORMS_PLAN.md` | **Plan (15 Dec 2026):** more platforms for gwl_image. The ZX Spectrum (+3 and PCW `.dsk`, +D, TR-DOS, Opus and the rest) is built (17 Dec 2026); the other presets are next |
 | `docs/FUSE_STUDY.md` | **Study (17 Dec 2026):** real discs in the Fuse Spectrum emulator through Greaseweazle Logical. The owner chose Fuse as the first Spectrum emulator |
+| `docs/VICE_1541_STUDY.md` | **Study (19 Dec 2026):** real Commodore discs under VICE's emulated 1541, ordinary and fast loader discs alike, from stock Greaseweazle flux turned into VICE's P64 half tracks. No firmware change |
 | `docs/MIXED_ENCODING_DISCS.md` | Discs with FM and MFM on the same disc (System/34, PC-98, TRS-80, M20, RX02...), Acorn 40/80-track dual-format discs, and the test plans for both |
 | `docs/REQUIREMENTS.md` | Requirements across all phases (an older copy; the claude.ai Project holds the latest) |
 | `hardware/next-fdc/fdc_engine/DESIGN.md` | FDC engine design |

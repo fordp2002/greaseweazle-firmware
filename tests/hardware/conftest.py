@@ -108,6 +108,9 @@ def load(gotek):
     from hwtest.gotek import version
 
     def _load(image):
+        if image.format.flux_only:
+            pytest.skip(f"{image.format.name}: no logical mode for it yet "
+                        f"(tools/check_stick.py checks it by flux)")
         need = version(image.format.min_firmware)
         if gotek.firmware < need:
             pytest.skip(f"{image.format.name} needs Greaseweazle Logical "

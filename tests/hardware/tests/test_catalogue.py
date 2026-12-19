@@ -51,6 +51,8 @@ def test_image_fits_its_format(image):
 def test_formats_fit_a_track():
     """Every format's Write Track layout fits one revolution."""
     for f in CATALOGUE.formats.values():
+        if f.flux_only:
+            continue   # no Write Track layout for this encoding yet
         sync, mark = (12, 4) if f.encoding == "mfm" else (6, 1)
         per_sector = (sync + mark + 6 + f.write_gap2 + sync + mark + f.sector_size + 2
                       + f.write_gap3)

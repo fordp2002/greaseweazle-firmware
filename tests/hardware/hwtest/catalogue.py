@@ -66,6 +66,12 @@ class Format:
     keep_sector: int = -1  # position on C0/H0 of a sector FlashFloppy needs to
                            # load the image (TR-DOS's disc details), -1 = none
     preset: int = -1     # preset number (tools/presets/registry.txt), -1 = none
+    track_sectors: str = ""  # sectors per track where they change by zone, as
+                             # "count*tracks,...": the 1541 is "21*17,19*7,18*6,17*5";
+                             # "" = `sectors` on every track
+    flux_only: bool = False  # no logical mode for this encoding yet: the image
+                             # check reads it with stock flux and Greaseweazle's
+                             # decoder, and tests that use logical mode skip it
 
     def head_in_ids(self, head):
         """H in the sector IDs of the track under `head`."""
@@ -96,10 +102,28 @@ class Format:
 
     @property
     def track_size(self):
+        """Bytes in a track; the largest track where they change by zone."""
         return self.sectors * self.sector_size
+
+    def sectors_on(self, cyl):
+        """Sectors on cylinder `cyl`."""
+        if not self.track_sectors:
+            return self.sectors
+        for part in self.track_sectors.split(","):
+            n, _, tracks = part.partition("*")
+            if cyl < int(tracks):
+                return int(n)
+            cyl -= int(tracks)
+        raise ValueError(f"{self.name}: no cylinder {cyl}")
+
+    def track_bytes(self, cyl, head):
+        """Bytes in the track at `cyl`, `head`."""
+        return self.sectors_on(cyl) * self.sector_size
 
     @property
     def size(self):
+        if self.track_sectors:
+            return self.heads * sum(self.track_bytes(c, 0) for c in range(self.cyls))
         return self.cyls * self.heads * self.track_size
 
     def physical_order(self, cyl):
@@ -127,6 +151,9 @@ class Format:
 
     def track_offset(self, cyl, head):
         """Offset of a track in the image file."""
+        if self.track_sectors:
+            assert self.heads == 1, "zoned formats are single-sided here"
+            return sum(self.track_bytes(c, 0) for c in range(cyl))
         if self.heads == 1:
             return cyl * self.track_size
         return (cyl * self.heads + head) * self.track_size

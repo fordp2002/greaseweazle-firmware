@@ -41,7 +41,8 @@ The pytest suite needs the **tests** stick. No test writes to Tricky's stick, an
 | 100–104, 110–111, 120–122 | test | Acorn, Bikes: 5 DFS SSD, 2 DFS DSD, 3 ADFS L (ADL) |
 | 200–211, 220–227, 240–246 | test | PC, FreeDOS 1.4: 12 × 720K, 8 × 1.2M, 7 × 1.44M |
 | 300–301 | test | Amstrad PCW discs in the Spectrum +3's format: an extended `.dsk` and a standard one |
-| 4xx, 5xx | | Kept for Commodore and Apple |
+| 400 | test | Commodore 1541: "Galway Test" (35 tracks, GCR) as an HFE v3, with the four speed zones' rate changes. Read by stock flux (`flux_only`), as logical mode has no GCR yet |
+| 4xx, 5xx | | The rest kept for Commodore and Apple |
 | 910–912 | scratch | Acorn: blank DFS SS, DFS DS, ADFS L |
 | 913–915 | scratch | The same three as HFE, built by `tools/make_hfe.py` |
 | 920–922 | scratch | PC: blank 720K, 1.2M, 1.44M |
@@ -85,8 +86,11 @@ Scratch slots are the only ones tests write, and are always 9xx. FlashFloppy all
 | `zx-plusd` | MFM 250 kbit/s | 80 × 2 × 10 × 512, R from 1 | 2.05 and up |
 | `zx-trdos` | MFM 250 kbit/s | 80 × 2 × 16 × 256, R from 1, H = 0 on both sides | 2.05 and up |
 | `zx-opus` | MFM 250 kbit/s | 80 × 2 × 18 × 256, interleave 13 | 2.05 and up |
+| `c1541-hfe` | GCR, 307.7/285.7/266.7/250 kbit/s by zone | 35 × 1 × 21/19/18/17 × 256 (`track_sectors`), in an HFE v3 | Not yet: read by stock flux |
 
 **FlashFloppy makes its own sector IDs.** For a `.dsd` image it puts head 1 in the IDs on side 1, whatever a Write Track sent. Real Acorn DFS discs, and Greaseweazle's `acorn.dfs.ds80`, have head 0 on both sides. So the tests write head 0 (`id_head = 0` in `catalogue.toml`), but decode flux from the Gotek with `dfs.ds80.flashfloppy` from `gotek_diskdefs.cfg` (`gotek_diskdef`). Found on 6 Dec 2026, when the quick level first ran the double-sided DFS write test.
+
+**Commodore 1541 discs are read by flux.** Logical mode has no GCR yet (`docs/GCR_LOGICAL_MODE.md`), so the 1541 format is `flux_only`: the image check (`tools/check_stick.py`, and `Gotek.check`) reads it with stock flux and Greaseweazle's `commodore.1541` decoder, and tests that use logical mode skip it. Its sector count changes by speed zone (`track_sectors`). `tools/make_hfe.py` makes it an HFE v3, so the bit rate can change between zones (the first use of HFE v3 on the stick, 19 Dec 2026: FlashFloppy's playback of it is the thing to check). It's the first step of `docs/VICE_1541_STUDY.md` §13.
 
 **TR-DOS needs its disc details.** FlashFloppy won't load a `.trd` unless C0/H0's ninth sector holds them, so a test that writes that track must keep the sector (`keep_sector` in `catalogue.toml`, `Format.keep()`).
 
