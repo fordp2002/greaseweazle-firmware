@@ -42,7 +42,7 @@ FlashFloppy can hide its index pulses for a while after a step or a write, so a 
 | 500 ms | – | 1 of 900 | 24 of 900 |
 | **1 s** | 0 in the quick level | Not run (the worst mode was) | **0 of 900** |
 
-A Gotek takes about 2.3 s to change its image. ⚠ A real drive is not measured: the quickest change on the TEAC must leave a gap of more than 1 s.
+A Gotek takes about 2.3 s to change its image. **The TEAC FD-235HG (18 December 2026):** three disc swaps made as fast as the owner could, motor on, stopped the index pulses for 3.9, 3.5 and 4.1 s, well over 1 s (`tests/realdisc/disc_change_watch.py`; log in `realdisc-runs/2026-12-18-discchange-shugart.txt`). Other drives may allow a quicker change, but a change inside 1 s is unlikely (owner). One extra gap of 0.399 s, a single missed index pulse, was seen once and not explained; it is below the limit.
 
 ## 5. What it doesn't do
 
@@ -60,5 +60,34 @@ A Gotek takes about 2.3 s to change its image. ⚠ A real drive is not measured:
 - **Write Flux and Erase Flux, 4 s long,** image changed at 50, 300 and 600 ms: stopped with 27 in all six, the new disc untouched. Without a change, both ended normally.
 - **Quick level:** 432 passed, 3 failed. The three are Detect Gotek on Atari formats and failed before too.
 - **Not done:** the V4.1 (it builds), and a real drive.
+
+## 7. To discuss with Keir Fraser: pin 34
+
+**Status: to be raised with Keir (owner, 17 December 2026). Nothing is built, and we don't build our own version meanwhile.** It concerns all of Greaseweazle, not only logical mode, and the owner expects that Keir will want to implement something himself.
+
+**The problem, in stock terms.** If a disc is changed during `gw read`, one track can be made of two discs, with no error: measured on the Gotek, six revolutions of 200, 2424, 200... ms. A change between two commands is not noticed either. A host can read pin 34 when it asks, but nothing in the firmware watches it, and the next head step clears Disc Change.
+
+**What we can show him**
+
+- The measurements: §2, and `docs/ISSUES.md` §1.5 and §1.6. With Disc Change on pin 34, the Gotek showed 9 of 9 button changes about 65 ms after the press, including those made while it was deselected.
+- 2.11's rule, which uses the index pulses only (§3), and why its limit is 1 s (§4).
+
+**Ideas to offer**
+
+1. **During a command:** stop if pin 34 *changes level*. That works for Disc Change and for READY without knowing which it is. Where pin 34 is not connected or can't be read, or Disc Change was already active, the index rule remains.
+2. **Between commands:** the firmware reads pin 34 before every step, as a step clears it, and remembers a change. The host can then be told once, as a PC is. This needs to know that the pin is Disc Change.
+
+**Questions for him**
+
+- Should stock flux commands stop, or finish and report it?
+- What should the error be called, and what number should it have? Ours is `ACK_DISC_CHANGED`, 27; stock ends at 13.
+- How should the firmware learn what pin 34 is? **Our suggestion (the owner's idea):** assume Disc Change when a PC drive is selected (`BUS_IBMPC`), and not on a Shugart bus. It is a strong hint, not proof, as the bus type says how select and motor are wired, not what the drive puts on pin 34 ⚠ (some 360K drives, re-jumpered drives, a Gotek's settings). So check it: Disc Change clears after a step with a disc turning. If the pin stays active, ignore it and use the index pulses. If nothing is connected the pin is never active, and a change between commands is still missed.
+- Does he want it as a small change of its own, before logical mode?
+
+**Measured on the TEAC (18 December 2026):** pin 34 is Disc Change, even with the Greaseweazle on the Shugart bus (drive select 1). It went low 0.10 s after the first eject, stayed low through two more swaps, and released at the next step with the disc in. The quickest change is in §4. The PC-bus run was not made, as pin 34 comes from the drive (owner: leave it there).
+
+**Still to measure** ⚠: that pin 34 never moves by itself during normal reads and writes.
+
+---
 
 A larger design (disc numbers, a write guard, a status command, and a model check of them) was drafted the same day and not chosen. It is kept in `~/fordp2002/gotek-tests/disc-change-2026-12-17/larger-design-not-chosen`.

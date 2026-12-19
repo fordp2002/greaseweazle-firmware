@@ -62,6 +62,9 @@ RUNS = dt.RUNS
 # owner's platforms, then the rest.
 FORMATS = ["ibm-720", "dfs-ds80", "adfs-l", "zx-plus3", "zx-plusd", "zx-trdos",
            "zx-opus", "c1581", "atarist-880"]
+# High density on a 300 rpm 3.5 inch drive (--formats hd): 1.2M and PC-98
+# need 360 rpm. ibm-1680 (21 sectors) has the shortest gaps.
+HD_FORMATS = ["ibm-1440", "ibm-1680"]
 BUDGET = {"track_writes": 110, "sector_writes": 400}
 
 
@@ -286,15 +289,20 @@ def main():
     p.add_argument("--part", required=True, help="run folder under realdisc-runs")
     p.add_argument("--warm", type=int, default=0,
                    help="seconds to run the drive (reading) before starting")
+    p.add_argument("--formats", default="dd",
+                   help="dd (the default: every DD format), hd (1.44M and 1.68M), or a "
+                   "comma-separated list. Use one --part for each set")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("plan")
     s = sub.add_parser("track")
-    s.add_argument("--format", choices=FORMATS)
+    s.add_argument("--format", help="a format of the set (see plan)")
     s.add_argument("--track", help="C/H")
     s.add_argument("--next", action="store_true", help="the next track not yet done")
     s.add_argument("--seed", default=time.strftime("%Y%m%d%H%M%S"))
     sub.add_parser("check")
     args = p.parse_args()
+    global FORMATS
+    FORMATS = {"dd": FORMATS, "hd": HD_FORMATS}.get(args.formats, args.formats.split(","))
 
     run = Run(os.path.join(RUNS, args.part))
     tmap = track_map()

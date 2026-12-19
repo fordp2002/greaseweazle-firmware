@@ -248,6 +248,7 @@ At the owner's request (Write Sectors FDC on a real disc, Acorn, Spectrum and PC
 - **A fault in the checker, fixed:** the first try of DFS C3/H1 stopped with "R=5 was not written, but has changed". With nothing written, R5 read differently in 2 of 7 reads: the splice left in its gap 2 by an earlier write gained or lost a cell in the PLL. `real_sector_write_problems()` no longer compares gap 2 (sync and ID, then the data field from its mark, are still compared cell for cell). A new offline test covers it. The track then passed.
 - **The write budget used:** 97 track writes and 342 sector writes on this disc, all within the tracks of the map; 109 and 384 after the Atari tracks on 2.12 (of 110 and 400). About 25 more track writes went on the diagnosis, on C38/H1 and the spare C50/H0, with the owner's agreement.
 - **The Atari tracks on 2.12** (18 Dec 2026, evening): Probe Drive measured the TEAC's settle time at 120 ms (`ISSUES.md` §12.2), and the six Atari tracks were written again: 36 FDC writes, 0 late, all reads good. A read-only check of all **51 tracks** then found 0 problems. Every DD format in the map has now passed Write Sectors FDC on this disc.
+- **A whole disc with gwl_image** (18 Dec 2026, evening, `2026-12-18-wholedisc/`, disc 2 reused past its budget at the owner's word): a PC 720K FAT12 image made for the purpose (seven 100 KiB files of seeded random data and `SUMS.TXT` with their SHA-256 sums; 701 of 713 clusters, so nearly every track holds data) written with `gwl_image.py write ibm.720` (Format and write, 75, the 100 ms default settle time): 160 tracks in 97 s, each read back the same with 74. Read again whole with gwl_image (Read Track and Read Sectors: 1440/1440, the same as the image) and with stock `gw read --format ibm.720` (1440/1440, byte for byte the same, SHA-256 `038f1031...`). **Read on a PC:** in the owner's USB floppy drive (NEC UF000x) the desktop mounted it at once as `GWL212`; remounted read-only, all seven files matched `SUMS.TXT` (`sha256sum -c`), 701K of 713K used. What our firmware writes reads in an ordinary PC drive and controller. (The files' dates read 18 Dec 2024: a slip in the image-making script's directory entries, not the disc.) This overwrote the tracks of `fdc_platforms.py`'s map, so its `check` no longer applies to this disc.
 
 **Acorn option, only if Part A passes:** ADFS L (16 × 256) on a second DD disc, steps 0, 1, 4 and 8 only. It is the BBC Master's own format and the 1770's.
 
@@ -259,6 +260,16 @@ Preset `ibm.1440` throughout. At 500 kbit/s:
 - bits are closest together on the inner tracks, so C79 in steps 3 and 4 is where a missing precompensation would show first.
 
 If step 3 or 4 fails only at C79, and the flux spread is wide there, precompensation is the first suspect.
+
+### 8.3 Write Sectors FDC on HD, and a whole HD disc (18 December 2026)
+
+Greaseweazle Next 2.12 (FDC image), TEAC FD-235HG on its own supply, settle time measured by Probe Drive. Runs in `~/fordp2002/realdisc-runs/2026-12-18-*`.
+
+- **HD disc 1 failed its check:** from C1 on, sectors R11 to R15 lost IDs or data between about 100 and 150 ms after the index, on both heads; a stock `gw write` of a spare track (C60/H0) then read clean. The FDC run (`fdc_platforms.py --formats hd`, part `2026-12-18-fdc-hd`) passed C2/H0 and C2/H1, then stopped at C30/H0 on the 75 format write: R5 and R16 bad in every read, at the same places; stock `gw write` failed there too (three retries). A media fault; disc set aside.
+- **HD disc 2** (a DranView 3.0A install disc, write-protected; raw flux kept in `2026-12-18-hd2/`; the owner then enabled writing): 2874 of 2880 sectors read; R7 of C49 to C54 on head 1 unreadable (`ISSUES.md` §6.6).
+- **Write Sectors FDC, PC 1.44M and 1.68M,** C2/C3, C30/C31 and C78/C79, both heads (part `2026-12-18-fdc-hd2`): **all 12 tracks passed**, 72 FDC writes, 0 late, data marks +9.5 to +12.0 µs; a read-only check of all 12 found 0 problems. 1.68M's 21 sectors leave very short gaps, as the Atari ST's 880K does on DD.
+- **A whole disc:** a 1.44M FAT12 image (fourteen 100 KiB files and `SUMS.TXT`; the six clusters on R7 of C49 to C54/H1 marked bad), written with `gwl_image.py write ibm.1440` (75) in three runs (0-48 and 55-79 checked, 49-54 not, for the known patch): 160 tracks. Read back whole: gwl_image Read Track and Read Sectors 2880/2880, the same as the image; stock `gw read` 2880/2880, byte for byte the same, the weak patch included. **Read on a PC:** in the owner's USB drive (NEC UF000x), mounted read-only, all fourteen files matched `SUMS.TXT`.
+
 
 ### 8.1 Results so far (9 December 2026, TEAC FD-235HG, disc 1)
 

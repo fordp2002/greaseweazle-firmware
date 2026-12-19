@@ -83,7 +83,7 @@ Fuse is GPL, version 2 or later. Our client is MIT, which may be included in a G
 
 Fuse's image readers agree with gwl_image: `.mgt`, `.opd`, `.trd` and `.d80` files alternate the two sides' tracks, and a +D `.img` holds all of side 0 first.
 
-## 8. Open points for the owner ⚠
+## 8. Decided (owner, 17 December 2026)
 
-1. **Where it lives:** proposed `~/fordp2002/fuse-greaseweazle`, on a branch of its own, not pushed.
-2. **When to tell the Fuse project.** Proposed: once reading works on the Gotek. They may have a view on machine-generated code.
+1. **Where it lives:** on a branch of a public fork of Fuse. Work locally in `~/fordp2002/fuse-greaseweazle`.
+2. **When to tell the Fuse project:** when we have a good version **and** Keir has accepted our code upstream, not before. They may have a view on machine-generated code.
