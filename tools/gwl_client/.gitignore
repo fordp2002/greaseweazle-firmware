@@ -1,0 +1,5 @@
+# Built by make
+gwl_tool
+gwl_tool.exe
+tests/test_gwl_client
+tests/test_gwl_client.exe

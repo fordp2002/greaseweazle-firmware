@@ -8,11 +8,11 @@ The purpose of the project is real floppies on things that do not have them. The
 
 | | What | Writes? | Detail |
 |---|---|---|---|
-| 1 | **TEAC: is the drive reliable?** Stock `gw` only, after about 30 s of warming up | Yes, with stock `gw` | `REAL_DISC_TEST_PLAN.md` §3.2. ⚠ Perhaps no longer needed: on 18 Dec the drive profile was good, and whole DD and HD discs written by our firmware read back in a PC drive (§7.2, §8.3). The owner to decide |
+| 1 | **TEAC: is the drive reliable?** Stock `gw` only, after about 30 s of warming up | **Closed 19 Dec** (owner): the TEAC is working well. The 18 Dec drive profile was good, and whole DD and HD discs written by our firmware read back in a PC drive | `REAL_DISC_TEST_PLAN.md` §3.2, §7.2, §8.3 |
 | 2 | **TEAC: quickest disc change,** with the motor on. The gap in the index pulses must be more than 1 s | **Done 18 Dec:** 3.5–4.1 s | `DISC_CHANGE.md` §4 |
 | 3 | **TEAC: what is on pin 34?** | **Done 18 Dec:** Disc Change, even on the Shugart bus; PC-bus run not needed | `DISC_CHANGE.md` §7 |
 | 4 | **Our writes to real discs,** DD then HD, one write at a time | **Largely done 18 Dec** on 2.12: Write Sectors FDC (83) on 51 DD tracks (every DD format) and 12 HD tracks (1.44M, 1.68M), all good; a whole 720K and a whole 1.44M disc written with gwl_image, read back byte for byte and mounted on a PC. Left: the HD plan's remaining steps, and the longer tests before a release | `REAL_DISC_TEST_PLAN.md` §7.2, §8.3 |
-| 5 | **V4.1:** update it to 2.12 and repeat the Gotek tests. It has 2.10 | Scratch slots | |
+| 5 | **V4.1:** update it to 2.12 and repeat the Gotek tests | **Done 19 Dec:** 2.12 on the V4.1; the stick check passed 61 of 61; the quick level 322 passed, with the three known Atari Detect Gotek failures (§3) and one test-kit fault, fixed (it didn't know 2.12's feature bit 6, `GW_FEAT_SETTLE`). FDC tests skip on the V4.1. Then **2.13** (the Atari fix below): quick level 326 passed, 0 failed | |
 
 On item 2: the 1 s limit holds with room to spare: a disc swapped with the motor on leaves a gap of 3.5 s or more in the index pulses.
 
@@ -41,7 +41,7 @@ His reply to the write-up was friendly, but he has not agreed to take anything y
 | 5 | 83 once wrote a sector 2.9 ms late. Cause unknown | Guarded since 2.08: it now waits a revolution instead |
 | 3 | Seven track rules, in four presets, are longer than one revolution | Must be fixed before Format Track |
 | 12 | Probe Drive's settle measurement can over-read straight after motor-on (200 ms instead of about 100 ms) ⚠ | Harmless (a write waits a revolution longer); fix: wait for a steady speed first. `ISSUES.md` §12.2 |
-| – | Detect Gotek is not certain with Atari ST 880K and Atari 90K and 130K images | Fails safe. Three tests fail in the quick level |
+| – | Detect Gotek was not certain with Atari ST 880K and Atari 90K and 130K images | **Fixed in 2.13** (19 Dec, uncommitted in `../gw-next`): FlashFloppy plays them on a 0.961 or 0.972 µs grid, not 1 µs; the grid is now fitted on the first revolution, and the limit is 16 ns (from 25), measured on 21 Gotek formats and the TEAC's real discs (`../gw-next/docs/LOGICAL_MODE.md`, Detect Gotek). On the V4.1; **the Next still runs 2.12** |
 
 Details are in `ISSUES.md`. No. 7 (83 on real discs) is closed: the owner cleared 83 for real discs on 19 Dec. No. 2 (a hang when the index pulses stop) is closed: fixed in 2.03. No. 12 (the spindle swing after a seek) is fixed in 2.12.
 
@@ -51,13 +51,14 @@ Details are in `ISSUES.md`. No. 7 (83 on real discs) is closed: the owner cleare
 |---|---|---|
 | 1 | **jsbeeb:** handle "disc changed" (27) | Not started |
 | 2 | **B-em:** the same | Not started. **The Greaseweazle work there is uncommitted** (16 entries in `git status`), so it should be committed first |
-| 3 | **Fuse** (ZX Spectrum), the first Spectrum emulator | Study done; ready to start, on a branch of a public fork |
+| 3 | **Fuse** (ZX Spectrum), the first Spectrum emulator | Reading and writing done on the Gotek (19 Dec): `FUSE_STUDY.md` §0. Next: menus (step 5). Writes whole tracks (66) only; no sector writes (owner, 19 Dec) |
 | 4 | **Write Sector (67):** one sector into an existing track. Asked for by jsbeeb | Reserved, not built |
 | 5 | **Format Track** (73, 81), then **Get Preset and Find Preset** (76, 77) | Deferred. Needs issue 3: `FORMAT_PRESETS.md` |
 | 6 | **Commodore 1541 and Apple II** in logical mode | Planned. Four questions for the owner: `GCR_LOGICAL_MODE.md` §8 |
 | 7 | **gwl_image:** the remaining platforms | `tools/gwl_image/docs/PLATFORMS_PLAN.md` |
 | 8 | **Discs with FM and MFM mixed,** and Acorn 40/80 track discs | Planned: `MIXED_ENCODING_DISCS.md` |
 | 9 | **User formats** | Specified; build after Format Track: `USER_FORMATS.md` |
+| 10 | **Test sector writing more with our own software** (Write Sectors FDC, 83; later Write Sector, 67), to check the firmware, before any emulator uses it | Owner, 19 Dec: "may want to". Not planned yet |
 
 Windows versions are hoped for from a contributor.
 
@@ -70,14 +71,13 @@ Windows versions are hoped for from a contributor.
 ## 6. Housekeeping
 
 - `test-code` is on this machine only. Uncommitted on 19 Dec: the 18 Dec results in the docs, this file, and `tests/realdisc/disc_change_watch.py` and `settle_off.py`.
-- 2.12 is pushed but only on the Next; the V4.1 is still on 2.10 (§1, item 5).
+- The Next runs 2.12; the V4.1 runs 2.13 (19 Dec, uncommitted in `../gw-next`).
 - Uncommitted work in old worktrees: `../gw-p1` (16 entries) and `../gw-p2` (11). Probe Drive from `gw-p2` is already in `gw-next`. The rest should be looked at before either is removed.
 - PyAcornDFS: the test of its writing on the Gotek, and the merge to `master`, are deferred (owner, 17 December 2026).
 
 ## 7. Decisions waiting for the owner
 
 1. Are 2.11's changes to the stock flux commands to stay until Keir has answered?
-4. Is the TEAC's stock-`gw` reliability check (§1, item 1) still wanted?
 2. 1541 or Apple II first? The 1541 is proposed. What hardware is there to test with?
 3. Real discs: which machine is the reference reader, are test scripts wanted, and is the Acorn ADFS L test to be included? (`REAL_DISC_TEST_PLAN.md` §10)
 
@@ -85,5 +85,4 @@ Windows versions are hoped for from a contributor.
 
 1. Raise disc change with Keir (§2, items 1, 2 and 5): the TEAC's figures are in.
 2. jsbeeb and B-em: commit B-em's work, then handle error 27 in both.
-3. The V4.1 to 2.12, and the Gotek tests again (§1, item 5).
-4. Fuse.
+3. Fuse.

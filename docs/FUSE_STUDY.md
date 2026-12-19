@@ -8,6 +8,31 @@
 
 Read from Fuse's source at `8222489` (15 December 2026, after release 1.10.2), kept in `~/fordp2002/fuse-study`. Nothing has been compiled yet.
 
+## 0. Progress (19 December 2026)
+
+Steps 0 to 4 of §4 are done: reading, and writing on the Gotek:
+
+- **Step 0:** Fuse built on this machine, with libspectrum from source in `~/fordp2002/fuse-deps/prefix` (and the headless `fuse-lua` for tests: it needs `liblua5.4-dev`).
+- **Step 1:** the client is `tools/gwl_client/` (MIT, our own code): 63 checks against a fake Greaseweazle; its `gwl_tool` reads tracks on the bench. Commands 64 and 66 so far; 75 and 83 come with writing. Windows not built (no MinGW here yet).
+- **Step 2:** in `~/fordp2002/fuse-greaseweazle`, branch `greaseweazle` (uncommitted): `peripherals/disk/greaseweazle.c` and a copy of the client in `peripherals/disk/gwl/`; small hooks in `fdd.c` (fetch a track on the first byte; forget the tracks when the motor stops), `drive.c` (insert, eject, and the host path that the Lua host and menus use), `fuse.c` (the start-up disc options) and `disk.c` (`disk_build_track()`). A disc is named `greaseweazle:` with options `drive=a|b|0|1|2`, `port=`, `serial=`, `double-step`; `FUSE_GREASEWEAZLE_DEBUG=1` logs each step. Read only.
+- **Step 3:** on the Gotek (V4.1 on 2.13, slot 300, CP/M Plus): an emulated +3 runs `CAT` and lists the disc's 20 files; tracks 0 to 2 read with all 9 sectors good. Its Loader rightly doesn't boot it (the boot sector sums to 255, not 3). Test scripts: `fuse-lua --script` with `fuse.insert_disk("plus3", 0, "greaseweazle:drive=1")`.
+
+- **Step 3, the other interfaces (19 Dec):** the +D, DISCiPLE, Beta 128 (TR-DOS 5.03) and Opus Discovery read the Gotek's scratch slots 931, 932 and 933. Every track they asked for came back with all its sectors good, and its data matches the slot's image (a hash per track in the debug log). Test data isn't a file system, so the screens show "No +SYS file", a TR-DOS catalogue of nonsense names (with the disc's real title, "SCRATCH", 80 tracks, double-sided) and an Opus "Disk I/O error"; Fuse does the same with an ordinary image file of those bytes. Three fixes on the way:
+  - a real disc now takes the drive's configured size (`get_params()`), not what the drive held before: the +D had made a 42-cylinder disc;
+  - `fuse.settings()` in `fuse-lua` can switch on `plusd`, `beta128`, `opus`, `disciple` and `didaktik80`, and set each one's first drive type (the Opus's drive is 40-track single-sided by default);
+  - the debug log has an FNV-1a hash of each track's good sectors, for the check.
+- **Tests:** `greaseweazle-tests/run.sh PORT ROMS` in the Fuse fork loads each slot on the Gotek (read only, through `tests/hardware`), runs the interface's Lua script and checks the hashes. All five (`plus3`, `plusd`, `disciple`, `trdos`, `opus`) pass. The TR-DOS, Opus and Didaktik ROMs aren't in Fuse; they came from the owner's MAME set, and the full ROM folder is `~/fordp2002/fuse-deps/roms`, outside the tree.
+- **Didaktik 80: not working, and not our fault.** With MAME's MDOS 1.0 (cut to the 14 KB Fuse wants) it says "Drive is not ready" before it reads anything, with an ordinary image file too. Needs a known-good `didaktik80.rom`.
+- **Fuse's own `make check`** crashes in `floatingbus_differential_unittest`; so does the unchanged commit (8222489), so it isn't ours.
+
+- **Step 4, writing (19 Dec):** a disc named with `write` (`greaseweazle:drive=1,write`) may be written; without it the drive is write-protected, and the +3 says so. The bytes go into Fuse's track in memory as before. When the head next touches another track, the motor stops or the disc is ejected, each changed track is read back out of memory (`disk_track_sectors()`, new in `disk.c`, which checks the CRCs), sent whole with Write Track (66) in its sectors' own order, and read back to check it (when its R run without a break). The gaps are a PC's where there is room, smaller where there isn't (2% to spare in a revolution). A track that can't be sent is kept in memory, not read again, and leaves the disc "changed", so Fuse offers to save it as an image file at eject. Fuse's eject and replace paths send changed tracks first.
+  - **On the Gotek:** an emulated +3 formatted scratch slot 930 (40 tracks), saved a program and catalogued it back off the disc; TR-DOS formatted slot 932 (160 tracks; its own check passed all 2544 sectors), saved and listed it back. 41 and 165 track writes, every one read back the same; the kit, reading each slot itself, found the files, and recorded what the slots now hold. `run.sh … plus3_write trdos_write` repeats it (under 5 minutes, with the five read tests).
+  - **Refused, with a message, not written:** a track with a bad CRC, an ID without data, sectors of mixed sizes, FM and MFM mixed, or too much for a revolution. So copy-protected tracks can't be written, as §3 expected.
+  - **Not tested:** a write that fails on the disc (the keep-and-save path); a real write-protected disc (the Greaseweazle isn't asked for the write-protect line first, so the Spectrum thinks the write worked, and the error comes at the flush); FM tracks; real discs (the real-disc rules apply, and need the owner's go-ahead). Write Sectors FDC (83) isn't used: 66 works on every board.
+- **The +3's FORMAT** reads the disc first, and refuses one whose sector 1 isn't a +3 disc spec ("Unrecognised disk format"), as a real +3 does. `prep_plus3.py` gave slot 930 one.
+
+Not yet: menus (step 5).
+
 ## 1. How Fuse does discs
 
 | Layer | Files in `peripherals/disk/` | What |
@@ -87,3 +112,4 @@ Fuse's image readers agree with gwl_image: `.mgt`, `.opd`, `.trd` and `.d80` fil
 
 1. **Where it lives:** on a branch of a public fork of Fuse. Work locally in `~/fordp2002/fuse-greaseweazle`.
 2. **When to tell the Fuse project:** when we have a good version **and** Keir has accepted our code upstream, not before. They may have a view on machine-generated code.
+3. **No sector writes for now** (owner, 19 December 2026): Fuse writes whole tracks with Write Track (66), which every board has. Write Sectors FDC (83) needs the Next's FDC image, which most people won't have, and Write Sector (67) isn't built. Sector writing may first be tested more with our own software, to check the firmware.
