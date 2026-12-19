@@ -67,7 +67,7 @@ class NotAGotek(GotekError):
 CHECK_REVS = 5
 MOTOR_OFF_S = 0.5
 MAX_REV_SPREAD_US = 5.0
-MAX_OFF_GRID_US = 0.025   # as the firmware's Detect Gotek
+MAX_OFF_GRID_US = 0.016   # as the firmware's Detect Gotek (2.13; 0.025 before)
 MIN_PULSES = 10000
 
 

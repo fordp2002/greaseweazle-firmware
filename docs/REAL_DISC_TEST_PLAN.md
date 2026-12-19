@@ -104,6 +104,8 @@ On the Greaseweazle Next (2.08), Shugart drive select 1, straight cable. The dis
 
 ### 3.2 Phase 0R: is the drive reliable? Stock `gw` only (to do before any more of our own writes)
 
+**Closed by the owner on 19 December 2026: the TEAC is working well.** Not run as written here; the drive profile and the DD and HD writes of 18 December (§7.2, §8.3) took its place.
+
 Added 17 December 2026 at the owner's request. Phase 0 passed this drive as healthy, but it only read. Later the same day the drive read worse when cold, and writes became marginal (`ISSUES.md` §7.8, §7.9), so drive faults and firmware faults couldn't be told apart. This phase settles the drive first, with the standard Greaseweazle flux software and none of our logical or FDC commands. The owner's stronger power supply (in use on the Gotek since 17 December) goes on the drive from the start.
 
 **Set-up:**
