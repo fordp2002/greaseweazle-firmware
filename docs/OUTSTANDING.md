@@ -26,7 +26,7 @@ On item 2: the 1 s limit holds with room to spare: a disc swapped with the motor
 | 4 | **FlashFloppy hang fix** (keirf/flashfloppy#1133) | **Done:** he merged it by hand on 16 December 2026 |
 | 5 | **`gw write` precompensates nothing unless asked;** a weak HD patch needed 125 ns to verify | To mention: `ISSUES.md` §6.6 |
 
-His reply to the write-up was friendly, but he has not agreed to take anything yet. 
+His reply to the write-up was friendly, but he has not agreed to take anything yet. **The owner will point him to all the outstanding points when sending him a Next board** (19 Dec 2026). 
 **The emulator projects** (owner, 17 December 2026): our work goes on a branch of a public fork. We tell a project only when **both** are true:
 
 - A. we have a good version;
@@ -49,8 +49,8 @@ Details are in `ISSUES.md`. No. 7 (83 on real discs) is closed: the owner cleare
 
 | | What | State |
 |---|---|---|
-| 1 | **jsbeeb:** handle "disc changed" (27) | Not started |
-| 2 | **B-em:** the same | Not started. **The Greaseweazle work there is uncommitted** (16 entries in `git status`), so it should be committed first |
+| 1 | **jsbeeb:** handle "disc changed" (27) | **Done 19 Dec,** uncommitted in `../jsbeeb-greaseweazle`: says so, forgets the tracks read, reads the new disc, and sends nothing meant for the old disc to the new one. Unit tests (fake Greaseweazle); not yet tried on hardware |
+| 2 | **B-em:** the same | Its Greaseweazle work is committed (`52debf1`, 19 Dec), but it speaks **protocol 1** (the 0.x firmware), so it doesn't work with 2.x at all. Port it to protocol 2 first, ideally with `tools/gwl_client` (which then needs a Windows port file), then handle 27 |
 | 3 | **Fuse** (ZX Spectrum), the first Spectrum emulator | Reading and writing done on the Gotek (19 Dec): `FUSE_STUDY.md` §0. Next: menus (step 5). Writes whole tracks (66) only; no sector writes (owner, 19 Dec) |
 | 4 | **Write Sector (67):** one sector into an existing track. Asked for by jsbeeb | Reserved, not built |
 | 5 | **Format Track** (73, 81), then **Get Preset and Find Preset** (76, 77) | Deferred. Needs issue 3: `FORMAT_PRESETS.md` |
@@ -70,7 +70,7 @@ Windows versions are hoped for from a contributor.
 
 ## 6. Housekeeping
 
-- `test-code` is on this machine only. Uncommitted on 19 Dec: the 18 Dec results in the docs, this file, and `tests/realdisc/disc_change_watch.py` and `settle_off.py`.
+- `test-code` is on this machine only (the 18 Dec results were committed in `612198e`).
 - Both boards run 2.13 (`71046d5`, 19 Dec), the Next with the FDC image.
 - Uncommitted work in old worktrees: `../gw-p1` (16 entries) and `../gw-p2` (11). Probe Drive from `gw-p2` is already in `gw-next`. The rest should be looked at before either is removed.
 - PyAcornDFS: the test of its writing on the Gotek, and the merge to `master`, are deferred (owner, 17 December 2026).
@@ -83,6 +83,5 @@ Windows versions are hoped for from a contributor.
 
 ## 8. Suggested order
 
-1. Raise disc change with Keir (§2, items 1, 2 and 5): the TEAC's figures are in.
 2. jsbeeb and B-em: commit B-em's work, then handle error 27 in both.
 3. Fuse.
