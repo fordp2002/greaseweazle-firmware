@@ -50,7 +50,7 @@ Details are in `ISSUES.md`. No. 7 (83 on real discs) is closed: the owner cleare
 | | What | State |
 |---|---|---|
 | 1 | **jsbeeb:** handle "disc changed" (27) | **Done 19 Dec,** uncommitted in `../jsbeeb-greaseweazle`: says so, forgets the tracks read, reads the new disc, and sends nothing meant for the old disc to the new one. Unit tests (fake Greaseweazle); not yet tried on hardware |
-| 2 | **B-em:** the same | Its Greaseweazle work is committed (`52debf1`, 19 Dec), but it speaks **protocol 1** (the 0.x firmware), so it doesn't work with 2.x at all. Port it to protocol 2 first, ideally with `tools/gwl_client` (which then needs a Windows port file), then handle 27 |
+| 2 | **B-em:** the same | **Done (`509cbc5`, 19 Dec, not pushed).** Its own link (`src/gw-link.c`, which keeps B-em's Windows serial code) now speaks protocol 2 (Read Track, 64); protocol 1 firmware is reported as too old. A disc taken out (27) forgets the drive's tracks, gives not found and a log warning. `gwtest` 70 passed; on the Next and Gotek, B-em's link read slot 100 (DFS, 800 sectors) and slot 120 (ADFS L, 2560) the same as the images. Not yet: B-em itself on the bench, 27 on hardware, Windows. `gwl_client` was not used, as B-em reads only and has Windows code already |
 | 3 | **Fuse** (ZX Spectrum), the first Spectrum emulator | Reading and writing done on the Gotek (19 Dec): `FUSE_STUDY.md` §0. Next: menus (step 5). Writes whole tracks (66) only; no sector writes (owner, 19 Dec) |
 | 4 | **Write Sector (67):** one sector into an existing track. Asked for by jsbeeb | Reserved, not built |
 | 5 | **Format Track** (73, 81), then **Get Preset and Find Preset** (76, 77) | Deferred. Needs issue 3: `FORMAT_PRESETS.md` |
@@ -83,5 +83,5 @@ Windows versions are hoped for from a contributor.
 
 ## 8. Suggested order
 
-2. jsbeeb and B-em: commit B-em's work, then handle error 27 in both.
+2. jsbeeb and B-em: error 27 handled in both; run B-em itself on the bench.
 3. Fuse.
