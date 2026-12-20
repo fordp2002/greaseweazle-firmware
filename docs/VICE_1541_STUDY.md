@@ -379,7 +379,7 @@ The owner: "We can start as before with the new decoding stream out of the debug
 
 ### 15.1 The model (done)
 
-`tools/c1541_l1/` (MIT): `l1.c` is the read circuit of §14.1a in C, fed with flux pulse times. A pulse clears UF4; UF4 counts the zone clock (16 MHz ÷ 13 to 16), running free; a bit is shifted at counts 2, 6, 10 and 14 and is a one only at count 2; ten ones make a SYNC, which holds the bit counter clear; every eight bits outside a SYNC give BYTE READY. `l1_model` reads an `.scp`, prints the byte stream and checks the sectors against a `.d64`.
+`tools/c1541_l1/` (MIT): `l1.c` is the read circuit of §14.1a in C, fed with flux pulse times. A pulse clears UF4; UF4 counts the zone clock (16 MHz ÷ 13 to 16), at first modelled as running free (corrected in §16.1: a pulse reloads it too); a bit is shifted at counts 2, 6, 10 and 14 and is a one only at count 2; ten ones make a SYNC, which holds the bit counter clear; every eight bits outside a SYNC give BYTE READY. `l1_model` reads an `.scp`, prints the byte stream and checks the sectors against a `.d64`.
 
 Results on the Galway test disc, flux made by `gw convert --format commodore.1541` (`run_tests.sh`):
 
@@ -388,12 +388,12 @@ Results on the Galway test disc, flux made by `gw convert --format commodore.154
 | Plain flux, either revolution | 683 / 683 |
 | SYNC on 9 ones | 683 / 683 |
 | SYNC on 8 ones (the manual's wording) | 438 / 683: GCR data has runs of 8 ones, so false SYNCs. **The "8" in §14.1a cannot be literal** |
-| Disc up to 20 % fast | 683 / 683 (22 %: 1; 24 %: 0) |
-| Disc up to 7 % slow | 683 / 683 (7.5 %: 631; 8 %: 0) |
+| Disc up to 20 % fast | 683 / 683 (22 %: 1; 24 %: 0) (free-running zone clock; see §16.1) |
+| Disc up to 7 % slow | 683 / 683 (7.5 %: 631; 8 %: 0) (free-running zone clock; see §16.1) |
 | Pulses moved by up to ±300 ns | 683 / 683 (±600 ns: 77) |
 | ±4 % speed with ±200 ns | 683 / 683 |
 
-**The tolerance is lopsided:** the disc may turn about 7 % slow but 20 % fast, which is bit cells 8 % long against 17 % short. That follows from the sample points: with a free-running clock, a run of three cells (12 counts) gains an extra zero once it is one count too long (1/12), but loses a bit only when two counts short (2/12). The schematic confirms counts 2, 6, 10 and 14 (§14.1a), so a real 1541 should show the same asymmetry: a check for the bench (a disc written slow, or a Gotek told to play slow).
+**The tolerance is lopsided (superseded by §16.1, where the zone clock restarts at each pulse and the window becomes about 14 % slow to 20 % fast):** the disc may turn about 7 % slow but 20 % fast, which is bit cells 8 % long against 17 % short. That follows from the sample points: with a free-running clock, a run of three cells (12 counts) gains an extra zero once it is one count too long (1/12), but loses a bit only when two counts short (2/12). The schematic confirms counts 2, 6, 10 and 14 (§14.1a), so a real 1541 should show the same asymmetry: a check for the bench (a disc written slow, or a Gotek told to play slow).
 
 ### 15.2 The listen mode on the board (next)
 
@@ -403,6 +403,17 @@ As the FDC monitor did (`docs/RP2350_FDCTEST.md`): stock flux reading runs on PI
 2. **Then the PIO version** (§14.1: SM-A data separator, SM-B shift register and counters) on PIO1, compared byte for byte with step 1 on the same revolution.
 
 The zone comes from the cylinder that Greaseweazle last sought to (the listen mode has no stepper of its own yet). One revolution, from index to index, is caught into RAM (about 7.7 KB at most) and sent afterwards, because the live rate is too high for the debug UART: zone 0 gives 38,500 bytes a second, which is 115,000 characters a second as hex text, and 921,600 baud carries 92,000.
+
+**Step 1, built (20 December 2026), in `gw-next` (uncommitted):** `greaseweazle-rp2350-next-fdc-c1541.uf2`, the FDC image plus `src/mcu/rp2350/c1541_listen.c` on core 1, running `l1.c` (now in integer picoseconds, so the RP2350 needs no floating point). It listens on a third state machine of PIO1 (`fdc_hal_init_listen()`), so the FDC engine's own two are untouched, and runs between FDC jobs. The cylinder comes from `fdc_listen_cyl()` in `floppy_fdc.c`. The ordinary `-fdc` image is built from the same loop in `CMakeLists.txt` and is byte for byte the same as before. On the PC, `tools/c1541_l1/listen.py` captures the stream and checks it: sectors against the `.d64`, and byte for byte against `l1_model` on flux of the same disc, lined up wherever the revolution starts.
+
+**Step 1 on the bench (20 December 2026):** the Greaseweazle Next with the `-fdc-c1541` image (2.13), the Gotek on slot 400 (the Galway test disc as HFE v3; `check_stick.py` passes it, so FlashFloppy plays the four zones), and a PL2303 USB serial lead on J9 at 921600 baud. `listen.py` captured while `gw read --format commodore.1541 --tracks c=0-34 --revs 3` read the disc, and its flux was the model's reference:
+
+- **All 35 tracks gave at least one whole revolution (36 in all) in which every sector matches the `.d64` and every byte matches `l1_model`**, from the first SYNC to the index pulse: the board's L1 and the PC's are the same, bit for bit.
+- 12 revolutions spanned a head move and were marked `MOVED` by the listener (it compares the cylinder at the start and end), so they were not checked. One more, the first, was cut short after 508 bytes as `gw read` began (a step that did not change the cylinder, which `MOVED` cannot see); its bytes match too.
+- No pulses were lost. The quick level passed with this image (436 tests, FDC included).
+- Against flux from today's `gw convert` of the same `.d64`, two bytes per sector header differ: the disc ID. The HFE on the stick carries ID `00 00`, today's conversion `A0 A0`. A difference between the two conversions, not in L1.
+
+Next: step 2, the PIO version of L1, compared with this one on the same revolutions.
 
 ### 15.3 The stream
 
@@ -422,3 +433,46 @@ The board's output will start at the index pulse, not at the start of the `.scp`
 
 - **The debug UART of the Greaseweazle Next** is UART0 on header J9 (GP34 TX, GP33 RX). The Debug Probe's UART goes to the Gotek, so J9 needs a USB serial lead of its own (3.3 V).
 - **The Gotek playing the 1541 image:** `DSKA0400.HFE` (the Galway test disc as HFE v3, with a rate change per zone) on the tests stick, slot 400. Then `tests/hardware/tools/check_stick.py` checks that FlashFloppy plays the zones right, before L1 listens to it.
+
+## 16. Step 2: L1 in PIO (20 December 2026)
+
+### 16.1 A correction from VICE: the zone clock restarts at each pulse
+
+The PIO work made the model's timing matter to the cycle, so VICE's flux path (`src/drive/rotation.c`, read for facts only) was checked again. At each flux reversal it does both `uf4_counter = 0` **and** `ue7_counter = ue7_dcba`: the pulse reloads UE7, the zone divider, as well as clearing UF4. On the schematic UE7's LD comes through a NOR gate (UE5) with a second input besides the carry, which fits. So the zone clock does not run free: its first edge comes exactly one count after the pulse.
+
+`l1.c` now does the same. The speed window becomes nearly even, **about 14 % slow to 20 % fast** (it was 7 % slow to 20 % fast with a free-running clock), and the jitter the model tolerates doubles (±700 ns reads every sector; ±450 ns did not before). Every other result in §15 stands: on the Gotek's flux both versions give the same bytes.
+
+VICE also has two things the model leaves out, both for discs that are not standard: a 2.5 µs filter that takes a flux reversal only once it has held for 40 cycles of 16 MHz (the read amplifier's one-shot), and random flux reversals after about 18 µs with none, standing in for the amplifier's noise on blank disc (weak bits). ⚠ For the protected discs, later.
+
+### 16.2 The two programs
+
+`tools/c1541_l1/l1.pio` (MIT), written to the same logic as `l1.c`:
+
+- **`l1_sep`, the data separator** (30 instructions): UE7, UF4 and UE5. The zone clock is the state machine's clock divider: one count of UF4 is 32 PIO cycles, so the divider is 975, 1050, 1125 or 1200 /256 at 150 MHz, all exact. Y is UE7's count within a count, the code position is UF4's count modulo 4, and X counts the zeros still due before UF4 wraps to a one. RDATA is polled every 2 cycles (about 50 ns); a pulse's leading edge clears the counts and the program then waits for it to end while counting on, so the pulse's width changes nothing (60 ns to 1 µs tested). Bits are pushed 32 to a word.
+- **`l1_shift`, the shift register, SYNC gate and bit counter** (10 instructions): Y counts the ones still needed for a SYNC (ten); the ISR is the byte and its autopush at 8 bits is the bit counter (BYTE READY). A SYNC clears the ISR and pushes a marker word, `0xffffffff`, waiting for room (`push block`: a lost marker loses a sector, which the board showed, §16.4).
+
+Both fit beside what is there: `l1_sep` on PIO2 (free in development), `l1_shift` on PIO1 beside the FDC engine (17 + 10 of 32 instructions). In production `l1_sep` and `l1_shift` would share one block: 40 instructions, so 8 must go (§14.2's fallback, or a tighter `l1_sep`) ⚠.
+
+### 16.3 Proved on the PC first
+
+`tools/c1541_l1/pio_sim.c` (MIT) is a cycle-level model of a PIO state machine, written from the RP2350 datasheet, which runs the words pioasm assembles: jumps on every condition, IN, OUT, PUSH, PULL, MOV and SET, delays, wrap, autopush and autopull. `l1_piosim.c` drives the two programs from flux, at a 150 MHz system clock with the fractional divider, and `l1_model -x` uses it in place of `l1.c` (`-w` sets RDATA's pulse width). The PIO takes 0.1 s a revolution on the PC.
+
+| Test (`run_tests.sh`, 29 checks) | `l1.c` | `l1.pio` |
+|---|---|---|
+| Every sector, both revolutions | 683 / 683 | 683 / 683 |
+| Speed window | 14 % slow to 20 % fast | 13.5 % slow to 19.5 % fast |
+| Jitter ±700 ns | 683 | 683 (±800 ns: 668) |
+| RDATA pulse 60 ns to 1 µs | n/a | 683 |
+| Byte for byte against each other (plain, ±10 %, ±400 ns) | the same | the same |
+
+The PIO's window is half a per cent narrower at each end: its 2-cycle polling (25 to 31 ns), on Greaseweazle's perfectly regular flux. Getting there took three changes, each found by the simulator: the zone clock's restart (§16.1); the steps between counts made to poll where a pulse can be due (a pulse restarts the counts, so the next one always lands as a count ends); and the pulse's leading edge as the reference, since the next pulse stops the counts at its leading edge.
+
+### 16.4 On the board
+
+The `-fdc-c1541` image now runs both: `l1.c` on core 1 as before, and the two programs, core 1 passing `l1_sep`'s words to `l1_shift`. After each revolution it sends both decodes (`src c`, then `src pio`); `listen.py check` compares each PIO revolution with the C one of the same revolution.
+
+- **First run:** the PIO found 32 SYNCs a revolution where `l1.c` found 42, losing 5 sectors. Its bytes were right; the SYNC markers were lost. `l1_shift` turns each word into four bytes in a burst, which fills its 4-deep FIFO, and the marker was pushed with `noblock`. The simulator had emptied the FIFO after every step, so it never filled. The simulator now empties it as core 1 does, only once `l1_shift` has stopped, and reproduced the fault (31 SYNCs); `push block` cured it on both.
+- **Second run (Gotek slot 400, all 35 tracks read by `gw read` while the board listened):** **every one of the 35 PIO revolutions is the same, byte for byte, as the board's C decode of the same revolution (245,979 bytes), and as `l1_model` on the flux `gw read` captured; every sector matches the `.d64`.** No pulses lost and no FIFO overrun.
+- **The quick level with this image** (both decoders running, PIO1 with four state machines): 436 passed, none failed, FDC tests (82, 83) included.
+
+So L1, the 1541's drive electronics, runs in PIO on the Greaseweazle Next, checked against the C model at every step. Next comes the GCR decoder and the DOS in Thumb-2 (§13.4), reading `l1_shift`'s bytes as VIA2's port A.

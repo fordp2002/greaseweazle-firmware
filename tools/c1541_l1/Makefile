@@ -3,10 +3,15 @@
 
 CFLAGS ?= -O2 -Wall -Wextra -std=c11
 
-l1_model: l1_model.c l1.c l1.h
-	$(CC) $(CFLAGS) -o $@ l1_model.c l1.c
+PIOASM ?= $(firstword $(wildcard $(HOME)/.pico-sdk/tools/*/pioasm/pioasm) pioasm)
+
+l1_model: l1_model.c l1.c l1.h l1_piosim.c l1_piosim.h pio_sim.c pio_sim.h l1.pio.h
+	$(CC) $(CFLAGS) -o $@ l1_model.c l1.c l1_piosim.c pio_sim.c
+
+l1.pio.h: l1.pio
+	$(PIOASM) -o c-sdk $< $@
 
 clean:
-	rm -f l1_model
+	rm -f l1_model l1.pio.h
 
 .PHONY: clean

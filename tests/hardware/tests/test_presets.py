@@ -232,6 +232,8 @@ ENCODING_BIT = {"fm": 1 << 0, "mfm": 1 << 1}
 
 def _need(gotek, fmt, form):
     """Skip unless the FDC form ("read" or "write_sector") has the encoding."""
+    if fmt.encoding not in ENCODING_BIT:
+        pytest.skip(f"no FDC form for {fmt.encoding.upper()} yet")
     if not ps.fdc_info(gotek.unit)[f"{form}_encodings"] & ENCODING_BIT[fmt.encoding]:
         pytest.skip(f"no {fmt.encoding.upper()} in this firmware's FDC form")
 

@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "l1.h"
+#include "l1_piosim.h"
 
 #define SCP_TICK_NS 25.0
 
@@ -86,8 +87,44 @@ static uint32_t le32(const uint8_t *p)
 	return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
+/* Where the flux goes: l1.c, or l1.pio in the PIO model. */
+static int use_pio = 0;
+static uint32_t pulse_width_ns = 250;
+
+typedef struct backend backend_t;
+
+struct backend
+{
+	l1_t l1;
+	l1p_t pio;
+};
+
+static void backend_init(backend_t *b, int zone, int sync_ones, l1_event_fn event, void *ctx)
+{
+	if (use_pio)
+	{
+		l1p_init(&b->pio, zone, pulse_width_ns, event, ctx);
+	}
+	else
+	{
+		l1_init(&b->l1, zone, sync_ones, event, ctx);
+	}
+}
+
+static void backend_flux(backend_t *b, uint32_t dt_ps)
+{
+	if (use_pio)
+	{
+		l1p_flux(&b->pio, dt_ps);
+	}
+	else
+	{
+		l1_flux(&b->l1, dt_ps);
+	}
+}
+
 /* Feed one revolution of SCP track entry 'entry' to the model. */
-static int feed_track(const scp_t *s, int entry, int rev, l1_t *l1)
+static int feed_track(const scp_t *s, int entry, int rev, backend_t *l1)
 {
 	uint32_t off = le32(s->data + 16 + 4 * entry);
 	const uint8_t *trk;
@@ -116,7 +153,7 @@ static int feed_track(const scp_t *s, int entry, int rev, l1_t *l1)
 			/* Each pulse moves by up to jitter_ns from its true place. */
 			double next = jitter_ns * rng_unit();
 
-			l1_flux(l1, (carry + v) * SCP_TICK_NS * speed_scale + next - err);
+			backend_flux(l1, (uint32_t)(1000.0 * ((carry + v) * SCP_TICK_NS * speed_scale + next - err) + 0.5));
 			err = next;
 		}
 		carry = 0;
@@ -306,6 +343,8 @@ static void usage(void)
 		"  -s N          ones needed for a SYNC (default %d)\n"
 		"  -p P          the disc turns P per cent fast (negative: slow)\n"
 		"  -j NS         move each pulse by up to NS nanoseconds\n"
+		"  -x            run l1.pio in the PIO model instead of l1.c\n"
+		"  -w NS         with -x: RDATA is low NS nanoseconds a pulse (default 250)\n"
 		"  -q            no byte stream, only the summary\n",
 		L1_SYNC_ONES);
 	exit(2);
@@ -328,6 +367,11 @@ int main(int argc, char **argv)
 		if (argv[i][1] == 'q')
 		{
 			quiet = 1;
+			continue;
+		}
+		if (argv[i][1] == 'x')
+		{
+			use_pio = 1;
 			continue;
 		}
 		if (i + 1 >= argc)
@@ -366,6 +410,11 @@ int main(int argc, char **argv)
 				jitter_ns = atof(argv[++i]);
 			}
 			break;
+			case 'w':
+			{
+				pulse_width_ns = (uint32_t)atoi(argv[++i]);
+			}
+			break;
 			default:
 			{
 				usage();
@@ -393,7 +442,7 @@ int main(int argc, char **argv)
 	for (int track = 1; track <= 42; track++)
 	{
 		int entry = 2 * (track - 1);
-		l1_t l1;
+		static backend_t l1;
 		out_t o;
 		check_t c;
 
@@ -409,7 +458,7 @@ int main(int argc, char **argv)
 		c.sync_bytes = -1;
 		o.f = quiet ? NULL : stdout;
 		o.check = &c;
-		l1_init(&l1, l1_zone_of_track(track), sync_ones, on_event, &o);
+		backend_init(&l1, l1_zone_of_track(track), sync_ones, on_event, &o);
 		if (o.f != NULL)
 		{
 			fprintf(o.f, "T %d Z %d\n", track, l1_zone_of_track(track));

@@ -26,12 +26,11 @@ typedef struct l1 l1_t;
 
 struct l1
 {
-	double period_ns;   /* one count of UF4: the zone's divider over 16 MHz */
-	double now_ns;      /* time of the last flux pulse */
-	double edge_ns;     /* next edge of the divided clock */
+	uint32_t period_ps; /* one count of UF4: the zone's divider over 16 MHz */
+	uint32_t edge_ps;   /* time to the next zone clock edge */
 	unsigned count;     /* UF4, 4 bits */
 	uint32_t shift;     /* the bits read so far, newest in bit 0 */
-	unsigned bits;      /* bit counter UE4 */
+	unsigned bits;      /* bit counter (74LS191) */
 	int sync;           /* SYNC detector output (1 = in a SYNC) */
 	uint32_t sync_mask;
 	l1_event_fn event;
@@ -47,7 +46,8 @@ int l1_zone_of_track(int track);
 void l1_init(l1_t *l1, int zone, int sync_ones, l1_event_fn event, void *ctx);
 void l1_set_zone(l1_t *l1, int zone);
 
-/* A flux pulse, dt_ns after the one before. */
-void l1_flux(l1_t *l1, double dt_ns);
+/* A flux pulse, dt_ps picoseconds after the one before (at most 4.29 ms).
+ * Integers only, so it runs as fast on the RP2350 as on the PC. */
+void l1_flux(l1_t *l1, uint32_t dt_ps);
 
 #endif
