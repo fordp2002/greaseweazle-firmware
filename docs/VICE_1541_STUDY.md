@@ -299,7 +299,7 @@ The 6502 subsystem stays in the core, where it already is.
 | Step | What | Proved against |
 |---|---|---|
 | 1 | L1 and the GCR decoder in C on the PC, from captures | Greaseweazle's `c64.gcr`; VICE T1 |
-| 2 | The same in firmware: 1541 logical mode (64, 65, 74 with `LENC_C64_GCR`) | `gw read --format commodore.1541` of the same discs |
+| 2 | The same in firmware, L1 in PIO (§14): 1541 logical mode (64, 65, 74 with `LENC_C64_GCR`) | `gw read --format commodore.1541` of the same discs; the C model (§14.3) |
 | 3 | Our DOS (§13.2 A) on the PC, on sectors from `.d64` files, behind a model serial bus | VICE T4 on the same `.d64`: the same transactions |
 | 4 | Our DOS on the board, on live sectors, through the bus replayer playing the C64's side | VICE T4 |
 | 5 | The core's CIA2 bits on our bus (HDL); the Next loads from a real disc | The same disc in VICE |
@@ -311,3 +311,114 @@ The 6502 subsystem stays in the core, where it already is.
 2. **The core (owner, 19 December 2026):** the Next has one official C64 core, under active development. ⚠ Still to find out: whether it can send CIA2's serial-bus bits to the expansion bus; a request to its developer at the right time.
 3. **The drive (owner): start with a synthetic drive, the Gotek.** FlashFloppy plays HFE v3, which has bit-rate changes, and stock `gw convert --format commodore.1541 disc.d64 disc.hfe::version=3` makes one: tried on 19 December 2026 with a D64 from the owner's files, the HFE decoded back to the same 35 tracks, with the rate changing at the zone boundaries (tracks 17, 24, 30). The Gotek turns at 300 rpm, its timing is clean, and the bench Greaseweazle can read the same playback with `gw read --format commodore.1541` as the reference. ⚠ On the bench: that FlashFloppy plays the rate changes right (a test-stick image, then a read back). Half tracks later, from an 80-cylinder image. A real 300 rpm drive comes after.
 4. **The personality (owner):** this is the same personality, mode 5. Full 1541 emulation (the 6502 and VIAs, for fast loaders) stays a stretch goal for a future phase, perhaps by another developer.
+
+## 14. The drive electronics (L1) in PIO (owner, 19 December 2026)
+
+**Direction:** put as much of L1 as possible into PIO, so that the core is free for the 6502 later. The TTL is simple enough.
+
+**How the firmware splits it today:** PIO only timestamps flux edges (`fdc_rd`, 20 ns) or times written cells (`fdc_wr`); the PLL and all decoding are C. For the 1541 that would cost little now (a cell is at least 3.25 µs, about 490 core cycles), but the 6502 later wants the core, so L1 moves into PIO, mirroring the TTL chip for chip.
+
+### 14.1 Two state machines, as the TTL is built
+
+| State machine | The TTL it stands for | What it does |
+|---|---|---|
+| **SM-A, the data separator** | The 16 MHz divider and the 4-bit counter cleared by each flux pulse | Polls RDATA every two PIO cycles (13 ns at 150 MHz), so even a short pulse is seen. A pulse restarts the count; two counts later it emits a 1 cell, then a 0 cell every four counts until the next pulse (⚠ the exact counts from the schematic). Cells go into its ISR; autopush every 32 cells |
+| **SM-B, the shift register, sync detector and bit counter** | The serial-in shift register, the ten-ones sync gate and the bit counter | Takes cells from SM-A (by DMA, RX to TX), counts ones for SYNC, restarts the bit count after a sync, and pushes each byte with its SYNC state, as VIA2's port A would see it. Raises a PIO IRQ for BYTE READY |
+
+- **The speed zone is the clock divider.** A zone's count is 16 MHz ÷ 13, 14, 15 or 16. At 150 MHz that's 121.875, 131.25, 140.625 or 150 PIO cycles per count: all exact in the divider's 16.8 fixed point. SM-A can instead run undivided with the counts as loop constants (37.5 × n cycles a cell, rounded, reset at every pulse, so the rounding never builds up). The CPU writes a new constant to SM-A's TX FIFO when VIA2's PB5–PB6 change.
+- **What the core sees:** a stream of bytes with SYNC flags and BYTE READY interrupts, as the 1541's 6502 sees them through VIA2. Our DOS in Thumb-2 now reads those, and so will the 6502 later.
+- **Times:** for the 6502 stage, each byte's BYTE READY time is wanted in emulated cycles. Either SM-B pushes a timestamp with each byte (one more word, from a free-running count in a third state machine), or the CPU reads the timer at the IRQ. The real 1541 has jitter of its own here (the disc's speed varies), so a cycle either way is faithful ⚠.
+- **The write path:** like `fdc_wr` (one cell every 16 PIO cycles, the divider set by the zone), fed bytes from the 1541's write shift register model. Later.
+
+### 14.1a What the hardware documents say (19 December 2026)
+
+Read from Commodore's 1540/1541 service manual (the 1998 HTML transcription on zimmers.net, `schematics/drives/new/1541/service/`, pages 7, 11 and 12) and the scans in `.../1541/tech/` (parts list 1540001, schematics 1540049 and 1541B):
+
+- **The zone clock:** "UE6 is a programmable counter (÷ 16, ÷ 15, ÷ 14, ÷ 13)" from the 16 MHz crystal: tracks 1–17 ÷ 13 (1.2307 MHz), 18–24 ÷ 14, 25–30 ÷ 15 (the manual's "15-30" is a typo), 31–35 ÷ 16.
+- **The data separator:** "data from the read amplifiers is applied to the CLR input of counter UF4. The outputs, C and D, are shaped by the 'NOR' gate UE5", which gives the serial data. So each flux pulse clears UF4, as §14.1 assumes.
+- **The shift register and SYNC:** "UD2 converts serial to parallel data. The output of UD2 is latched by UC3." "UC2 monitors the parallel output of UD2, when all 8 bits are '1' ... a sync bit has been read." The parts list gives UD2 as a 74LS164 (8-bit shift register) and UC2 as a 74LS133 (13-input NAND). ⚠ **Eight or ten ones?** The text says 8; the usual figure is 10, and a 13-input NAND has room for 10 bits plus a mode input. To settle from the long-board schematic.
+- **BYTE READY:** "The serial bits are counted by UE4, when 8 bits have been counted, UF3 pin 12 goes 'low', UC1 pin 10 goes 'high', and UF3 pin 8 goes 'low' indicating a byte is ready". Its wiring to VIA2 CA1 and the 6502's SO pin, and whether SYNC restarts UE4, are not in the text.
+- **The analog side:** a peak detector "will pulse 'high' when a '1' is read", and a one-shot (UD4) "generates the correct data pulse width" (no figure given).
+- **Not found yet (before the schematic arrived):** the exact counts of UF4 at which a bit is taken (the "2, then every 4" of §14.1), the PB5–PB6 values for each zone, and the pulse width. **These need the long-board schematic, 1540008,** which is not in zimmers.net's 1541 scans: 1540049 (the short board) and the 1541B have this logic inside the gate array (64H105, 64H156). ⚠ To find: another archive, or the owner's papers. Failing that, measure a real 1541, or work it out from the 74LS193's data sheet once the wiring is known.
+- **The long board's schematic (added later the same day):** the owner supplied 1540008-02 rev C, sheet 2 of 2 (a 2-colour scan; Commodore's copyright, so it is kept out of the repository). It settles most of the ⚠ above:
+  - **Zone clock:** UE7, a 74LS193, counts the 16 MHz clock from preset A = DS0, B = DS1 (VIA2 PB5, PB6), C = D = 0, and reloads on carry through UE5 (74LS02). So it divides by 16 − DS: DS 3 gives ÷ 13 (tracks 1–17) and DS 0 gives ÷ 16. Its output clocks UF4's CU.
+  - **Data separator:** UF4, a 74LS193 counting up, is cleared by each read pulse (CLR, pin 14). UE5 (NOR) of QC and QD is the serial data: one only at counts 0–3. **QB is the bit clock**, so bits are taken on QB's rising edge at counts 2, 6, 10 and 14, as `l1.c` assumed.
+  - **Shift register:** UD2, a 74LS164, has A tied high and B = the serial data, clocked by QB. QA–QH are SR0–SR7, which go both to UC2 and, through UC3 (a 74LS245 buffer, not a latch), to VIA2 port A. The VIA latches port A on CA1.
+  - **SYNC:** UC2, a 74LS133 (13-input NAND), takes SR0–SR7, pins 1 and 2 tied to +5 V, pin 10 = MODE (VIA2 CB2, high when reading, so there is no SYNC while writing) and pin 11 from a chain of two 74LS74 flip-flops (UE4?) clocked with UD2 and fed from QH. So the manual's "all 8 bits" counts only UD2. **The SYNC is 10 ones in a row:** UD2's eight bits and both flip-flops. The scan alone seemed to give UC2 room for only one flip-flop (9 ones), but crossing lines merge in it, and VICE's flux model (`src/drive/rotation.c`, read for the fact only, 19 December 2026) uses an "8+2 bit shifter" where the "last 10 bits asserted activates SYNC". That model is tuned against protections that check SYNC and BYTE READY timing cycle by cycle (its comments name HLS). VICE also agrees on the bit clock (UF4 stage B, counts 2, 6, 10 and 14), on UE5 shifting in a one only at count 2, and on SYNC holding the bit counter at 0. **Settled (owner, 19 December 2026):** VICE runs real disc images, protections included, so it is unlikely to be wrong here, and if it were, it would hardly matter: 9 and 10 read standard discs alike (§15.1), and only a protection that depends on exactly where a SYNC starts could tell them apart. No bench test needed.
+  - **Bit counter and BYTE READY:** a 74LS191 counting up, clocked by QB, loaded with 0 (LD, pin 11) by UC2's output. So it is held at 0 throughout a SYNC, and the bit that ends a SYNC counts as bit 1. UF3 (74LS10) NANDs its QA–QC (= 7) and UC1 (74LS14) inverts that. A second UF3 gate combines it with UF4's QA and QB, so **BYTE READY is low for one count (count 3), one count after the eighth bit is shifted in**. The third UF3 gate serves the write side (loading UD3, the 74LS165).
+- **Not to use:** codebase64.org's page on the 1541's read electronics now redirects to an unrelated domain; don't follow it.
+
+### 14.2 Resources: three PIO blocks, three jobs (owner, 19 December 2026)
+
+PIO also answers the bus, and in production flux and GCR are never needed at the same time (flux is useful in development and testing).
+
+| Block | Production (Commodore personality) | Development and testing |
+|---|---|---|
+| **PIO0** | Free: Greaseweazle's flux programs aren't started | **Greaseweazle's flux programs, unchanged** (`flux.pio`, hard-wired to PIO0 today), so stock `gw` and our tools work as always |
+| **PIO1** | **L1:** SM-A and SM-B (§14.1); the write path later | The same |
+| **PIO2** | **The bus responder:** the C64 core's CIA2 accesses on D0–D7, A0–A3, /IORQ, /RD, /WR; answers a read from a value the CPU keeps ready, and passes writes (ATN, CLK, DATA out) to the CPU | The same, and it logs every access (probe T4, §10) |
+
+- **Stock flux stays stock:** its code and its block are untouched; the Commodore personality just doesn't start it in production.
+- **The development bonus: one revolution, two readers.** PIO0's flux capture and PIO1's L1 can both read the same RDATA pin at once. So the flux that L1 decoded is captured too, and Greaseweazle's `c64.gcr` and our C model can decode exactly the revolution L1 saw. That's the best possible comparison, live, with no second read.
+- **The bus responder** is about 10 to 20 instructions ⚠: wait for /IORQ with /RD or /WR, sample A0–A3, then drive D0–D7 from the OSR (kept fresh by the CPU with a non-blocking pull) or push the written byte. The read must be answered within the C64 cycle (§13.1).
+- **Instruction space:** 32 per block. SM-A (about 10 to 12) and SM-B (about 15 to 20) should share PIO1 ⚠. If they don't fit, SM-B goes to PIO0 in production, and development uses a build with flux and the bus sharing a block, or the three readers checked one at a time.
+- **DMA:** SM-A's cells to SM-B (about 10,000 words a second); the CPU reads a FIFO word per byte (about 40,000 a second at most).
+- **Later, the 6502 stage:** PIO0, free in production, is there for what it needs (VIA2's BYTE READY and timer outputs, timestamps).
+
+### 14.3 How it is proved
+
+1. **A C model first,** written from the schematic: the specification for the PIO programs, run on the PC against VICE's T1 and Greaseweazle's `c64.gcr`, from our captures.
+2. **The PIO programs,** run cycle by cycle on the PC in a PIO simulator against the C model: our `tests/sim_pio.py` as for the FDC engine, or Piers's `epio` (MIT, `RELATED_PROJECTS.md`).
+3. **On the board,** live on the Gotek playing slot 400, against `gw read --format commodore.1541` of the same playback.
+
+This replaces "L1 in C" in §13.4 steps 1 and 2: the C model stays, as the reference, and the PIO programs become what runs.
+
+## 15. The first step: the L1 model and the listen mode (19 December 2026)
+
+The owner: "We can start as before with the new decoding stream out of the debug serial port." So L1 comes first, as the FDC engine did: a model on the PC, then the same thing on the board, listening only, its output going out of the debug serial port for the PC to compare.
+
+### 15.1 The model (done)
+
+`tools/c1541_l1/` (MIT): `l1.c` is the read circuit of §14.1a in C, fed with flux pulse times. A pulse clears UF4; UF4 counts the zone clock (16 MHz ÷ 13 to 16), running free; a bit is shifted at counts 2, 6, 10 and 14 and is a one only at count 2; ten ones make a SYNC, which holds the bit counter clear; every eight bits outside a SYNC give BYTE READY. `l1_model` reads an `.scp`, prints the byte stream and checks the sectors against a `.d64`.
+
+Results on the Galway test disc, flux made by `gw convert --format commodore.1541` (`run_tests.sh`):
+
+| Test | Sectors read and equal to the .d64 |
+|---|---|
+| Plain flux, either revolution | 683 / 683 |
+| SYNC on 9 ones | 683 / 683 |
+| SYNC on 8 ones (the manual's wording) | 438 / 683: GCR data has runs of 8 ones, so false SYNCs. **The "8" in §14.1a cannot be literal** |
+| Disc up to 20 % fast | 683 / 683 (22 %: 1; 24 %: 0) |
+| Disc up to 7 % slow | 683 / 683 (7.5 %: 631; 8 %: 0) |
+| Pulses moved by up to ±300 ns | 683 / 683 (±600 ns: 77) |
+| ±4 % speed with ±200 ns | 683 / 683 |
+
+**The tolerance is lopsided:** the disc may turn about 7 % slow but 20 % fast, which is bit cells 8 % long against 17 % short. That follows from the sample points: with a free-running clock, a run of three cells (12 counts) gains an extra zero once it is one count too long (1/12), but loses a bit only when two counts short (2/12). The schematic confirms counts 2, 6, 10 and 14 (§14.1a), so a real 1541 should show the same asymmetry: a check for the bench (a disc written slow, or a Gotek told to play slow).
+
+### 15.2 The listen mode on the board (next)
+
+As the FDC monitor did (`docs/RP2350_FDCTEST.md`): stock flux reading runs on PIO0 unchanged, and L1 listens to the same RDATA.
+
+1. **First on core 1 in C**, with `l1.c` itself, fed from the FDC engine's PIO1 reader (`fdc_rd` timestamps each pulse at 20 ns). This proves the stream, the UART path and the PC tool before any new PIO.
+2. **Then the PIO version** (§14.1: SM-A data separator, SM-B shift register and counters) on PIO1, compared byte for byte with step 1 on the same revolution.
+
+The zone comes from the cylinder that Greaseweazle last sought to (the listen mode has no stepper of its own yet). One revolution, from index to index, is caught into RAM (about 7.7 KB at most) and sent afterwards, because the live rate is too high for the debug UART: zone 0 gives 38,500 bytes a second, which is 115,000 characters a second as hex text, and 921,600 baud carries 92,000.
+
+### 15.3 The stream
+
+Text, so it reads in any terminal and diffs on the PC. `l1_model` prints the same lines, so the PC tool compares the two with `diff`:
+
+```
+T 18 Z 1                      track and zone (zones count from the fastest, §14 table)
+ AA AA ... FF                 bytes before the first SYNC
+S 52 57 25 29 72 D2 B4 ...    a SYNC, then the bytes after it
+S 55 D7 25 2D CB ...
+E                             the end of the revolution
+```
+
+The board's output will start at the index pulse, not at the start of the `.scp` track, so the PC tool lines the two up at the first SYNC.
+
+### 15.4 What the bench needs
+
+- **The debug UART of the Greaseweazle Next** is UART0 on header J9 (GP34 TX, GP33 RX). The Debug Probe's UART goes to the Gotek, so J9 needs a USB serial lead of its own (3.3 V).
+- **The Gotek playing the 1541 image:** `DSKA0400.HFE` (the Galway test disc as HFE v3, with a rate change per zone) on the tests stick, slot 400. Then `tests/hardware/tools/check_stick.py` checks that FlashFloppy plays the zones right, before L1 listens to it.
