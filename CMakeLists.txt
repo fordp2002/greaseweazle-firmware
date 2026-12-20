@@ -165,59 +165,85 @@ add_custom_command(TARGET greaseweazle POST_BUILD
 # engine on PIO1; it takes WDATA/WGATE only during a Write Sectors FDC
 # job. Runs from RAM, so flash cache misses never delay core 1.
 set(FDC_ENGINE ${GW}/hardware/next-fdc/fdc_engine)
-add_library(gw_main_fdc OBJECT
-    ${GW}/src/mcu/rp2350/main.c
-    ${GW}/src/floppy.c)
-gw_core_settings(gw_main_fdc)
-target_compile_definitions(gw_main_fdc PRIVATE GW_FDC=1)
-target_compile_options(gw_main_fdc PRIVATE "SHELL:-iquote ${FDC_ENGINE}/src")
 
-add_executable(greaseweazle_fdc
-    ${GW}/src/mcu/rp2350/hal.c
-    ${GW}/src/usb/hw_rp2350.c
-    ${GW}/src/mcu/rp2350/fdc_core1.c
-    ${FDC_ENGINE}/src/fdc_ctrl.c
-    ${FDC_ENGINE}/src/fdc_hal.c
-    ${FDC_ENGINE}/src/fdc_read.c
-    ${FDC_ENGINE}/src/fdc_write.c
-    ${FDC_ENGINE}/src/fdc_sector.c
-    $<TARGET_OBJECTS:gw_core>
-    $<TARGET_OBJECTS:gw_main_fdc>
-)
-set_target_properties(greaseweazle_fdc PROPERTIES OUTPUT_NAME ${GW_IMAGE}-fdc)
-pico_generate_pio_header(greaseweazle_fdc ${GW}/src/mcu/rp2350/flux.pio)
-pico_generate_pio_header(greaseweazle_fdc ${FDC_ENGINE}/src/fdc_flux.pio)
-set_source_files_properties(
-    ${GW}/src/mcu/rp2350/fdc_core1.c
-    TARGET_DIRECTORY greaseweazle_fdc
-    PROPERTIES COMPILE_OPTIONS "-iquote;${GW}/inc;-Wextra")
-target_include_directories(greaseweazle_fdc PRIVATE ${FDC_ENGINE}/src)
-target_compile_definitions(greaseweazle_fdc PRIVATE
-    MCU=0x23 RP2350=0x23 NDEBUG
-    RP2_SYSCLK_MHZ=${RP2_SYSCLK_MHZ}
-    PICO_TIME_DEFAULT_ALARM_POOL_DISABLED=1
-    PICO_STACK_SIZE=0x2000
-    PICO_CORE1_STACK_SIZE=0x1000
-    ${GW_BOARD_DEFS}
-)
-target_compile_options(greaseweazle_fdc PRIVATE -Wall -Werror)
-target_link_libraries(greaseweazle_fdc
-    pico_stdlib
-    pico_unique_id
-    pico_bootrom
-    pico_multicore
-    hardware_clocks
-    hardware_dma
-    hardware_irq
-    hardware_pio
-    hardware_resets
-    hardware_timer
-    hardware_vreg
-    hardware_watchdog
-)
-pico_set_program_name(greaseweazle_fdc "Greaseweazle Logical + FDC (${GW_BOARD})")
-pico_set_program_version(greaseweazle_fdc "${FW_MAJOR}.${FW_MINOR}")
-pico_enable_stdio_usb(greaseweazle_fdc 0)
-pico_enable_stdio_uart(greaseweazle_fdc 0)
-pico_set_binary_type(greaseweazle_fdc copy_to_ram)
-pico_add_extra_outputs(greaseweazle_fdc)
+# Two variants: <image>-fdc, and <image>-fdc-c1541, which adds the
+# Commodore 1541 listener on core 1 (c1541_listen.c, tools/c1541_l1/l1.c),
+# sending what it decodes out of the debug UART (docs/VICE_1541_STUDY.md
+# §15 in the test-code branch). The listener only listens; it is kept out
+# of the ordinary image because the debug UART also feeds the RS232 jack.
+foreach(variant fdc fdc-c1541)
+    string(REPLACE "-" "_" v ${variant})
+    if(variant STREQUAL "fdc-c1541")
+        set(extra_defs GW_C1541_LISTEN=1)
+        set(extra_srcs ${GW}/src/mcu/rp2350/c1541_listen.c ${GW}/tools/c1541_l1/l1.c)
+        set(extra_name " + 1541 listener")
+        set(extra_incs ${GW}/tools/c1541_l1 ${GW}/src/mcu/rp2350)
+    else()
+        set(extra_defs "")
+        set(extra_srcs "")
+        set(extra_name "")
+        set(extra_incs "")
+    endif()
+    add_library(gw_main_${v} OBJECT
+        ${GW}/src/mcu/rp2350/main.c
+        ${GW}/src/floppy.c)
+    gw_core_settings(gw_main_${v})
+    target_compile_definitions(gw_main_${v} PRIVATE GW_FDC=1 ${extra_defs})
+    target_compile_options(gw_main_${v} PRIVATE "SHELL:-iquote ${FDC_ENGINE}/src")
+
+    add_executable(greaseweazle_${v}
+        ${GW}/src/mcu/rp2350/hal.c
+        ${GW}/src/usb/hw_rp2350.c
+        ${GW}/src/mcu/rp2350/fdc_core1.c
+        ${FDC_ENGINE}/src/fdc_ctrl.c
+        ${FDC_ENGINE}/src/fdc_hal.c
+        ${FDC_ENGINE}/src/fdc_read.c
+        ${FDC_ENGINE}/src/fdc_write.c
+        ${FDC_ENGINE}/src/fdc_sector.c
+        ${extra_srcs}
+        $<TARGET_OBJECTS:gw_core>
+        $<TARGET_OBJECTS:gw_main_${v}>
+    )
+    set_target_properties(greaseweazle_${v} PROPERTIES OUTPUT_NAME ${GW_IMAGE}-${variant})
+    pico_generate_pio_header(greaseweazle_${v} ${GW}/src/mcu/rp2350/flux.pio)
+    pico_generate_pio_header(greaseweazle_${v} ${FDC_ENGINE}/src/fdc_flux.pio)
+    if(variant STREQUAL "fdc-c1541")
+        pico_generate_pio_header(greaseweazle_${v} ${GW}/tools/c1541_l1/l1.pio)
+    endif()
+    set_source_files_properties(
+        ${GW}/src/mcu/rp2350/fdc_core1.c ${GW}/src/mcu/rp2350/c1541_listen.c
+        TARGET_DIRECTORY greaseweazle_${v}
+        PROPERTIES COMPILE_OPTIONS "-iquote;${GW}/inc;-Wextra")
+    target_include_directories(greaseweazle_${v} PRIVATE ${FDC_ENGINE}/src ${extra_incs})
+    target_compile_definitions(greaseweazle_${v} PRIVATE
+        MCU=0x23 RP2350=0x23 NDEBUG
+        RP2_SYSCLK_MHZ=${RP2_SYSCLK_MHZ}
+        PICO_TIME_DEFAULT_ALARM_POOL_DISABLED=1
+        PICO_STACK_SIZE=0x2000
+        PICO_CORE1_STACK_SIZE=0x1000
+        ${GW_BOARD_DEFS}
+        ${extra_defs}
+    )
+    target_compile_options(greaseweazle_${v} PRIVATE -Wall -Werror)
+    target_link_libraries(greaseweazle_${v}
+        pico_stdlib
+        pico_unique_id
+        pico_bootrom
+        pico_multicore
+        hardware_clocks
+        hardware_dma
+        hardware_irq
+        hardware_pio
+        hardware_resets
+        hardware_timer
+        hardware_uart
+        hardware_vreg
+        hardware_watchdog
+    )
+    pico_set_program_name(greaseweazle_${v} "Greaseweazle Logical + FDC${extra_name} (${GW_BOARD})")
+    pico_set_program_version(greaseweazle_${v} "${FW_MAJOR}.${FW_MINOR}")
+    pico_enable_stdio_usb(greaseweazle_${v} 0)
+    pico_enable_stdio_uart(greaseweazle_${v} 0)
+    pico_set_binary_type(greaseweazle_${v} copy_to_ram)
+    pico_add_extra_outputs(greaseweazle_${v})
+endforeach()

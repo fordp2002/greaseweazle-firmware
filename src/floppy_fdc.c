@@ -235,3 +235,18 @@ static void fdc_send(void)
  * indent-tabs-mode: nil
  * End:
  */
+
+#ifdef GW_C1541_LISTEN
+/* For the 1541 listener on core 1 (mcu/rp2350/c1541_listen.c): the
+ * cylinder the selected drive's head is on, or -1 if none is selected or
+ * its position is not known yet. Read only, so a stale value costs at
+ * most one revolution decoded in the wrong zone. */
+int fdc_listen_cyl(void)
+{
+    int nr = unit_nr;
+
+    if ((nr < 0) || !unit[nr].initialised)
+        return -1;
+    return unit[nr].cyl;
+}
+#endif
