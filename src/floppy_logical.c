@@ -18,8 +18,9 @@
  * ring exactly as CMD_WRITE_FLUX does.
  *
  * The encodings built are FM, MFM and, from 2.14, Commodore 1541 GCR
- * (LENC_C64_GCR: docs/LOGICAL_MODE.md, "Commodore GCR"). Encodings that
- * are defined by the protocol but not implemented here are answered with
+ * (LENC_C64_GCR: docs/LOGICAL_MODE.md, "Commodore GCR") and, from 2.15,
+ * the Apple II's 6-and-2 and 5-and-3 GCR (LENC_APPLE2_62 and _53).
+ * Encodings that are defined by the protocol but not implemented here are answered with
  * ACK_NOT_IMPLEMENTED. Write Sector is not implemented for any encoding.
  *
  * Included by floppy.c (like the mcu/ floppy files) so that it shares the
@@ -36,7 +37,7 @@
  * (FW_MAJOR.FW_MINOR in the Makefile), and the upstream version it is
  * based on. */
 #define LOGICAL_FORK_MAJOR  2
-#define LOGICAL_FORK_MINOR  14
+#define LOGICAL_FORK_MINOR  15
 #define LOGICAL_UPSTREAM_MAJOR 1
 #define LOGICAL_UPSTREAM_MINOR 8
 #if defined(FW_MAJOR) && (FW_MAJOR != LOGICAL_FORK_MAJOR || FW_MINOR != LOGICAL_FORK_MINOR)
@@ -48,9 +49,9 @@
 
 /* Encodings implemented by this build. */
 #define LG_READ_ENCODINGS   ((1u << LENC_FM) | (1u << LENC_MFM) \
-                             | (1u << LENC_C64_GCR))
-#define LG_WRITE_ENCODINGS  ((1u << LENC_FM) | (1u << LENC_MFM) \
-                             | (1u << LENC_C64_GCR))
+                             | (1u << LENC_C64_GCR) | (1u << LENC_APPLE2_62) \
+                             | (1u << LENC_APPLE2_53))
+#define LG_WRITE_ENCODINGS  LG_READ_ENCODINGS
 
 #define LG_MAX_SECTORS      32
 #define LG_DEFAULT_REVS     3
@@ -71,14 +72,26 @@
  * to 500 for high density (PC 1.2M and 1.44M) from 2.02. C64 GCR's rate
  * is the code's bit rate; its default (0 here) is the 1541's speed zone
  * for the track (lg_gcr_zone_rate()), and the range takes a 360 rpm drive
- * (x1.2) at the fastest zone. */
+ * (x1.2) at the fastest zone. The Apple II's is its bit rate too: about
+ * 255 kbit/s (a 3.92 us cell, as the host software's diskdefs: DOS writes
+ * a bit every four 1.02 MHz CPU cycles). */
 static const struct lg_rate {
     uint16_t def, min, max;
 } lg_rates[] = {
     [LENC_FM]  = { 125, 100, 300 },
     [LENC_MFM] = { 250, 200, 500 },
+    [LENC_APPLE2_62] = { 255, 200, 350 },
+    [LENC_APPLE2_53] = { 255, 200, 350 },
     [LENC_C64_GCR] = { 0, 200, 400 },
 };
+
+/* The GCR encodings: 256-byte sectors numbered from 0, no head in the
+ * IDs, no index or deleted data mark. */
+static bool_t lg_is_gcr(uint8_t enc)
+{
+    return (enc == LENC_C64_GCR) || (enc == LENC_APPLE2_62)
+        || (enc == LENC_APPLE2_53);
+}
 
 static struct {
     bool_t valid;
@@ -177,7 +190,7 @@ static unsigned int lg_rate(uint8_t enc, uint16_t rate_kbps, uint8_t track)
  * 500000 / rate_kbps nanoseconds; for GCR a whole bit of the code. */
 static uint32_t lg_cell_ns_x1000(uint8_t enc)
 {
-    return (enc == LENC_C64_GCR) ? 1000u : 500u;
+    return lg_is_gcr(enc) ? 1000u : 500u;
 }
 
 static uint32_t lg_cell_q4(uint8_t enc, unsigned int rate_kbps)
@@ -199,6 +212,8 @@ static uint8_t lg_sd_enc(uint8_t enc)
     switch (enc) {
     case LENC_MFM: return SD_MFM;
     case LENC_C64_GCR: return SD_C64_GCR;
+    case LENC_APPLE2_62: return SD_APPLE2_62;
+    case LENC_APPLE2_53: return SD_APPLE2_53;
     default: return SD_FM;
     }
 }
@@ -340,8 +355,8 @@ static uint8_t lg_read_prep(const struct gw_logical_req *rq, bool_t is_sector)
         return ACK_BAD_RATE;
     if (rq->size_code > lg_max_size_code())
         return ACK_BAD_SIZE_CODE;
-    /* C64 GCR sectors are always 256 bytes. */
-    if ((rq->encoding == LENC_C64_GCR) && (rq->size_code != 1))
+    /* GCR sectors are always 256 bytes. */
+    if (lg_is_gcr(rq->encoding) && (rq->size_code != 1))
         return ACK_BAD_SIZE_CODE;
     if ((rq->nr_sectors == 0)
         || (rq->nr_sectors > LG_MAX_SECTORS)
@@ -356,8 +371,8 @@ static uint8_t lg_read_prep(const struct gw_logical_req *rq, bool_t is_sector)
         lg.req.max_revs = LG_DEFAULT_REVS;
     if (lg.req.max_revs > LG_MAX_REVS)
         lg.req.max_revs = LG_MAX_REVS;
-    /* C64 GCR headers have no head number. */
-    if (rq->encoding == LENC_C64_GCR)
+    /* GCR headers have no head number. */
+    if (lg_is_gcr(rq->encoding))
         lg.req.flags |= LFLAG_ANY_HEAD;
     lg.enc = lg_sd_enc(rq->encoding);
     lg.cell_q4 = lg_cell_q4(rq->encoding, rate);
@@ -704,7 +719,7 @@ static uint8_t lg_write_prep(const struct gw_write_track *wt)
         return ACK_BAD_RATE;
     if (wt->size_code > SD_MAX_SIZE_CODE)
         return ACK_BAD_SIZE_CODE;
-    if (wt->encoding == LENC_C64_GCR) {
+    if (lg_is_gcr(wt->encoding)) {
         if (wt->size_code != 1)
             return ACK_BAD_SIZE_CODE;
         if (wt->flags & WFLAG_IAM)
@@ -775,7 +790,7 @@ static void lg_write_start(void)
     if (lw.preset)
         ps_write_arrange(&hdrs, &data);
 
-    if (lw.p.encoding == LENC_C64_GCR) {
+    if (lg_is_gcr(lw.p.encoding)) {
         unsigned int i;
         /* GCR has no deleted data mark: nothing is written. */
         for (i = 0; i < lw.p.nr_sectors; i++) {
@@ -785,7 +800,7 @@ static void lg_write_start(void)
             }
         }
         /* The 1541's zone, by the first header's track. */
-        if (lw.rate_default)
+        if (lw.rate_default && (lw.p.encoding == LENC_C64_GCR))
             lw.p.rate_kbps = lg_gcr_zone_rate(hdrs[0]);
     }
 

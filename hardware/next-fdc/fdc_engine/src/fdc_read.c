@@ -106,11 +106,12 @@ void fdc_rd_init(fdc_rd_t *rd, fdc_encoding_t enc, uint32_t tick_hz, uint32_t da
 	rd->period_adj = FDC_PLL_PERIOD_ADJ;
 	rd->phase_adj = FDC_PLL_PHASE_ADJ;
 	rd->encoding = (uint8_t)enc;
-	rd->max_zeros = (enc == FDC_FM) ? 1 : ((enc == FDC_GCR) ? 2 : 3);
+	rd->max_zeros = (enc == FDC_FM) ? 1 : (FDC_IS_GCR(enc) ? 2 : 3);
 	rd->ones = 0;
-	if (enc == FDC_GCR)
+	if (FDC_IS_GCR(enc))
 	{
-		/* No mark words: syncs are found by counting (rd_cell_gcr). */
+		/* No mark words: syncs are found by counting (rd_cell_gcr), and
+		 * Apple bytes by the latch (rd_cell_a2). */
 		rd->nr_marks = 0;
 	}
 	else if (enc == FDC_FM)
@@ -198,6 +199,28 @@ static inline int rd_cell_gcr(fdc_rd_t *rd, uint32_t bit, uint32_t *items, int n
 	return n;
 }
 
+/* Apple II: one cell into the latch; a byte is complete when its top bit
+ * is 1. */
+static inline int rd_cell_a2(fdc_rd_t *rd, uint32_t bit, uint32_t *items, int n)
+{
+	uint8_t b = (uint8_t)((rd->count << 1) | bit);
+
+	rd->sr = (rd->sr << 1) | bit;
+	rd->cells++;
+	if (!(b & 0x80u))
+	{
+		rd->count = b;
+		return n;
+	}
+	rd->count = 0;
+	rd->locked = true;
+	if (n < FDC_RD_MAX_ITEMS)
+	{
+		items[n++] = b;
+	}
+	return n;
+}
+
 /* One cell into the shift register; a completed mark or byte into items. */
 static inline int rd_cell(fdc_rd_t *rd, uint32_t bit, uint32_t *items, int n)
 {
@@ -207,6 +230,10 @@ static inline int rd_cell(fdc_rd_t *rd, uint32_t bit, uint32_t *items, int n)
 	if (rd->encoding == FDC_GCR)
 	{
 		return rd_cell_gcr(rd, bit, items, n);
+	}
+	if (FDC_IS_A2(rd->encoding))
+	{
+		return rd_cell_a2(rd, bit, items, n);
 	}
 	rd->sr = (rd->sr << 1) | bit;
 	rd->cells++;

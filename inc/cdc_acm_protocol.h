@@ -392,8 +392,10 @@ struct packed gw_logical_info {
 #define LENC_MFM        1 /* IBM System/34 MFM, double density (Acorn
                            * ADFS, PC, CP/M, ...) */
 #define LENC_AMIGA      2 /* Amiga MFM (whole-track odd/even) */
-#define LENC_APPLE2_62  3 /* Apple II GCR 6-and-2 (DOS 3.3, ProDOS) */
-#define LENC_APPLE2_53  4 /* Apple II GCR 5-and-3 (DOS 3.1, 3.2) */
+#define LENC_APPLE2_62  3 /* Apple II GCR 6-and-2 (DOS 3.3, ProDOS); built
+                           * from 2.15: see docs/LOGICAL_MODE.md */
+#define LENC_APPLE2_53  4 /* Apple II GCR 5-and-3 (DOS 3.1, 3.2); built
+                           * from 2.15 */
 #define LENC_MAC_GCR    5 /* Apple 400K/800K GCR (Macintosh, IIgs) */
 #define LENC_C64_GCR    6 /* Commodore 4-to-5 GCR (1541, 1571, 2031); built
                            * from 2.14: see docs/LOGICAL_MODE.md */
@@ -407,11 +409,12 @@ struct packed gw_logical_req {
     uint8_t flags;        /* LFLAG_* */
     uint16_t rate_kbps;   /* data rate (kbit/s); 0: the encoding's default
                            * (FM 125, MFM 250, C64 GCR the 1541's zone for
-                           * cyl_id) */
+                           * cyl_id, Apple II 255) */
     uint8_t cyl_id;       /* expected C in ID fields (logical track; C64
-                           * GCR: the track number, from 1) */
+                           * GCR: the track number, from 1; Apple II: the
+                           * track number, from 0) */
     uint8_t head_id;      /* expected H in ID fields (0 for Acorn DFS; not
-                           * checked for C64 GCR) */
+                           * checked for C64 or Apple II GCR) */
     uint8_t first_sector; /* first R wanted (sector read: the R wanted) */
     uint8_t nr_sectors;   /* sectors wanted (sector read: must be 1) */
     uint8_t size_code;    /* N: 128 << N bytes per sector */
@@ -540,7 +543,8 @@ struct packed gw_logical_sector {
                            * command (0 if served from the cache) */
     uint16_t data_crc;    /* data CRC as recorded on disc. LENC_C64_GCR:
                            * the header's disk ID instead, its two bytes
-                           * (little-endian) in the BAM's order */
+                           * (little-endian) in the BAM's order. Apple II:
+                           * the address field's volume */
 };                        /* 8 bytes */
 #define LSEC_OK         0
 #define LSEC_NOT_FOUND  1 /* no matching ID field seen */
@@ -562,7 +566,7 @@ struct packed gw_preset_req {
     uint8_t flags;        /* PFLAG_* */
     uint8_t max_revs;     /* 0 -> 3, max 10. Logical Write Sectors of a
                            * C64 GCR preset: the disk ID's first byte (BAM
-                           * byte A2) */
+                           * byte A2); of an Apple II preset: the volume */
     uint8_t fill;         /* Format Track with PFLAG_FILL. Logical Write
                            * Sectors of a C64 GCR preset: the disk ID's
                            * second byte (BAM byte A3) */
@@ -585,7 +589,10 @@ struct packed gw_preset_req {
  *   gap_byte until the index pulse.
  * Sync is 6 x 0x00 (FM) or 12 x 0x00 (MFM; marks are preceded by 3 x A1,
  * or 3 x C2 for the IAM, with missing clocks). Sectors are written in the
- * order they are sent, so the host chooses interleave and skew. */
+ * order they are sent, so the host chooses interleave and skew.
+ * Apple II GCR (docs/LOGICAL_MODE.md) lays gap4a x FF, then for each
+ * sector gap3 self-syncs, FF, the address field, gap2 self-syncs and the
+ * data field, then FF to the index; gap_byte is not used. */
 struct packed gw_write_track {
     uint8_t encoding;     /* LENC_* */
     uint8_t flags;        /* WFLAG_* */
@@ -604,7 +611,8 @@ struct packed gw_write_sector {
     uint8_t c, h, r, n;   /* ID field to write */
     uint8_t flags;        /* WSEC_* */
     uint8_t disk_id[2];   /* LENC_C64_GCR: the disk ID, in the BAM's order
-                           * (track 18 sector 0, bytes A2 and A3); else 0 */
+                           * (track 18 sector 0, bytes A2 and A3). Apple II:
+                           * the volume in disk_id[0]. Else 0 */
     uint8_t _rsvd;
 };                        /* 8 bytes */
 #define WSEC_DELETED   (1u<<0) /* deleted data mark (0xF8) */

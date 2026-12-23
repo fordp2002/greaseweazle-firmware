@@ -2,10 +2,11 @@
  * test_ctrl.c
  *
  * PC test of fdc_ctrl.c, the FDC mode commands' controller, against a
- * model disc: one track, FM, MFM or Commodore GCR, with an index pulse in
- * its first 4 ms. Every test runs on each of formats[]: FM, MFM double
- * density and MFM high density at 300 and 360 rpm, and the 1541's GCR in
- * three of its speed zones and in a 360 rpm drive. The model stands in for
+ * model disc: one track, FM, MFM, Commodore GCR or Apple II GCR, with an
+ * index pulse in its first 4 ms. Every test runs on each of formats[]: FM,
+ * MFM double density and MFM high density at 300 and 360 rpm, the 1541's
+ * GCR in three of its speed zones and in a 360 rpm drive, and the Apple
+ * II's 6-and-2 (DOS 3.3) and 5-and-3 (DOS 3.2). The model stands in for
  * fdc_hal.c and the
  * fdc_plat_*() hooks:
  *
@@ -21,8 +22,8 @@
  * Track FDC, rewrites sectors with Write Sector FDC (with verify, and
  * with deleted marks) and checks that only they changed, then tries the
  * error paths: track too long, sector not found, no index, blank track.
- * For GCR it also checks the engine against logical mode's codec
- * (gcr_ref.c): the engine reads and splices a track logical mode laid, and
+ * For GCR, both kinds, it also checks the engine against logical mode's
+ * codec (gcr_ref.c): the engine reads and splices a track logical mode laid, and
  * logical mode reads what the engine wrote.
  *
  * Build and run: tests/ctrl_host/run.sh
@@ -52,6 +53,8 @@
 /* GCR: the disk ID, BAM bytes A2 and A3. */
 #define ID_A2			0x47
 #define ID_A3			0x57
+/* Apple: the volume. */
+#define VOLUME			0xfe
 
 typedef struct format format_t;
 
@@ -82,6 +85,10 @@ static const format_t formats[] =
 	{"1541 zone 2, GCR 286", FDC_LENC_C64_GCR, 286, 3497, 57192, 19, 1, 0, 10, 0, 9},
 	{"1541 zone 4, GCR 250", FDC_LENC_C64_GCR, 250, 4000, 50000, 17, 1, 0, 10, 0, 9},
 	{"1541 zone 1 at 360 rpm, GCR 370", FDC_LENC_C64_GCR, 370, 2703, 61660, 21, 1, 0, 10, 0, 9},
+	/* Apple: gap4a, then gap3 (self-syncs before each address field), as
+	 * the presets; gap2 is 6 (5-and-3: 11). */
+	{"Apple DOS 3.3, 6-and-2 255", FDC_LENC_APPLE2_62, 255, 3922, 51000, 16, 1, 0, 16, 0, 16},
+	{"Apple DOS 3.2, 5-and-3 255", FDC_LENC_APPLE2_53, 255, 3922, 51000, 13, 1, 0, 37, 0, 18},
 };
 
 static const format_t *f = &formats[0];
@@ -92,8 +99,19 @@ static const format_t *f = &formats[0];
 #define NR_SEC			((int)f->nr)
 #define SEC_SIZE		(128 << f->size_code)
 #define IS_MFM			(f->lenc == FDC_LENC_MFM)
-#define IS_GCR			(f->lenc == FDC_LENC_C64_GCR)
-#define DISK_ID		((uint16_t)((ID_A3 << 8) | ID_A2))
+#define IS_C64			(f->lenc == FDC_LENC_C64_GCR)
+#define IS_A2			((f->lenc == FDC_LENC_APPLE2_62) || (f->lenc == FDC_LENC_APPLE2_53))
+#define IS_A2_53		(f->lenc == FDC_LENC_APPLE2_53)
+#define IS_GCR			(IS_C64 || IS_A2)
+#define DISK_ID		(IS_A2 ? (uint16_t)VOLUME : (uint16_t)((ID_A3 << 8) | ID_A2))
+/* Apple: gap2 (self-syncs) and a self-sync's cells, as laid; the self-syncs
+ * Write Sector writes (fdc_ctrl.c); an address field's cells from its
+ * prologue to the end of its epilogue. */
+#define A2_GAP2		(IS_A2_53 ? 11 : 6)
+#define A2_SYNC_CELLS	(IS_A2_53 ? 9 : 10)
+#define A2_WS_SYNCS	(IS_A2_53 ? 10 : 5)
+#define A2_ADDR_CELLS	(14 * 8)
+#define A2_FIELD_CELLS	((IS_A2_53 ? 417 : 349) * 8)
 
 /* --- The model disc ---------------------------------------------------- */
 
@@ -446,9 +464,9 @@ static void format(uint8_t size_code, int nr, uint8_t flags, uint8_t deleted_sec
 	t->size_code = size_code;
 	t->gap4a = f->gap4a;
 	t->gap1 = f->gap1;
-	t->gap2 = IS_GCR ? 9 : (IS_MFM ? 22 : 11);
+	t->gap2 = IS_A2 ? A2_GAP2 : (IS_C64 ? 9 : (IS_MFM ? 22 : 11));
 	t->gap3 = f->gap3;
-	t->gap_byte = IS_GCR ? 0x55 : (IS_MFM ? 0x4e : 0xff);
+	t->gap_byte = IS_C64 ? 0x55 : (IS_MFM ? 0x4e : 0xff);
 	for (s = 0; s < nr; s++)
 	{
 		memset(&h[s], 0, sizeof(h[s]));
@@ -457,7 +475,7 @@ static void format(uint8_t size_code, int nr, uint8_t flags, uint8_t deleted_sec
 		h[s].r = (uint8_t)(f->first_r + s);
 		h[s].n = size_code;
 		h[s].flags = (s == deleted_sector) ? FDC_WSEC_DELETED : 0;
-		h[s].disk_id[0] = ID_A2;
+		h[s].disk_id[0] = IS_A2 ? VOLUME : ID_A2;
 		h[s].disk_id[1] = ID_A3;
 		memcpy(d + (uint32_t)s * size, image[s % NR_SEC], (size < (uint32_t)SEC_SIZE) ? size : (uint32_t)SEC_SIZE);
 		if (size > (uint32_t)SEC_SIZE)
@@ -541,6 +559,22 @@ static bool gcr_block_at(uint32_t pos, uint8_t mark)
 	return true;
 }
 
+/* Apple: the 24 cells of a prologue (D5 AA and third) start at pos. */
+static bool a2_mark_at(uint32_t pos, uint8_t third)
+{
+	uint32_t want = 0xd5aa00u | third;
+	int i;
+
+	for (i = 0; i < 24; i++)
+	{
+		if (disc[(pos + (uint32_t)i) % REV_CELLS] != ((want >> (23 - i)) & 1))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
 static void put_bits(uint32_t *pos, uint32_t cells, int n)
 {
 	int i;
@@ -554,13 +588,17 @@ static void put_bits(uint32_t *pos, uint32_t cells, int n)
 
 /* An address mark, from its first cell: FM the mark with clock C7, MFM
  * A1 A1 A1 and the mark byte; GCR a block ID after a sync (FE is a header,
- * FB a data block). */
+ * FB a data block); Apple a prologue (FE the address's, FB the data's). */
 static bool mark_at(uint32_t pos, uint8_t mark)
 {
 	fdc_wr_t e;
 	int i;
 
-	if (IS_GCR)
+	if (IS_A2)
+	{
+		return (mark == 0xfe) ? a2_mark_at(pos, IS_A2_53 ? 0xb5 : 0x96) : ((mark == 0xfb) && a2_mark_at(pos, 0xad));
+	}
+	if (IS_C64)
 	{
 		return (mark == 0xfe) ? gcr_block_at(pos, 0x08) : ((mark == 0xfb) && gcr_block_at(pos, 0x07));
 	}
@@ -621,7 +659,17 @@ static void check_layout(int nr)
 	}
 	printf("  layout: %d ID marks, %d data marks, ID to data %.2f-%.2f bytes\n", ids, dams, lo / 16.0, hi / 16.0);
 	CHECK((ids == nr) && (dams == nr) && (bad == 0), "%d ID marks, %d data marks", ids, dams);
-	if (IS_GCR)
+	if (IS_A2)
+	{
+		/* Laid: the address field, then gap2. Written: the address field,
+		 * the reply's latency (up to the deadline, 26 cells after the
+		 * epilogue), then fewer self-syncs. */
+		int laid = A2_ADDR_CELLS + A2_GAP2 * A2_SYNC_CELLS;
+		int written = A2_ADDR_CELLS + A2_WS_SYNCS * A2_SYNC_CELLS;
+
+		CHECK((lo >= written) && (lo <= laid) && (hi <= written + 26) && (hi >= laid), "address to data prologue %d-%d cells", lo, hi);
+	}
+	else if (IS_C64)
 	{
 		CHECK((lo >= 176) && (hi <= 192), "ID to data block %d-%d cells", lo, hi);
 	}
@@ -641,8 +689,9 @@ static uint32_t id_end(int k)
 	{
 		if (mark_at(pos, 0xfe) && (ids++ == k))
 		{
-			/* GCR: 08, checksum, sector, track, ID2, ID1. */
-			return pos + (IS_GCR ? 60u : (IS_MFM ? 10u : 7u) * 16u);
+			/* GCR: 08, checksum, sector, track, ID2, ID1. Apple: the
+			 * prologue and 8 bytes, before the epilogue. */
+			return pos + (IS_A2 ? 88u : (IS_C64 ? 60u : (IS_MFM ? 10u : 7u) * 16u));
 		}
 	}
 	printf("  FAIL: no ID field %d\n", k);
@@ -739,7 +788,7 @@ static void test_format_and_read(void)
 	CHECK(fdc_job.reply_len == sizeof(*t), "reply length %u", fdc_job.reply_len);
 	/* Bytes on the disc: 16 cells, or 8 for GCR. */
 	CHECK((t->track_bytes > REV_CELLS / (IS_GCR ? 8 : 16) * 9 / 10) && (t->track_bytes < REV_CELLS / (IS_GCR ? 8 : 16)), "track bytes %u", t->track_bytes);
-	if (IS_GCR)
+	if (IS_C64)
 	{
 		/* The write runs on past the index, over gap4a: how much of
 		 * sector 0's sync is left? */
@@ -899,8 +948,9 @@ static void test_late_write(int mode, const char *what)
 		new_data(k, (uint8_t)(0x60 + k + mode * 16));
 	}
 	stall_mode = mode;
-	stall_from = end + 32;
-	stall_to = end + 64;
+	/* Apple: in the address field's epilogue, which is counted. */
+	stall_from = end + (IS_A2 ? 8u : 32u);
+	stall_to = stall_from + 32;
 	stall_ns = 2900000;
 	stalled = false;
 	write_sectors(2, 4, FDC_WFLAG_VERIFY);
@@ -931,7 +981,36 @@ static void test_late_field_not_read(void)
 	{
 		data[i] = (uint8_t)(0xc3 ^ i);
 	}
-	if (IS_GCR)
+	if (IS_A2)
+	{
+		/* Sector 5's data field, self-syncs before it, copied 46 bytes
+		 * into sector 4's. */
+		static uint8_t field[4000];
+		uint32_t from = id_end(5);
+		uint32_t n = (uint32_t)(A2_WS_SYNCS * A2_SYNC_CELLS + A2_FIELD_CELLS);
+
+		while (!mark_at(from, 0xfb))
+		{
+			from++;
+		}
+		from -= (uint32_t)(A2_WS_SYNCS * A2_SYNC_CELLS);
+		for (i = 0; i < (int)n; i++)
+		{
+			field[i] = disc[(from + (uint32_t)i) % REV_CELLS];
+		}
+		pos = id_end(4) + 24 + (uint32_t)(A2_GAP2 * A2_SYNC_CELLS) + 24 + 46 * 8;
+		for (i = 0; i < (int)n; i++)
+		{
+			disc[(pos + (uint32_t)i) % REV_CELLS] = field[i];
+		}
+		r = read_all(4, 1, 2);
+		printf("  read: status %u, sector status %u\n", r->status, entry(0)->status);
+		CHECK(entry(0)->status != FDC_LSEC_OK, "the late field was read as sector 4");
+		format(f->size_code, NR_SEC, 0, 0xff);
+		check_track("reformatted", NULL);
+		return;
+	}
+	if (IS_C64)
 	{
 		/* A sync and data block 46 bytes into the old data block. */
 		uint8_t sum = 0;
@@ -1147,6 +1226,7 @@ static void test_disc_changed(uint8_t op, int tenths)
  * engine reads it and rewrites sectors; logical mode reads them back. */
 static void test_gcr_cross(void)
 {
+	int kind = (f->lenc == FDC_LENC_APPLE2_62) ? GCR_REF_A2_62 : ((f->lenc == FDC_LENC_APPLE2_53) ? GCR_REF_A2_53 : GCR_REF_C64);
 	static uint8_t flat[MAX_SEC * 256];
 	static gcr_ref_sector_t ref[GCR_REF_MAX_SEC];
 	struct fdc_result *r;
@@ -1160,7 +1240,14 @@ static void test_gcr_cross(void)
 		new_data(k, (uint8_t)(k * 13 + 1));
 		memcpy(flat + k * 256, image[k], 256);
 	}
-	bytes = gcr_ref_encode(disc, REV_CELLS, CYL, NR_SEC, flat, ID_A2, ID_A3, 10, 9, 9);
+	if (IS_A2)
+	{
+		bytes = gcr_ref_encode(kind, disc, REV_CELLS, CYL, NR_SEC, flat, VOLUME, 0, f->gap4a, (uint8_t)A2_GAP2, f->gap3);
+	}
+	else
+	{
+		bytes = gcr_ref_encode(kind, disc, REV_CELLS, CYL, NR_SEC, flat, ID_A2, ID_A3, 10, 9, 9);
+	}
 	printf("  laid: %u bytes\n", bytes);
 	check_track("engine read", NULL);
 
@@ -1174,7 +1261,7 @@ static void test_gcr_cross(void)
 	r = (struct fdc_result *)buf;
 	CHECK((r->status == FDC_ACK_OKAY) && (r->nr_good == 1), "status %u good %u", r->status, r->nr_good);
 	CHECK(entry(0)->data_crc == DISK_ID, "write reply disk ID %04x", entry(0)->data_crc);
-	good = gcr_ref_decode(disc, REV_CELLS, ref);
+	good = gcr_ref_decode(kind, disc, REV_CELLS, ref);
 	printf("  logical mode: %d of %d sectors good\n", good, NR_SEC);
 	CHECK(good == NR_SEC, "%d good", good);
 	for (k = 0; k < NR_SEC; k++)
@@ -1185,7 +1272,7 @@ static void test_gcr_cross(void)
 
 	printf("GCR: a track formatted by the engine, read by logical mode\n");
 	format(f->size_code, NR_SEC, 0, 0xff);
-	good = gcr_ref_decode(disc, REV_CELLS, ref);
+	good = gcr_ref_decode(kind, disc, REV_CELLS, ref);
 	CHECK(good == NR_SEC, "%d good", good);
 	for (k = 0; k < NR_SEC; k++)
 	{

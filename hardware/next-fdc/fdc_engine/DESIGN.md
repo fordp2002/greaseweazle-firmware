@@ -201,6 +201,18 @@ The same engine, done the 1541's way, so that Read Sectors FDC (82) and Write Se
 - **Write Track:** gap4a, then sync, header block, gap2, sync, data block, gap3 for each sector, as logical mode's encoder lays them. No command uses it yet (Format Track FDC is deferred). ⚠ It runs on past the index by the index check (100 µs) and the PIO FIFO (8 words on the RP2350, 4 in the model), over gap4a, which is only 10 bytes (260 µs at 308 kbit/s): in the model sector 0 keeps 33 of its sync's 40 ones. Check this on the hardware before Format Track FDC offers GCR.
 - **Tests** (`tests/ctrl_host`): every controller test on four GCR tracks (zones 1, 2 and 4, and zone 1 at 360 rpm), and a cross-check with logical mode's own codec (`gcr_ref.c`): the engine reads a track logical mode laid, splices sectors into it, and logical mode reads them; logical mode reads a track the engine laid.
 
+
+## 7c. Apple II GCR: a second peer (engine 2.5, 23 Dec 2026)
+
+The same engine, done Apple DOS's way, for the Apple II presets (123–127) in Read Sectors FDC (82) and Write Sectors FDC (83): 6-and-2 (`FDC_A2_62`, DOS 3.3 and ProDOS) and 5-and-3 (`FDC_A2_53`, DOS 3.1 and 3.2).
+
+- **Cells:** one cell a bit, as for the 1541: `rate_of()` gives 127500 for 255 kbit/s. `sim_pio.py` checks the writer at that rate.
+- **Reader** (`fdc_read.c`, `rd_cell_a2()`): the Disk II's latch. Cells shift in, and a byte is complete when its top bit is 1, so the 0s after a self-sync fall away. Every byte is an item; there are no mark items.
+- **Sector layer** (`fdc_sector.c`, `a2_feed()`): the prologues are found in the last three bytes. An address field (D5 AA 96, or D5 AA B5) is four 4-and-4 values (volume, track, sector, checksum): C = track, H = 0, R = sector, N = 1, `disk_id` = the volume. A data field (D5 AA AD) within 100 bytes of a good address is decoded as it streams in: each byte's 6- or 5-bit value XORed into a running value, whose bits go straight to their places in the sector. The code tables are shared with the writer (`fdc_a2_62_code`, `fdc_a2_53_code`).
+- **Write Sector** (`fdc_ctrl.c`): after the address field's last byte, count its epilogue (DE AA EB, `A2_GAP2_ITEMS`), then write 5 self-syncs (5-and-3: 10), D5 AA AD, the coded data, the checksum and DE AA EB, padded to a whole word with 1 cells. DOS 3.3 checks the address epilogue's DE AA, so it is never written over. The new prologue lands one self-sync before the old (logical mode's gap2 is 6, or 11) when the reply is immediate, and no later than it when the reply is a self-sync late. Held back if more than 2 bytes late (`A2_LATE_ITEMS`).
+- **Write Track:** gap4a FF bytes, then for each sector gap3 self-syncs, FF, the address field, gap2 self-syncs and the data field, then FF to the index, as logical mode's encoder lays them. The volume is each sector's `disk_id[0]`. No command uses it yet (Format Track FDC is deferred).
+- **Tests** (`tests/ctrl_host`): every controller test on a 6-and-2 and a 5-and-3 track, and the cross-check with logical mode's codec (`gcr_ref.c`, now for either GCR): the engine reads a track logical mode laid, splices sectors into it, and logical mode reads them; logical mode reads a track the engine laid. The track the engine lays has the same byte count as logical mode's (6,280 and 6,077).
+
 ## 8. Next steps
 
 1. Build the bench; `gw write` DFS, ADFS and DOS images and `.scp` captures of real discs into it; compare with `capture.py`.

@@ -2,8 +2,8 @@
  * sector_decode.h
  *
  * Portable sector decoder for flux timings: FM (single density, IBM 3740
- * style), MFM (double density, IBM System/34 style) and Commodore 4-to-5
- * GCR (the 1541's discs). Used by the logical-mode Read Track and Read
+ * style), MFM (double density, IBM System/34 style), Commodore 4-to-5
+ * GCR (the 1541's discs) and the Apple II's GCR (6-and-2 and 5-and-3). Used by the logical-mode Read Track and Read
  * Sector commands. No hardware dependencies: also built and unit-tested on
  * the host (tests/logical).
  *
@@ -17,6 +17,13 @@
 #define SD_FM            0
 #define SD_MFM           1
 #define SD_C64_GCR       2 /* Commodore 1541 GCR (from 2.14) */
+#define SD_APPLE2_62     3 /* Apple II 6-and-2: DOS 3.3, ProDOS (2.15) */
+#define SD_APPLE2_53     4 /* Apple II 5-and-3: DOS 3.1, 3.2 (2.15) */
+
+/* Any of the GCR encodings: 256-byte sectors from 0, no head in the IDs,
+ * no index or deleted data mark. */
+#define SD_IS_GCR(enc)   ((enc) >= SD_C64_GCR)
+#define SD_IS_APPLE2(enc) ((enc) >= SD_APPLE2_62)
 
 /* Largest sector size code N the decoder understands (128 << N bytes).
  * Data fields are assembled in a buffer supplied by the caller, so the
@@ -36,26 +43,29 @@
 #define SD_EV_DATA       2 /* d->data is valid */
 
 /* C64 GCR: c is the track number in the header, r the sector, h 0 and n 1
- * (256 bytes); crc_ok means a good checksum and no invalid GCR code. */
+ * (256 bytes); crc_ok means a good checksum and no invalid GCR code.
+ * Apple II: c is the track in the address field (from 0), r the sector,
+ * h 0 and n 1; disk_id the volume number. */
 struct sd_id {
     uint8_t c, h, r, n;
     uint8_t crc_ok;
     uint16_t disk_id;    /* C64 GCR: the header's two ID bytes, the first
-                          * on disc in the high byte (0 for FM and MFM) */
+                          * on disc in the high byte; Apple II: the volume
+                          * (0 for FM and MFM) */
 };
 
 struct sd_data {
     struct sd_id id;     /* the ID field this data field belongs to */
     uint8_t deleted;     /* deleted data address mark (0xF8) */
     uint8_t crc_ok;
-    uint16_t crc;        /* CRC as recorded on disc; C64 GCR: the disk ID
-                          * of the header (id.disk_id) */
+    uint16_t crc;        /* CRC as recorded on disc; GCR: the disk ID or
+                          * volume of the header (id.disk_id) */
     uint16_t len;        /* bytes in buf[] */
     const uint8_t *buf;
 };
 
 struct sector_decoder {
-    uint8_t enc;         /* SD_FM, SD_MFM or SD_C64_GCR */
+    uint8_t enc;         /* SD_FM, SD_MFM, SD_C64_GCR or SD_APPLE2_* */
     uint8_t max_cells;   /* longest legal interval, in raw bit cells */
     /* PLL: raw bit cell period and limits, in 1/16 sample ticks. */
     uint32_t nominal_q4, period_q4, min_q4, max_q4;
@@ -70,6 +80,11 @@ struct sector_decoder {
     /* C64 GCR: one bits in a row (a sync is 10 or more), and whether the
      * field has had an invalid 5-bit code. */
     uint8_t ones, gcr_bad;
+    /* Apple II: the byte being shifted in (complete when its top bit is
+     * set, as the Disk II's latch), the last three bytes, and the value
+     * of the field's previous byte (address fields: 4-and-4 pairs). */
+    uint8_t nib, prev;
+    uint32_t hist;
     /* Most recent good ID field, and raw bits seen since it ended. */
     uint8_t id_valid;
     uint32_t since_id;
@@ -85,16 +100,18 @@ struct sector_decoder {
     struct sd_data data;
 };
 
-/* enc: SD_FM, SD_MFM or SD_C64_GCR. cell_q4: nominal raw bit cell in
- * sample ticks x16. For FM and MFM the raw cell is half a data bit: FM
- * 125kbit/s: 4us (288 ticks at 72MHz); MFM 250kbit/s: 2us (144). For GCR
- * it is a whole bit of the code: 3.25us to 4us on a 1541 disc, by zone.
+/* enc: SD_FM, SD_MFM, SD_C64_GCR or SD_APPLE2_*. cell_q4: nominal raw bit
+ * cell in sample ticks x16. For FM and MFM the raw cell is half a data
+ * bit: FM 125kbit/s: 4us (288 ticks at 72MHz); MFM 250kbit/s: 2us (144).
+ * For GCR it is a whole bit of the code: 3.25us to 4us on a 1541 disc, by
+ * zone; about 3.92us on an Apple II disc.
  * The data buffer must be set with
  * sd_set_buffer() before any data field can be decoded. */
 void sd_init(struct sector_decoder *d, unsigned int enc, uint32_t cell_q4);
 
 /* Data fields of up to (cap - 2) bytes are assembled in buf[0..cap). A
- * C64 GCR data field needs 257 (256 bytes and the checksum). */
+ * C64 GCR data field needs 257 (256 bytes and the checksum), an Apple II
+ * one 256 (decoded as it comes). */
 void sd_set_buffer(struct sector_decoder *d, uint8_t *buf, uint32_t cap);
 
 /* Forget bit/field state (after a long gap) but keep the PLL period. */

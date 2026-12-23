@@ -11,6 +11,13 @@
  * or more 1 cells; the first 0 after it starts a block, and from there
  * every 10 cells (two 5-bit codes) are one byte.
  *
+ * The Apple II's GCR (FDC_A2_62, FDC_A2_53) has one cell per bit too, and
+ * frames bytes as the Disk II's latch does: cells are shifted in, and a
+ * byte is complete when its top bit is 1, so 0 cells between bytes fall
+ * away and self-sync bytes (FF and one or two 0s) bring the reader into
+ * step. Every byte is an item; the prologues (D5 AA 96, D5 AA AD...) are
+ * found by the sector layer.
+ *
  * Each call takes one flux interval and returns at once with any bytes it
  * completed, so a byte reaches the layer above within one flux interval of
  * its last cell passing the head. There is no CRC checking and no field
@@ -33,8 +40,15 @@ typedef enum
 {
 	FDC_FM = 0,
 	FDC_MFM = 1,
-	FDC_GCR = 2		/* Commodore 1541 4-to-5 GCR (engine 2.4) */
+	FDC_GCR = 2,	/* Commodore 1541 4-to-5 GCR (engine 2.4) */
+	FDC_A2_62 = 3,	/* Apple II 6-and-2 GCR: DOS 3.3, ProDOS (engine 2.5) */
+	FDC_A2_53 = 4	/* Apple II 5-and-3 GCR: DOS 3.1, 3.2 (engine 2.5) */
 } fdc_encoding_t;
+
+/* The Apple II encodings, and any GCR one (no clock bits, 256-byte
+ * sectors, no head in the IDs). */
+#define FDC_IS_A2(enc)	(((enc) == FDC_A2_62) || ((enc) == FDC_A2_53))
+#define FDC_IS_GCR(enc)	(((enc) == FDC_GCR) || FDC_IS_A2(enc))
 
 /*
  * An item from the reader: the data byte in bits 0-7, the clock byte in
@@ -77,12 +91,14 @@ typedef struct
 	uint32_t dropout;		/* longer intervals (raw ticks) lose lock */
 	uint16_t period_adj;	/* Q8 */
 	uint16_t phase_adj;	/* Q8 */
-	uint8_t max_zeros;	/* longest legal run of 0 cells: FM 1, MFM 3, GCR 2 */
+	uint8_t max_zeros;	/* longest legal run of 0 cells: FM 1, MFM 3, GCR 2,
+					 * Apple 2 */
 
 	/* Cell shift register and byte framing. */
 	uint8_t encoding;
-	bool locked;			/* framing known: set by a mark */
-	uint8_t count;			/* cells since the last byte boundary */
+	bool locked;			/* framing known: set by a mark (Apple: a byte) */
+	uint8_t count;			/* cells since the last byte boundary; Apple:
+					 * the byte being shifted in */
 	uint32_t sr;			/* last 32 cells, newest in bit 0 */
 	uint16_t mark[6];		/* raw 16-cell words that are address marks */
 	uint8_t nr_marks;
@@ -100,7 +116,7 @@ typedef struct
  * MFM 250000 for double density at 300 rpm). It is half the cell rate,
  * as FM and MFM have two cells for each data bit: so for GCR, whose cells
  * are its bits, it is half the GCR bit rate (154000 for the 1541's 308
- * kbit/s zone).
+ * kbit/s zone; 127500 for the Apple II's 255).
  */
 void fdc_rd_init(fdc_rd_t *rd, fdc_encoding_t enc, uint32_t tick_hz, uint32_t data_rate);
 

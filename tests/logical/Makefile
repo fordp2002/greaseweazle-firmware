@@ -7,6 +7,11 @@
 #                         with gcr_crosscheck.py (run by "make test" when
 #                         the Greaseweazle host software is installed with
 #                         pipx), against Keir's host codec
+#   test_apple          : the Apple II's 6-and-2 and 5-and-3 GCR in the
+#                         encoder and decoder; with a2_crosscheck.py, against
+#                         Keir's codec from the host software's source
+#                         (GW_HOST_SRC, built into host-ref/: the pipx 1.23
+#                         has no 5-and-3)
 #   test_floppy_logical : Read Track / Read Sector / Write Track command logic
 #                         (src/floppy_logical.c) against a simulated drive,
 #                         DMA ring and USB endpoint (8 KB buffer, as F1)
@@ -36,6 +41,13 @@ CFLAGS := -O2 -g -std=gnu99 $(WARN) -iquote $(ROOT)/inc -include shim.h
 DECODER := $(ROOT)/src/sector_decode.c $(ROOT)/src/crc.c
 ENCODER := $(ROOT)/src/sector_encode.c
 PRESETS := $(ROOT)/src/presets_table.c
+# A copy of the Greaseweazle host software's source (github.com/keirf/
+# greaseweazle), for a2_crosscheck.py: its codec package is copied and its C
+# extension built into host-ref/, for GW_PY.
+GW_HOST_SRC ?= $(HOME)/fordp2002/reference/greaseweazle-host
+PY_INC ?= $(shell $(GW_PY) -c "import sysconfig; print(sysconfig.get_paths()['include'])" 2>/dev/null)
+PY_EXT ?= $(shell $(GW_PY) -c "import sysconfig; print(sysconfig.get_config_var('EXT_SUFFIX'))" 2>/dev/null)
+HOST_OPT := host-ref/greaseweazle/optimised
 # The Greaseweazle host software's Python (pipx install greaseweazle), for
 # the cross-check with its codecs.
 GW_PY ?= $(HOME)/.local/share/pipx/venvs/greaseweazle/bin/python
@@ -43,7 +55,8 @@ HDRS := shim.h test_track.h $(ROOT)/inc/sector_decode.h \
 	$(ROOT)/inc/sector_encode.h \
 	$(ROOT)/inc/cdc_acm_protocol.h Makefile
 
-all: test_sector_decode test_sector_encode test_gcr test_floppy_logical \
+all: test_sector_decode test_sector_encode test_gcr test_apple \
+	test_floppy_logical \
 	test_floppy_logical_128k test_floppy_gotek test_floppy_gotek_rp2350 \
 	test_floppy_probe test_floppy_probe_settle \
 	test_floppy_probe_settle_rp2350
@@ -56,6 +69,22 @@ test_sector_encode: test_sector_encode.c $(DECODER) $(ENCODER) $(HDRS)
 
 test_gcr: test_gcr.c $(DECODER) $(ENCODER) $(HDRS)
 	$(CC) $(CFLAGS) -o $@ test_gcr.c $(DECODER) $(ENCODER) -lm
+
+test_apple: test_apple.c $(DECODER) $(ENCODER) $(HDRS)
+	$(CC) $(CFLAGS) -o $@ test_apple.c $(DECODER) $(ENCODER) -lm
+
+# Keir's codec, as it is in the host software's source today.
+host-ref: $(HOST_OPT)/optimised$(PY_EXT)
+
+$(HOST_OPT)/optimised$(PY_EXT): $(wildcard $(GW_HOST_SRC)/src/greaseweazle/optimised/*.[ch])
+	rm -rf host-ref
+	mkdir -p host-ref
+	cp -r $(GW_HOST_SRC)/src/greaseweazle host-ref/
+	echo "__version__ = 'host-ref'" > host-ref/greaseweazle/__init__.py
+	$(CC) -shared -fPIC -O2 -I$(PY_INC) -o $@ $(HOST_OPT)/optimised.c \
+		$(HOST_OPT)/apple_gcr_6a2.c $(HOST_OPT)/apple_gcr_5a3.c \
+		$(HOST_OPT)/apple2.c $(HOST_OPT)/c64.c $(HOST_OPT)/mac.c \
+		$(HOST_OPT)/td0_lzss.c
 
 test_floppy_logical: test_floppy_logical.c $(ROOT)/src/floppy_logical.c \
 		$(ROOT)/src/floppy_disc.c \
@@ -95,6 +124,11 @@ test: all
 	./test_gcr
 	@if [ -x $(GW_PY) ]; then $(GW_PY) gcr_crosscheck.py; \
 	else echo "gcr_crosscheck.py: skipped (no $(GW_PY))"; fi
+	./test_apple
+	@if [ -x $(GW_PY) ] && [ -d $(GW_HOST_SRC)/src/greaseweazle ]; then \
+		$(MAKE) --no-print-directory host-ref && \
+		$(GW_PY) a2_crosscheck.py; \
+	else echo "a2_crosscheck.py: skipped (no $(GW_PY) or $(GW_HOST_SRC))"; fi
 	./test_floppy_logical
 	./test_floppy_logical_128k
 	./test_floppy_gotek
@@ -104,7 +138,9 @@ test: all
 	./test_floppy_probe_settle_rp2350
 
 clean:
-	rm -f test_sector_decode test_sector_encode test_gcr test_floppy_logical \
+	rm -rf host-ref
+	rm -f test_sector_decode test_sector_encode test_gcr test_apple \
+		test_floppy_logical \
 		test_floppy_logical_128k test_floppy_gotek \
 		test_floppy_gotek_rp2350 test_floppy_probe \
 		test_floppy_probe_settle test_floppy_probe_settle_rp2350

@@ -787,17 +787,18 @@ static void test_info(void)
     lg_get_info(&li);
     CHECK(li.api_version == 2, "api version %u", li.api_version);
     CHECK(li.read_encodings == ((1u << LENC_FM) | (1u << LENC_MFM)
-                                | (1u << LENC_C64_GCR)),
+                                | (1u << LENC_C64_GCR)
+                                | (1u << LENC_APPLE2_62)
+                                | (1u << LENC_APPLE2_53)),
           "read encodings %x", li.read_encodings);
-    CHECK(li.write_encodings == ((1u << LENC_FM) | (1u << LENC_MFM)
-                                 | (1u << LENC_C64_GCR)),
+    CHECK(li.write_encodings == li.read_encodings,
           "write encodings %x", li.write_encodings);
     CHECK(li.write_sector_encodings == 0, "write sector encodings");
 #if U_BUF_SZ == 8192
     CHECK(li.max_size_code == 4 && li.max_sectors == 29, "limits");
 #endif
     CHECK(li.buf_bytes == U_BUF_SZ, "buf bytes");
-    CHECK(li.fork_major == 2 && li.fork_minor == 14, "fork version");
+    CHECK(li.fork_major == 2 && li.fork_minor == 15, "fork version");
     CHECK(li.upstream_major == 1 && li.upstream_minor == 8, "upstream version");
     CHECK(sizeof(struct gw_logical_req) == 10, "request size");
     CHECK(sizeof(struct gw_write_track) == 12, "write track size");
@@ -1407,13 +1408,14 @@ static void test_write_hd(const char *name, unsigned int nsec,
 
 static void test_not_implemented(void)
 {
-    struct gw_write_track wt = { LENC_APPLE2_62, 0, 0, 16, 1, 0, 0, 0, 0, 0 };
+    struct gw_write_track wt = { LENC_MAC_GCR, 0, 0, 16, 1, 0, 0, 0, 0, 0 };
     struct gw_logical_req rq = RQ(0, 0, 0, 10, 1, 0, 0);
     unsigned int enc;
 
     for (enc = LENC_AMIGA; enc <= LENC_MAX; enc++) {
-        if (enc == LENC_C64_GCR)
-            continue; /* built from 2.14 */
+        if ((enc == LENC_C64_GCR) || (enc == LENC_APPLE2_62)
+            || (enc == LENC_APPLE2_53))
+            continue; /* built from 2.14 and 2.15 */
         rq.encoding = enc;
         CHECK(lg_read_prep(&rq, 0) == ACK_NOT_IMPLEMENTED,
               "ni: read track enc %u", enc);
@@ -1984,13 +1986,244 @@ static void test_gcr_preset_args(void)
     printf("  %-44s ok\n", "GCR presets: refused requests");
 }
 
+/* ---- Apple II GCR (LENC_APPLE2_62, _53, 2.15) ---------------------------- */
+
+#define A2_PRESET_140 123   /* apple2.nofs.140: 16 sectors, 6-and-2 */
+#define A2_PRESET_114 124   /* apple2.nofs.114: 13 sectors, 5-and-3 */
+#define A2_VOLUME     0xa5
+
+static unsigned int a2_nsec(uint8_t enc)
+{
+    return (enc == LENC_APPLE2_53) ? 13 : 16;
+}
+
+/* A blank Apple II track at @rate_kbps and 300 rpm, the exact cell. */
+static void a2_drive(struct drive *dr, struct track *t, uint8_t enc,
+                     unsigned int rate, unsigned int start)
+{
+    blank_track(t, (enc == LENC_APPLE2_53) ? SD_APPLE2_53 : SD_APPLE2_62,
+                rate, 300);
+    t->cell_ticks = SAMPLE_MHZ * 1000u / rate;
+    t->nr_raw = rate * 200u;
+    drive_init(dr, t, start);
+    dr->cell = SAMPLE_MHZ * 1000.0 / rate;
+    dr->next_index = sim_ticks
+        + (uint64_t)(((t->nr_raw - dr->raw_pos) % t->nr_raw) * dr->cell);
+}
+
+/* Write Track data for an Apple II track: sectors 0..nsec-1 in order, the
+ * volume in disk_id[0]. */
+static unsigned int make_a2_write(unsigned int nsec, uint8_t track)
+{
+    unsigned int s, len = make_write(nsec, 1, track, 0, 0, 0, -1);
+    for (s = 0; s < nsec; s++) {
+        struct gw_write_sector *ws = (struct gw_write_sector *)&wbuf[s * 8];
+        ws->disk_id[0] = A2_VOLUME;
+    }
+    return len;
+}
+
+static unsigned int a2_good(unsigned int nsec, uint8_t track)
+{
+    unsigned int i, good = 0;
+    for (i = 0; i < nsec; i++) {
+        struct gw_logical_sector *e = reply_ent(i);
+        if ((e->status == LSEC_OK) && (e->c == track) && (e->r == i)
+            && (e->n == 1) && (e->h == 0) && (e->data_crc == A2_VOLUME)
+            && written_ok(reply_data(nsec, i), 1, track, i))
+            good++;
+    }
+    return good;
+}
+
+/* Write Track a whole Apple II track with the host codec's gaps, then read
+ * it back with Read Track and Read Sector. @rate 0: the default, 255. */
+static void test_a2_track(const char *name, uint8_t enc, uint8_t track,
+                          unsigned int rate)
+{
+    static struct track t;
+    struct drive dr;
+    unsigned int nsec = a2_nsec(enc), five = (enc == LENC_APPLE2_53);
+    struct gw_write_track wt = { enc, 0, rate, nsec, 1, 37, 0,
+                                 five ? 11 : 6, 18, 0xff };
+    /* H is never checked: ask for head 1. */
+    struct gw_logical_req rq = { enc, 0, rate, track, 1, 0, nsec, 1, 0 };
+    unsigned int len, good, track_bytes, index_us;
+    uint32_t want_us = 200000;
+
+    a2_drive(&dr, &t, enc, rate ? rate : 255, 500 + track * 91);
+    len = make_a2_write(nsec, track);
+    CHECK(do_write(&dr, &wt, len) == ACK_OKAY, "%s: write ack", name);
+    CHECK(wres()->status == ACK_OKAY, "%s: write status %u", name,
+          wres()->status);
+    /* Index to the last epilogue, in 8-bit bytes: 37 FF; a sector of 18 +
+     * gap2 self-syncs (10 bits; 5-and-3: 9) and 364 (432) bytes. */
+    CHECK(wres()->track_bytes == (five ? (296 + 13 * 3717) / 8
+                                  : (296 + 16 * 3152) / 8),
+          "%s: track bytes %u", name, wres()->track_bytes);
+    CHECK((wres()->index_us > want_us - want_us / 100)
+          && (wres()->index_us < want_us + want_us / 100),
+          "%s: index %u us", name, wres()->index_us);
+    track_bytes = wres()->track_bytes;
+    index_us = wres()->index_us;
+
+    CHECK(do_command_enc(&dr, enc, 0, &rq) == ACK_OKAY, "%s: read ack", name);
+    CHECK(usb_out_len == 20 + nsec * (8 + 256), "%s: length %u", name,
+          usb_out_len);
+    good = a2_good(nsec, track);
+    CHECK(good == nsec, "%s: %u of %u sectors read back", name, good, nsec);
+    CHECK(reply_hdr()->encoding == enc && reply_hdr()->last_c == track,
+          "%s: encoding %u, last C %u", name, reply_hdr()->encoding,
+          reply_hdr()->last_c);
+
+    /* Read Sector from the disc, then from the cache. */
+    rq.first_sector = nsec - 1;
+    rq.nr_sectors = 1;
+    rq.flags = LFLAG_NO_CACHE;
+    CHECK(do_command_enc(&dr, enc, 1, &rq) == ACK_OKAY
+          && reply_ent(0)->status == LSEC_OK
+          && reply_hdr()->nr_cached == 0
+          && reply_ent(0)->data_crc == A2_VOLUME
+          && written_ok(reply_data(1, 0), 1, track, nsec - 1),
+          "%s: read sector (disc)", name);
+    rq.flags = 0;
+    rq.first_sector = lg_cache.ent[lg_cache.nr - 1].r;
+    CHECK(do_command_enc(&dr, enc, 1, &rq) == ACK_OKAY
+          && reply_ent(0)->status == LSEC_OK
+          && reply_hdr()->nr_cached == 1
+          && written_ok(reply_data(1, 0), 1, track, rq.first_sector),
+          "%s: read sector %u (cached)", name, rq.first_sector);
+
+    /* Another track's number: nothing found, but the track is reported. */
+    rq.cyl_id = track + 1;
+    rq.max_revs = 1;
+    CHECK(do_command_enc(&dr, enc, 1, &rq) == ACK_OKAY
+          && reply_ent(0)->status == LSEC_NOT_FOUND
+          && reply_hdr()->last_c == track, "%s: wrong track", name);
+
+    /* The other Apple encoding finds nothing on this track. */
+    rq.encoding = five ? LENC_APPLE2_62 : LENC_APPLE2_53;
+    rq.cyl_id = track;
+    rq.flags = LFLAG_NO_CACHE;
+    CHECK(do_command_enc(&dr, rq.encoding, 1, &rq) == ACK_OKAY
+          && reply_ent(0)->status == LSEC_NOT_FOUND,
+          "%s: the other encoding", name);
+    printf("  %-44s ok (%u bytes, index %u us)\n", name, track_bytes,
+           index_us);
+}
+
+static void test_a2_errors(void)
+{
+    static struct track t;
+    struct drive dr;
+    struct gw_write_track wt = { LENC_APPLE2_62, 0, 0, 16, 1, 37, 0, 6, 18,
+                                 0xff };
+    struct gw_logical_req rq = { LENC_APPLE2_53, 0, 0, 0, 0, 0, 13, 1, 0 };
+    unsigned int len;
+
+    rq.size_code = 2;
+    CHECK(lg_read_prep(&rq, 0) == ACK_BAD_SIZE_CODE, "a2: read N=2");
+    rq.size_code = 1;
+    rq.rate_kbps = 199;
+    CHECK(lg_read_prep(&rq, 0) == ACK_BAD_RATE, "a2: read 199 kbit/s");
+    rq.rate_kbps = 351;
+    CHECK(lg_read_prep(&rq, 0) == ACK_BAD_RATE, "a2: read 351 kbit/s");
+    wt.size_code = 2;
+    CHECK(lg_write_prep(&wt) == ACK_BAD_SIZE_CODE, "a2: write N=2");
+    wt.size_code = 1;
+    wt.flags = WFLAG_IAM;
+    CHECK(lg_write_prep(&wt) == ACK_NOT_SUPPORTED, "a2: write IAM");
+    wt.flags = 0;
+    wt.rate_kbps = 351;
+    CHECK(lg_write_prep(&wt) == ACK_BAD_RATE, "a2: write 351 kbit/s");
+    wt.rate_kbps = 0;
+    CHECK(floppy_state == ST_command_wait, "a2: nothing started");
+
+    /* A deleted data mark: refused after the data, and nothing written. */
+    a2_drive(&dr, &t, LENC_APPLE2_62, 255, 0);
+    len = make_a2_write(16, 3);
+    wbuf[5 * 8 + 4] = WSEC_DELETED;
+    CHECK(do_write(&dr, &wt, len) == ACK_OKAY, "a2: deleted ack");
+    CHECK(wres()->status == ACK_NOT_SUPPORTED && dr.writes == 0,
+          "a2: deleted: status %u, %u written", wres()->status, dr.writes);
+
+    /* The default rate, on any track. */
+    CHECK(lg_rate(LENC_APPLE2_62, 0, 0) == 255
+          && lg_rate(LENC_APPLE2_53, 0, 34) == 255
+          && lg_rate(LENC_APPLE2_62, 300, 0) == 300, "a2: rates");
+    printf("  %-44s ok\n", "Apple II: refused requests, rates");
+}
+
+/* Preset Write Sectors (75) then Read Sectors (74) of an Apple II track:
+ * the volume from max_revs. */
+static void test_a2_preset(const char *name, uint16_t preset, uint8_t enc,
+                           uint8_t cyl)
+{
+    static struct track t;
+    static uint8_t host[16 * 256];
+    struct drive dr;
+    unsigned int nsec = a2_nsec(enc), i, j, good;
+    struct gw_preset_req r = PRQ(preset, cyl, 0, 0, nsec, 0);
+
+    a2_drive(&dr, &t, enc, 255, 4444);
+    for (i = 0; i < nsec; i++)
+        for (j = 0; j < 256; j++)
+            host[i * 256 + j] = (uint8_t)(j * 5 + i * 11 + cyl);
+    r.max_revs = A2_VOLUME;
+    if (nsec * (2 * 256 + 8) > U_BUF_SZ) {
+        CHECK(ps_cmd(CMD_WRITE_SECTORS, &r) == ACK_BAD_LOGICAL_ARGS,
+              "%s: big write", name);
+        printf("  %-44s ok (write refused: buffer)\n", name);
+        return;
+    }
+    CHECK(do_preset(&dr, CMD_WRITE_SECTORS, &r, host, nsec * 256) == ACK_OKAY,
+          "%s: write ack", name);
+    CHECK(reply_hdr()->status == ACK_OKAY, "%s: write status %u", name,
+          reply_hdr()->status);
+    CHECK(reply_ent(0)->c == cyl && reply_ent(nsec - 1)->r == nsec - 1,
+          "%s: write reply C %u", name, reply_ent(0)->c);
+
+    r.max_revs = 0;
+    r.flags = PFLAG_NO_CACHE;
+    CHECK(do_preset(&dr, CMD_READ_SECTORS, &r, NULL, 0) == ACK_OKAY,
+          "%s: read ack", name);
+    good = a2_good(nsec, cyl);
+    CHECK(good == nsec, "%s: %u of %u read back", name, good, nsec);
+    printf("  %-44s ok (track %u)\n", name, cyl);
+}
+
+static void test_a2_preset_args(void)
+{
+    struct gw_preset_req r = PRQ(A2_PRESET_140, 0, 0, 0, 16, PFLAG_DELETED);
+
+    CHECK(ps_cmd(CMD_WRITE_SECTORS, &r) == ACK_NOT_SUPPORTED,
+          "a2 preset: deleted");
+    r = PRQ(A2_PRESET_140, 0, 0, 1, 15, 0);
+    CHECK(ps_cmd(CMD_WRITE_SECTORS, &r) == ACK_NOT_SUPPORTED,
+          "a2 preset: part of a track");
+    r = PRQ(A2_PRESET_140, 0, 0, 0, 17, 0);
+    CHECK(ps_cmd(CMD_READ_SECTORS, &r) == ACK_BAD_LOGICAL_ARGS,
+          "a2 preset: 17 sectors");
+    r = PRQ(A2_PRESET_114, 0, 0, 0, 14, 0);
+    CHECK(ps_cmd(CMD_READ_SECTORS, &r) == ACK_BAD_LOGICAL_ARGS,
+          "a2 preset: 14 sectors of 13");
+    r = PRQ(A2_PRESET_140, 35, 0, 0, 16, 0);
+    CHECK(ps_cmd(CMD_READ_SECTORS, &r) == ACK_PRESET_NO_TRACK,
+          "a2 preset: track 35");
+    r = PRQ(A2_PRESET_114, 0, 1, 0, 13, 0);
+    CHECK(ps_cmd(CMD_READ_SECTORS, &r) == ACK_PRESET_NO_TRACK,
+          "a2 preset: head 1");
+    CHECK(floppy_state == ST_command_wait, "a2 preset: nothing started");
+    printf("  %-44s ok\n", "Apple II presets: refused requests");
+}
+
 static void test_preset_info(void)
 {
     struct gw_logical_info li;
     lg_get_info(&li);
     CHECK(li.nr_presets == preset_count && preset_count >= 121,
           "pi: presets %u", li.nr_presets);
-    CHECK(li.fork_minor == 14, "pi: version");
+    CHECK(li.fork_minor == 15, "pi: version");
 }
 
 int main(void)
@@ -2053,6 +2286,18 @@ int main(void)
                     30, 0, 31, 17, 250);
     test_gcr_preset("GCR preset 1571, side 2 track 1 (75, 74)",
                     GCR_PRESET_1571, 0, 1, 36, 21, 308);
+    test_a2_track("Apple 6-and-2 Write/Read Track, track 0", LENC_APPLE2_62,
+                  0, 0);
+    test_a2_track("Apple 6-and-2, track 34, 260 kbit/s given",
+                  LENC_APPLE2_62, 34, 260);
+    test_a2_track("Apple 5-and-3 Write/Read Track, track 17", LENC_APPLE2_53,
+                  17, 0);
+    test_a2_errors();
+    test_a2_preset_args();
+    test_a2_preset("Apple preset 6-and-2, track 17 (75, 74)", A2_PRESET_140,
+                   LENC_APPLE2_62, 17);
+    test_a2_preset("Apple preset 5-and-3, track 0 (75, 74)", A2_PRESET_114,
+                   LENC_APPLE2_53, 0);
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

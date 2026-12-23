@@ -4,12 +4,14 @@
 # Build the firmware's disc-format preset table from the Greaseweazle host
 # software's disk definitions (src/greaseweazle/data/diskdefs*.cfg).
 #
-# IBM-style tracks (ibm.fm, ibm.mfm) and, from 2.14, Commodore GCR tracks
-# (c64.gcr) are taken: those are the formats logical Write Track can lay
-# down. Gap sizes are resolved here, on the PC, with the same rules as the
-# host software (codec/ibm/ibm.py, IBMTrack.from_config; for GCR the fixed
-# gaps of codec/commodore/c64_gcr.py, master_track()), so the firmware
-# stores final numbers and needs no layout arithmetic.
+# IBM-style tracks (ibm.fm, ibm.mfm), from 2.14 Commodore GCR tracks
+# (c64.gcr) and from 2.15 Apple II GCR tracks (apple2.gcr, apple2.gcr5a3)
+# are taken: those are the formats logical Write Track can lay down. Gap
+# sizes are resolved here, on the PC, with the same rules as the host
+# software (codec/ibm/ibm.py, IBMTrack.from_config; for GCR the fixed gaps
+# of codec/commodore/c64_gcr.py and codec/apple2/apple2_gcr.py,
+# master_track()), so the firmware stores final numbers and needs no layout
+# arithmetic.
 #
 # Preset numbers are stable: tools/presets/registry.txt lists "number name"
 # and is append-only. New names get the next free number; names that
@@ -119,12 +121,36 @@ def resolve_c64(td):
         iam=False, gap1=0, gap2=9, gap3=9, gap4a=10, gapbyte=0x55,
         oversized=False)
 
+def resolve_apple2(td):
+    """An apple2.gcr (6-and-2) or apple2.gcr5a3 track definition: the bit
+    cell (us) gives the rate; sectors from 0, 256 bytes, in order around the
+    track (secs only orders the image file). 5-and-3: the host codec's gaps
+    (in bytes, near its 300 one bits after the index): 37 FF bytes after
+    the index, 18 self-sync bytes before each address field, 11 between the
+    address and data fields; 4.7% of the track spare. 6-and-2: those gaps
+    leave only 0.5% spare, and a write that runs past the index fails, so
+    16 FF bytes after the index and 16 self-syncs before each address field
+    (DOS 3.3 itself shortens its gaps on a fast drive), and the codec's 6
+    between the fields: 1.5% spare."""
+    nsec = len(td.p['secs'].split(','))
+    five = td.fmt == 'apple2.gcr5a3'
+    return dict(
+        enc='A2-53' if five else 'A2-62',
+        rate=round(1000 / float(td.p['clock'])), rpm=300,
+        nsec=nsec, sz=(1,) * nsec, ids=(0,), h=None,
+        interleave=1, cskew=0, hskew=0,
+        iam=False, gap1=0, gap2=11 if five else 6,
+        gap3=18 if five else 16, gap4a=37 if five else 16,
+        gapbyte=0xff, oversized=False)
+
 def resolve(td):
     """Resolve an ibm.fm/ibm.mfm track definition as IBMTrack.from_config
-    does, or a c64.gcr one. Returns a dict of final values, or None if
-    another encoding."""
+    does, or a c64.gcr or Apple II one. Returns a dict of final values, or
+    None if another encoding."""
     if td.fmt == 'c64.gcr':
         return resolve_c64(td)
+    if td.fmt in ('apple2.gcr', 'apple2.gcr5a3'):
+        return resolve_apple2(td)
     if td.fmt not in ('ibm.fm', 'ibm.mfm'):
         return None
     mfm = td.fmt == 'ibm.mfm'
@@ -269,7 +295,7 @@ def main():
         p['crules'] = out
 
     nrules = sum(len(p['crules']) for p in presets)
-    print('disk definitions: %d; IBM FM/MFM and C64 GCR presets: %d; skipped (other '
+    print('disk definitions: %d; IBM FM/MFM, C64 and Apple II GCR presets: %d; skipped (other '
           'encodings): %d' % (len(disks), len(presets), len(skipped)))
     print('distinct track layouts: %d; track rules: %d' %
           (len(layouts), nrules))
@@ -332,6 +358,10 @@ def write_c(path, presets, layouts):
                 flags.append('PL_MFM')
             if l['enc'] == 'GCR':
                 flags.append('PL_C64_GCR')
+            if l['enc'] == 'A2-62':
+                flags.append('PL_APPLE2_62')
+            if l['enc'] == 'A2-53':
+                flags.append('PL_APPLE2_53')
             if l['iam']:
                 flags.append('PL_IAM')
             if not uni:

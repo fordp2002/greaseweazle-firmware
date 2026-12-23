@@ -25,6 +25,18 @@
  * header if no other block came between them and it comes within 80 bytes
  * (800 cells) of the header's end.
  *
+ * Apple II GCR, as DOS sees it (bytes from the latch, no syncs needed):
+ *
+ *   address field: D5 AA 96 (5-and-3: D5 AA B5), volume, track, sector,
+ *                  checksum, each in 4-and-4 code; DE AA EB
+ *   data field:    D5 AA AD, 342 (5-and-3: 410) coded bytes, checksum;
+ *                  DE AA EB
+ *
+ * The checksums are XORs, as for the 1541. The address becomes C = track,
+ * H = 0, R = sector, N = 1, and disk_id = the volume. A data field belongs
+ * to the last address if it starts within 100 bytes of the address's end.
+ * An address prologue always starts a new field, even inside another.
+ *
  * One item at a time, no hardware access: the same code runs on the
  * real-time core and in the PC tests.
  *
@@ -58,7 +70,8 @@ typedef struct
 	uint8_t n;
 	bool crc_ok;
 	uint16_t disk_id;		/* GCR: ID2 in the high byte, ID1 (BAM byte A2) in
-					 * the low, as logical mode gives it; else 0 */
+					 * the low, as logical mode gives it; Apple: the
+					 * volume; else 0 */
 } fdc_id_t;
 
 typedef struct
@@ -83,6 +96,8 @@ typedef struct
 	uint8_t state;
 	uint8_t syncs;			/* MFM: A1 marks in a row */
 	bool gcr_bad;			/* GCR: an invalid code in this block */
+	uint8_t prev;			/* Apple: the address's last coded byte */
+	uint32_t hist;			/* Apple: the last three bytes, for prologues */
 	uint8_t idbuf[6];
 	uint32_t pos;			/* bytes taken into the current field */
 	uint32_t need;			/* bytes the current field needs */
@@ -98,6 +113,11 @@ void fdc_sec_reset(fdc_sec_t *s);
 
 /* Feed one item from fdc_rd_flux(). */
 fdc_sec_event_t fdc_sec_feed(fdc_sec_t *s, uint32_t item);
+
+/* Apple II: the coded byte of each 6-bit (6-and-2) and 5-bit (5-and-3)
+ * value. */
+extern const uint8_t fdc_a2_62_code[64];
+extern const uint8_t fdc_a2_53_code[32];
 
 /* CRC-CCITT of a buffer, continuing from crc. */
 uint16_t fdc_crc16(uint16_t crc, const uint8_t *p, uint32_t len);

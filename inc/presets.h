@@ -21,6 +21,9 @@
 #define PL_FIXED_H    (1u << 4) /* ID field H = h, not the head number */
 #define PL_C64_GCR    (1u << 5) /* Commodore GCR (else FM or MFM): sectors
                                  * from 0, the track in the IDs from 1 */
+#define PL_APPLE2_62  (1u << 6) /* Apple II 6-and-2 GCR: sectors from 0, the
+                                 * track in the IDs from 0 */
+#define PL_APPLE2_53  (1u << 7) /* Apple II 5-and-3 GCR: as 6-and-2 */
 
 /* One track layout, with every gap already resolved. */
 struct preset_layout {

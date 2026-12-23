@@ -20,7 +20,10 @@
 /* Track layout parameters: as struct gw_write_track. For C64 GCR: gap4a
  * bytes after the index, gap2 between header and data blocks, gap3 after
  * each data block, all of gap_byte (normally 0x55), written as they are,
- * not GCR coded; iam and gap1 are not used. */
+ * not GCR coded; iam and gap1 are not used. For the Apple II: gap4a FF
+ * bytes after the index, gap3 self-sync bytes (FF and two zeros; 5-and-3:
+ * one) before each address field, gap2 between the address and data
+ * fields; gap_byte, iam and gap1 are not used. */
 struct se_layout {
     uint8_t nr_sectors;
     uint8_t iam;          /* write an index address mark */
@@ -30,20 +33,23 @@ struct se_layout {
 };
 
 struct sector_encoder {
-    uint8_t enc;          /* SD_FM, SD_MFM or SD_C64_GCR */
+    uint8_t enc;          /* SD_FM, SD_MFM, SD_C64_GCR or SD_APPLE2_* */
     struct se_layout l;
     const uint8_t *hdrs;  /* nr_sectors x gw_write_sector (8 bytes each);
                            * C64 GCR: c = track, r = sector, bytes 5 and 6
-                           * the disk ID in the BAM's order */
+                           * the disk ID in the BAM's order; Apple II:
+                           * c = track, r = sector, byte 5 the volume */
     const uint8_t *data;  /* nr_sectors x sec_sz */
     /* Position in the track layout. */
     uint8_t elem;
     uint8_t sec;
     uint32_t idx;
-    uint16_t crc;         /* C64 GCR: the XOR checksum */
+    uint16_t crc;         /* C64 GCR: the XOR checksum; Apple II: the
+                           * previous 6- or 5-bit value of a data field */
     /* Raw (clock/data interleaved, or GCR) bits of the current byte, MSB
      * first: 16 for FM and MFM; 10 for a GCR coded byte, 8 for a GCR sync
-     * or gap byte. */
+     * or gap byte; for the Apple II 8, or 10 (5-and-3: 9) for a self-sync
+     * byte. */
     uint16_t raw;
     uint8_t raw_bits;
     uint8_t raw_len;
@@ -52,7 +58,8 @@ struct sector_encoder {
     uint32_t cell_q16;
     uint32_t frac_q16;
     /* Raw bits produced, and the bytes on the disc (16 raw bits for FM and
-     * MFM, 8 for GCR) when the last data CRC (or checksum) was produced. */
+     * MFM, 8 for GCR) when the last data CRC (or checksum; Apple II: the
+     * data field's DE AA EB) was produced. */
     uint32_t bits;
     uint32_t track_bytes; /* 0 until the last sector is complete */
     /* MFM write precompensation (se_set_precomp), 0 = none: the pulse
@@ -69,7 +76,7 @@ struct sector_encoder {
  * the last data CRC), for checking against the track's capacity. */
 uint32_t se_track_bytes(unsigned int enc, const struct se_layout *l);
 
-/* enc: SD_FM, SD_MFM or SD_C64_GCR. cell_q16: raw bit cell (FM and MFM:
+/* enc: SD_FM, SD_MFM, SD_C64_GCR or SD_APPLE2_*. cell_q16: raw bit cell (FM and MFM:
  * half a data bit; GCR: one bit of the code) in sample ticks x 2^16. hdrs/data must stay valid while the encoder is in use. */
 void se_init(struct sector_encoder *e, unsigned int enc,
              const struct se_layout *l, const uint8_t *hdrs,

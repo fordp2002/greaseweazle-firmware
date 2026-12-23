@@ -321,10 +321,10 @@ def main():
     # about 400 ns, the cells still 16 cycles. Every possible width too.
     # Commodore GCR's rates are half its bit rate (one cell a bit): the
     # 1541's zones 4 to 1 (250, 267, 286, 308 kbit/s), and zone 1 in a
-    # 360 rpm drive (370).
+    # 360 rpm drive (370). The Apple II's 255 kbit/s gives 127500.
     t = ref.build_track(True, 1, seed=3)
-    for rate in (125000, 133500, 143000, 154000, 185000, 250000, 300000,
-                 500000, 1000000):
+    for rate in (125000, 127500, 133500, 143000, 154000, 185000, 250000,
+                 300000, 500000, 1000000):
         p = pulse_cycles(rate)
         wp = dict(progs, fdc_wr=patch_pulse(progs['fdc_wr'], p))
         pulses, gate_ok, underrun, div = run_write(wp, t.words, rate)

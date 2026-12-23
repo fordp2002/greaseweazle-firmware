@@ -42,6 +42,8 @@
 /* Encodings (LENC_*), as protocol 2. */
 #define FDC_LENC_FM				0
 #define FDC_LENC_MFM				1
+#define FDC_LENC_APPLE2_62		3	/* Apple II 6-and-2 GCR (engine 2.5) */
+#define FDC_LENC_APPLE2_53		4	/* Apple II 5-and-3 GCR (engine 2.5) */
 #define FDC_LENC_C64_GCR		6	/* Commodore 1541 GCR (engine 2.4) */
 #define FDC_LENC_LAST			8	/* highest defined */
 
@@ -125,7 +127,8 @@ struct FDC_PACKED fdc_track_sector
 {
 	uint8_t c, h, r, n;
 	uint8_t flags;
-	uint8_t disk_id[2];	/* GCR: BAM bytes A2, A3 (as logical mode's) */
+	uint8_t disk_id[2];	/* GCR: BAM bytes A2, A3 (as logical mode's); Apple: the
+						 * volume in disk_id[0] */
 	uint8_t _rsvd;
 };
 
@@ -160,7 +163,7 @@ struct FDC_PACKED fdc_info
 };
 
 #define FDC_INFO_ENGINE_OK	(1u << 1)
-#define FDC_ENGINE_VERSION	0x0204	/* 2.4: Commodore 1541 GCR */
+#define FDC_ENGINE_VERSION	0x0205	/* 2.5: Apple II GCR, 6-and-2 and 5-and-3 */
 
 /* Jobs. */
 #define FDC_OP_READ			1

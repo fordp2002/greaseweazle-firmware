@@ -5,6 +5,8 @@
 /ext
 tests/logical/test_sector_decode
 tests/logical/test_gcr
+tests/logical/test_apple
+tests/logical/host-ref/
 tests/logical/test_floppy_logical
 tests/logical/test_floppy_logical_128k
 tests/logical/test_floppy_gotek

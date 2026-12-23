@@ -123,3 +123,8 @@
 120 apricot.double
 121 commodore.1541
 122 commodore.1571
+123 apple2.nofs.140
+124 apple2.nofs.114
+125 apple2.appledos.140
+126 apple2.appledos.114
+127 apple2.prodos.140

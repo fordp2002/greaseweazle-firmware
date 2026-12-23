@@ -1,7 +1,7 @@
 /*
  * gcr_ref.c
  *
- * Logical mode's GCR codec as a reference for test_ctrl.c (gcr_ref.h).
+ * Logical mode's GCR codecs as a reference for test_ctrl.c (gcr_ref.h).
  * Built with logical mode's host shim (tests/logical/shim.h), one sample
  * tick to the cell for the encoder and 16 for the decoder, so that every
  * interval is whole cells.
@@ -16,7 +16,26 @@
 
 #define DEC_TICKS	16u
 
-uint32_t gcr_ref_encode(uint8_t *cells, uint32_t ncells, uint8_t track, int nsec, const uint8_t *data, uint8_t id_a2, uint8_t id_a3, uint8_t gap4a, uint8_t gap2, uint8_t gap3)
+static int sd_enc(int kind)
+{
+	switch (kind)
+	{
+		case GCR_REF_A2_62:
+		{
+			return SD_APPLE2_62;
+		}
+		case GCR_REF_A2_53:
+		{
+			return SD_APPLE2_53;
+		}
+		default:
+		{
+			return SD_C64_GCR;
+		}
+	}
+}
+
+uint32_t gcr_ref_encode(int kind, uint8_t *cells, uint32_t ncells, uint8_t track, int nsec, const uint8_t *data, uint8_t id_a2, uint8_t id_a3, uint8_t gap4a, uint8_t gap2, uint8_t gap3)
 {
 	static uint8_t hdrs[GCR_REF_MAX_SEC * 8];
 	struct se_layout l;
@@ -38,9 +57,9 @@ uint32_t gcr_ref_encode(uint8_t *cells, uint32_t ncells, uint8_t track, int nsec
 	l.gap4a = gap4a;
 	l.gap2 = gap2;
 	l.gap3 = gap3;
-	l.gap_byte = 0x55;
+	l.gap_byte = (kind == GCR_REF_C64) ? 0x55 : 0xff;
 	l.sec_sz = 256;
-	se_init(&e, SD_C64_GCR, &l, hdrs, data, 1u << 16);
+	se_init(&e, sd_enc(kind), &l, hdrs, data, 1u << 16);
 	memset(cells, 0, ncells);
 	while (pos < ncells)
 	{
@@ -55,7 +74,7 @@ uint32_t gcr_ref_encode(uint8_t *cells, uint32_t ncells, uint8_t track, int nsec
 	return e.track_bytes;
 }
 
-int gcr_ref_decode(const uint8_t *cells, uint32_t ncells, gcr_ref_sector_t sec[GCR_REF_MAX_SEC])
+int gcr_ref_decode(int kind, const uint8_t *cells, uint32_t ncells, gcr_ref_sector_t sec[GCR_REF_MAX_SEC])
 {
 	static uint8_t buf[260];
 	struct sector_decoder d;
@@ -64,7 +83,7 @@ int gcr_ref_decode(const uint8_t *cells, uint32_t ncells, gcr_ref_sector_t sec[G
 	int good = 0;
 
 	memset(sec, 0, sizeof(*sec) * GCR_REF_MAX_SEC);
-	sd_init(&d, SD_C64_GCR, DEC_TICKS * 16u);
+	sd_init(&d, sd_enc(kind), DEC_TICKS * 16u);
 	sd_set_buffer(&d, buf, sizeof(buf));
 	for (i = 0; i < 2 * ncells; i++)
 	{

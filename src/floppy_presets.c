@@ -19,6 +19,10 @@
  * takes the disk ID from the request's max_revs and fill bytes, which a
  * logical write doesn't use otherwise (docs/FORMAT_PRESETS.md).
  *
+ * Apple II presets (apple2.*, from 2.15; 6-and-2 and 5-and-3): the track
+ * in the IDs is the cylinder. Write Sectors takes the volume number from
+ * max_revs.
+ *
  * Format Track, Get Preset and Find Preset are deferred (6 Dec 2026) and
  * answer ACK_NOT_IMPLEMENTED. The FDC forms (logical + 8) need the FDC
  * engine and are unknown commands here.
@@ -102,6 +106,9 @@ static uint8_t ps_lookup(const struct gw_preset_req *rq, struct ps_track *t)
         t->enc = LENC_C64_GCR;
         t->id_c = rq->head * p->cyls + rq->cyl + 1;
         t->id_h = 0;
+    } else if (pl->flags & (PL_APPLE2_62 | PL_APPLE2_53)) {
+        t->enc = (pl->flags & PL_APPLE2_53) ? LENC_APPLE2_53 : LENC_APPLE2_62;
+        t->id_h = 0;
     } else {
         t->enc = (pl->flags & PL_MFM) ? LENC_MFM : LENC_FM;
     }
@@ -180,7 +187,7 @@ static uint8_t ps_write_prep(const struct gw_preset_req *prq)
     if (prq->flags & ~PS_WRITE_FLAGS)
         return ACK_NOT_SUPPORTED;
     /* GCR has no deleted data mark. */
-    if ((t.enc == LENC_C64_GCR) && (prq->flags & PFLAG_DELETED))
+    if (lg_is_gcr(t.enc) && (prq->flags & PFLAG_DELETED))
         return ACK_NOT_SUPPORTED;
     /* Logical mode writes whole tracks only (docs/FORMAT_PRESETS.md 5.3). */
     if ((prq->first != 0) || (prq->count != t.pl->nr_sectors))
@@ -252,6 +259,8 @@ static void ps_write_arrange(const uint8_t **hdrs, const uint8_t **data)
             /* The disk ID, in the BAM's order. */
             ws->disk_id[0] = psw.rq.max_revs;
             ws->disk_id[1] = psw.rq.fill;
+        } else if (pl->flags & (PL_APPLE2_62 | PL_APPLE2_53)) {
+            ws->disk_id[0] = psw.rq.max_revs; /* the volume */
         }
         memcpy(&d[pos * sec_sz], &u_buf[i * sec_sz], sec_sz);
     }

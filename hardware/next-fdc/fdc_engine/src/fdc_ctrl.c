@@ -33,6 +33,20 @@
  *                 over the old ones. Held back if too late, as for the
  *                 1770.
  *
+ * Apple II GCR, 6-and-2 and 5-and-3 (engine 2.5), done DOS's way:
+ *
+ *   read          address and data fields after their prologues
+ *                 (fdc_sector.c); each entry's data_crc is the volume.
+ *   write track   gap4a FF bytes, then for each sector: gap3 self-syncs,
+ *                 FF, address field, gap2 self-syncs, data field; ones to
+ *                 the index, as logical mode's Write Track lays them. The
+ *                 volume is each sector's disk_id[0].
+ *   write sector  after the address field, count its epilogue (DE AA EB:
+ *                 A2_GAP2_ITEMS bytes, which DOS 3.3 checks, so they are
+ *                 never written over), then write self-syncs, the data
+ *                 field and its epilogue over the old ones, as DOS's RWTS
+ *                 does. Held back if too late, as for the 1770.
+ *
  * Replies are laid out as logical mode's (fdc_job.h). Nothing here touches
  * USB or the Greaseweazle's own code.
  *
@@ -78,6 +92,20 @@
 #define GCR_GAP2_ITEMS	8u
 #define GCR_LATE_ITEMS	2u
 #define GCR_SYNC_BYTES	5u
+
+/* Apple Write Sector: bytes (latch items) to count after the address
+ * field's last byte: its epilogue DE AA EB, 24 cells. Then A2_62_SYNCS (or
+ * A2_53_SYNCS) self-syncs, one fewer than logical mode lays and as many as
+ * DOS 3.3 writes, so a reply up to one sync late still lands the new
+ * prologue no later than the old. The latest start is A2_LATE_ITEMS more,
+ * counted at 10 cells: the field then ends at most 2 bytes into gap 3, which
+ * is 14 self-syncs or more on DOS discs. */
+#define A2_GAP2_ITEMS	3u
+#define A2_LATE_ITEMS	2u
+#define A2_62_SYNCS		5u
+#define A2_53_SYNCS		10u
+#define A2_62_BYTES		343u
+#define A2_53_BYTES		411u
 
 /* Write Sector progress per sector. */
 #define WS_PENDING		0
@@ -179,6 +207,14 @@ static fdc_encoding_t encoding_of(uint8_t lenc)
 		{
 			return FDC_GCR;
 		}
+		case FDC_LENC_APPLE2_62:
+		{
+			return FDC_A2_62;
+		}
+		case FDC_LENC_APPLE2_53:
+		{
+			return FDC_A2_53;
+		}
 		default:
 		{
 			return FDC_FM;
@@ -188,13 +224,17 @@ static fdc_encoding_t encoding_of(uint8_t lenc)
 
 /* The reader's and writer's rate: half the cell rate (fdc_read.h). FM and
  * MFM give their data rate; GCR gives its bit rate, one cell a bit, so half
- * of it. With no rate, the usual one (GCR: the 1541's slowest zone; core 0
- * always gives the track's zone). */
+ * of it. With no rate, the usual one (GCR: the 1541's slowest zone, core 0
+ * always giving the track's zone; Apple: the Disk II's 255 kbit/s). */
 static uint32_t rate_of(uint8_t lenc, uint16_t kbps)
 {
 	if (lenc == FDC_LENC_C64_GCR)
 	{
 		return ((kbps != 0) ? (uint32_t)kbps : 250u) * 500u;
+	}
+	if ((lenc == FDC_LENC_APPLE2_62) || (lenc == FDC_LENC_APPLE2_53))
+	{
+		return ((kbps != 0) ? (uint32_t)kbps : 255u) * 500u;
 	}
 	if (kbps != 0)
 	{
@@ -319,6 +359,8 @@ static struct
 	uint32_t queued;		/* words put before the machine was started */
 	uint32_t acc;			/* GCR: cells not yet a whole word, newest in bit 0 */
 	uint32_t nacc;			/* ... how many */
+	bool pad_ones;			/* Apple: fill the last word with 1 cells */
+	uint32_t a2_cells;		/* Apple Write Track: cells written */
 	bool stop_at_index;	/* Write Track: an index pulse ends the write */
 	bool hit_index;
 	uint16_t crc;
@@ -335,6 +377,8 @@ static void wr_begin(uint8_t lenc, uint16_t kbps, bool stop_at_index)
 	w.queued = 0;
 	w.acc = 0;
 	w.nacc = 0;
+	w.pad_ones = FDC_IS_A2(encoding_of(lenc));
+	w.a2_cells = 0;
 	w.stop_at_index = stop_at_index;
 	w.hit_index = false;
 	w.timed = false;
@@ -428,6 +472,131 @@ static void wr_gcr_block(uint8_t id)
 	w.crc = 0;
 }
 
+/* Apple: n raw cells (a byte is 8, a self-sync 10 or 9). */
+static void wr_a2(uint32_t cells, uint32_t n)
+{
+	w.a2_cells += n;
+	wr_bits(cells, n);
+}
+
+/* Apple: a self-sync, FF and two 0 cells (5-and-3: one). */
+static void wr_a2_sync(fdc_encoding_t enc)
+{
+	if (enc == FDC_A2_53)
+	{
+		wr_a2(0x1feu, 9);
+	}
+	else
+	{
+		wr_a2(0x3fcu, 10);
+	}
+}
+
+static void wr_a2_3(uint8_t a, uint8_t b, uint8_t c)
+{
+	wr_a2(a, 8);
+	wr_a2(b, 8);
+	wr_a2(c, 8);
+}
+
+/* Apple: an address field, prologue to epilogue; each value as odd bits
+ * then even bits, the others set (4-and-4). */
+static void wr_a2_address(fdc_encoding_t enc, uint8_t volume, uint8_t track, uint8_t sector)
+{
+	uint8_t v[4];
+	int i;
+
+	v[0] = volume;
+	v[1] = track;
+	v[2] = sector;
+	v[3] = (uint8_t)(volume ^ track ^ sector);
+	wr_a2_3(0xd5, 0xaa, (enc == FDC_A2_53) ? 0xb5 : 0x96);
+	for (i = 0; i < 4; i++)
+	{
+		wr_a2((uint32_t)(v[i] >> 1) | 0xaau, 8);
+		wr_a2((uint32_t)v[i] | 0xaau, 8);
+	}
+	wr_a2_3(0xde, 0xaa, 0xeb);
+}
+
+/* 6-and-2: the value of coded byte i of a sector (0-341). Bytes 0-85 hold
+ * the low two bits, swapped, of three sector bytes; 86-341 the top six. */
+static unsigned int a2_62_value(const uint8_t *d, unsigned int i)
+{
+	unsigned int v;
+	unsigned int t;
+
+	if (i >= 86)
+	{
+		return d[i - 86] >> 2;
+	}
+	t = d[i];
+	v = ((t & 1u) << 1) | ((t & 2u) >> 1);
+	t = d[i + 86];
+	v |= ((t & 1u) << 3) | ((t & 2u) << 1);
+	if (i + 172 < 256)
+	{
+		t = d[i + 172];
+		v |= ((t & 1u) << 5) | ((t & 2u) << 3);
+	}
+	return v;
+}
+
+/* 5-and-3: the value of coded byte i of a sector (0-409): byte 255's low 3
+ * bits; three clumps of 51 with the low 3 bits of five interleaved batches
+ * of bytes; the top 5 bits of each batch, last byte first; byte 255's top
+ * 5 bits. */
+static unsigned int a2_53_value(const uint8_t *d, unsigned int i)
+{
+	unsigned int c;
+	unsigned int j;
+
+	if (i == 0)
+	{
+		return d[255] & 7u;
+	}
+	if (i <= 153)
+	{
+		c = 2 - (i - 1) / 51;
+		j = (i - 1) % 51;
+		return ((d[5 * j + c] & 7u) << 2) | (((d[5 * j + 3] >> (2 - c)) & 1u) << 1) | ((d[5 * j + 4] >> (2 - c)) & 1u);
+	}
+	if (i <= 408)
+	{
+		c = (i - 154) / 51;
+		j = 50 - (i - 154) % 51;
+		return d[5 * j + c] >> 3;
+	}
+	return d[255] >> 3;
+}
+
+/* Apple: a data field, prologue to epilogue. Each coded byte is the code
+ * of its value XORed with the one before; the checksum is the code of the
+ * last value. Returns false if it was too late to begin (w.late). */
+static bool wr_a2_data(fdc_encoding_t enc, const uint8_t *d)
+{
+	bool five = (enc == FDC_A2_53);
+	unsigned int n = five ? A2_53_BYTES - 1 : A2_62_BYTES - 1;
+	unsigned int prev = 0;
+	unsigned int i;
+
+	wr_a2_3(0xd5, 0xaa, 0xad);
+	if (w.late)
+	{
+		return false;
+	}
+	for (i = 0; i < n; i++)
+	{
+		unsigned int v = five ? a2_53_value(d, i) : a2_62_value(d, i);
+
+		wr_a2(five ? fdc_a2_53_code[v ^ prev] : fdc_a2_62_code[v ^ prev], 8);
+		prev = v;
+	}
+	wr_a2(five ? fdc_a2_53_code[prev] : fdc_a2_62_code[prev], 8);
+	wr_a2_3(0xde, 0xaa, 0xeb);
+	return true;
+}
+
 static void wr_byte(uint8_t b)
 {
 	w.crc = fdc_crc16(w.crc, &b, 1);
@@ -483,8 +652,9 @@ static bool wr_end(void)
 	}
 	if (w.nacc != 0)
 	{
-		/* GCR: fill the last word with gap cells (01). */
-		wr_bits(0x5555u >> w.nacc, 16 - w.nacc);
+		/* GCR: fill the last word with gap cells (01); Apple with 1s,
+		 * as its gaps are. */
+		wr_bits((w.pad_ones ? 0xffffu : 0x5555u) >> w.nacc, 16 - w.nacc);
 	}
 	if (!w.started)
 	{
@@ -604,8 +774,9 @@ static void job_read(void)
 						e[k].attempts++;
 					}
 					set_id(&e[k], &sec.id);
-					/* GCR has no CRC: the disk ID, as logical mode gives. */
-					e[k].data_crc = (enc == FDC_GCR) ? sec.id.disk_id : (uint16_t)((hist[0] << 8) | hist[1]);
+					/* GCR has no CRC: the disk ID (Apple: the volume), as
+					 * logical mode gives. */
+					e[k].data_crc = FDC_IS_GCR(enc) ? sec.id.disk_id : (uint16_t)((hist[0] << 8) | hist[1]);
 					memcpy(data + (uint32_t)k * size, sec.data, size);
 					if (sec.data_crc_ok)
 					{
@@ -644,7 +815,7 @@ static void job_write_track(void)
 	memset(&res, 0, sizeof(res));
 	res.status = FDC_ACK_OKAY;
 	res.nr_sectors = t->nr_sectors;
-	if (enc == FDC_GCR)
+	if (FDC_IS_GCR(enc))
 	{
 		/* No index mark, no deleted data, and 256-byte sectors only. */
 		bool bad = (t->flags & FDC_WFLAG_IAM) || (t->size_code != 1);
@@ -674,6 +845,47 @@ static void job_write_track(void)
 	fdc_plat_write_pins(true);
 	wr_begin(t->encoding, t->rate_kbps, true);
 #define PUT(fn, b) do { fn(b); bytes++; if (w.hit_index || fdc_job.abort) goto too_long; } while (0)
+	if (FDC_IS_A2(enc))
+	{
+		/* Bytes on the disc as logical mode counts them: cells / 8. */
+		for (i = 0; i < t->gap4a; i++)
+		{
+			wr_a2(0xff, 8);
+			if (w.hit_index || fdc_job.abort)
+			{
+				goto a2_too_long;
+			}
+		}
+		for (s = 0; s < t->nr_sectors; s++)
+		{
+			const struct fdc_track_sector *h = &hdr[s];
+
+			for (i = 0; i < t->gap3; i++)
+			{
+				wr_a2_sync(enc);
+			}
+			wr_a2(0xff, 8);
+			wr_a2_address(enc, h->disk_id[0], h->c, h->r);
+			for (i = 0; i < t->gap2; i++)
+			{
+				wr_a2_sync(enc);
+			}
+			(void)wr_a2_data(enc, data + (uint32_t)s * 256u);
+			if (w.hit_index || fdc_job.abort)
+			{
+				goto a2_too_long;
+			}
+			res.track_bytes = (uint16_t)(w.a2_cells / 8u);
+		}
+		while (!w.hit_index && !fdc_job.abort)
+		{
+			wr_a2(0xff, 8);
+		}
+		goto stop;
+a2_too_long:
+		bytes = w.a2_cells / 8u;
+		goto too_long;
+	}
 	if (enc == FDC_GCR)
 	{
 		/* Bytes on the disc, 8 cells each, as logical mode counts them:
@@ -839,6 +1051,25 @@ static int write_one(int k, uint32_t deadline_us)
 	wr_begin(q->encoding, q->rate_kbps, false);
 	w.timed = true;
 	w.deadline_us = deadline_us;
+	if (FDC_IS_A2(enc))
+	{
+		/* Self-syncs, then the data field to its epilogue. */
+		for (i = 0; i < ((enc == FDC_A2_53) ? A2_53_SYNCS : A2_62_SYNCS); i++)
+		{
+			wr_a2_sync(enc);
+		}
+		if (w.late || !wr_a2_data(enc, p))
+		{
+			fdc_job.late_writes++;
+			return WRITE_LATE;
+		}
+		ok = wr_end();
+		if (ent[k].attempts < 255)
+		{
+			ent[k].attempts++;
+		}
+		return ok ? WRITE_OK : WRITE_UNDERRUN;
+	}
 	if (enc == FDC_GCR)
 	{
 		/* Sync, data block, its checksum and 0F 0F: 2640 cells, whole
@@ -891,9 +1122,9 @@ static void job_write_sector(void)
 	uint32_t size = 128u << q->size_code;
 	/* Bytes to count after the ID before writing, the latest start in
 	 * bytes after that, and the cells in a byte. */
-	uint32_t gap2 = (enc == FDC_GCR) ? GCR_GAP2_ITEMS : ((enc == FDC_MFM) ? 22 : 11);
-	uint32_t late = (enc == FDC_GCR) ? GCR_LATE_ITEMS : LATE_BYTES;
-	uint32_t byte_cells = (enc == FDC_GCR) ? 10 : 16;
+	uint32_t gap2 = (enc == FDC_GCR) ? GCR_GAP2_ITEMS : (FDC_IS_A2(enc) ? A2_GAP2_ITEMS : ((enc == FDC_MFM) ? 22 : 11));
+	uint32_t late = (enc == FDC_GCR) ? GCR_LATE_ITEMS : (FDC_IS_A2(enc) ? A2_LATE_ITEMS : LATE_BYTES);
+	uint32_t byte_cells = FDC_IS_GCR(enc) ? 10 : 16;
 	bool verify = (q->flags & FDC_WFLAG_VERIFY) != 0;
 	struct fdc_result res;
 	uint32_t t0 = fdc_plat_time_us();
@@ -1030,7 +1261,7 @@ static void job_write_sector(void)
 					else if (wstate[k] == WS_PENDING)
 					{
 						set_id(&ent[k], &sec.id);
-						if (enc == FDC_GCR)
+						if (FDC_IS_GCR(enc))
 						{
 							ent[k].data_crc = sec.id.disk_id;
 						}
