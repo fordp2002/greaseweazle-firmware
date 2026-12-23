@@ -3,6 +3,10 @@
 # Host-side unit tests for logical mode:
 #   test_sector_decode  : the portable FM/MFM decoder (src/sector_decode.c)
 #   test_sector_encode  : the Write Track encoder (src/sector_encode.c)
+#   test_gcr            : Commodore 1541 GCR in the encoder and decoder;
+#                         with gcr_crosscheck.py (run by "make test" when
+#                         the Greaseweazle host software is installed with
+#                         pipx), against Keir's host codec
 #   test_floppy_logical : Read Track / Read Sector / Write Track command logic
 #                         (src/floppy_logical.c) against a simulated drive,
 #                         DMA ring and USB endpoint (8 KB buffer, as F1)
@@ -32,11 +36,14 @@ CFLAGS := -O2 -g -std=gnu99 $(WARN) -iquote $(ROOT)/inc -include shim.h
 DECODER := $(ROOT)/src/sector_decode.c $(ROOT)/src/crc.c
 ENCODER := $(ROOT)/src/sector_encode.c
 PRESETS := $(ROOT)/src/presets_table.c
+# The Greaseweazle host software's Python (pipx install greaseweazle), for
+# the cross-check with its codecs.
+GW_PY ?= $(HOME)/.local/share/pipx/venvs/greaseweazle/bin/python
 HDRS := shim.h test_track.h $(ROOT)/inc/sector_decode.h \
 	$(ROOT)/inc/sector_encode.h \
 	$(ROOT)/inc/cdc_acm_protocol.h Makefile
 
-all: test_sector_decode test_sector_encode test_floppy_logical \
+all: test_sector_decode test_sector_encode test_gcr test_floppy_logical \
 	test_floppy_logical_128k test_floppy_gotek test_floppy_gotek_rp2350 \
 	test_floppy_probe test_floppy_probe_settle \
 	test_floppy_probe_settle_rp2350
@@ -46,6 +53,9 @@ test_sector_decode: test_sector_decode.c $(DECODER) $(HDRS)
 
 test_sector_encode: test_sector_encode.c $(DECODER) $(ENCODER) $(HDRS)
 	$(CC) $(CFLAGS) -o $@ test_sector_encode.c $(DECODER) $(ENCODER)
+
+test_gcr: test_gcr.c $(DECODER) $(ENCODER) $(HDRS)
+	$(CC) $(CFLAGS) -o $@ test_gcr.c $(DECODER) $(ENCODER) -lm
 
 test_floppy_logical: test_floppy_logical.c $(ROOT)/src/floppy_logical.c \
 		$(ROOT)/src/floppy_disc.c \
@@ -82,6 +92,9 @@ test_floppy_gotek_rp2350: test_floppy_gotek.c $(ROOT)/src/floppy_gotek.c \
 test: all
 	./test_sector_decode
 	./test_sector_encode
+	./test_gcr
+	@if [ -x $(GW_PY) ]; then $(GW_PY) gcr_crosscheck.py; \
+	else echo "gcr_crosscheck.py: skipped (no $(GW_PY))"; fi
 	./test_floppy_logical
 	./test_floppy_logical_128k
 	./test_floppy_gotek
@@ -91,7 +104,7 @@ test: all
 	./test_floppy_probe_settle_rp2350
 
 clean:
-	rm -f test_sector_decode test_sector_encode test_floppy_logical \
+	rm -f test_sector_decode test_sector_encode test_gcr test_floppy_logical \
 		test_floppy_logical_128k test_floppy_gotek \
 		test_floppy_gotek_rp2350 test_floppy_probe \
 		test_floppy_probe_settle test_floppy_probe_settle_rp2350

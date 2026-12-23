@@ -395,7 +395,8 @@ struct packed gw_logical_info {
 #define LENC_APPLE2_62  3 /* Apple II GCR 6-and-2 (DOS 3.3, ProDOS) */
 #define LENC_APPLE2_53  4 /* Apple II GCR 5-and-3 (DOS 3.1, 3.2) */
 #define LENC_MAC_GCR    5 /* Apple 400K/800K GCR (Macintosh, IIgs) */
-#define LENC_C64_GCR    6 /* Commodore 4-to-5 GCR (1541, 1571, 2031) */
+#define LENC_C64_GCR    6 /* Commodore 4-to-5 GCR (1541, 1571, 2031); built
+                           * from 2.14: see docs/LOGICAL_MODE.md */
 #define LENC_M2FM       7 /* Intel / HP M2FM */
 #define LENC_VICTOR_GCR 8 /* Victor 9000 / Sirius 1 GCR */
 #define LENC_MAX        8 /* higher values: ACK_BAD_LOGICAL_ARGS */
@@ -405,9 +406,12 @@ struct packed gw_logical_req {
     uint8_t encoding;     /* LENC_* */
     uint8_t flags;        /* LFLAG_* */
     uint16_t rate_kbps;   /* data rate (kbit/s); 0: the encoding's default
-                           * (FM 125, MFM 250) */
-    uint8_t cyl_id;       /* expected C in ID fields (logical track) */
-    uint8_t head_id;      /* expected H in ID fields (0 for Acorn DFS) */
+                           * (FM 125, MFM 250, C64 GCR the 1541's zone for
+                           * cyl_id) */
+    uint8_t cyl_id;       /* expected C in ID fields (logical track; C64
+                           * GCR: the track number, from 1) */
+    uint8_t head_id;      /* expected H in ID fields (0 for Acorn DFS; not
+                           * checked for C64 GCR) */
     uint8_t first_sector; /* first R wanted (sector read: the R wanted) */
     uint8_t nr_sectors;   /* sectors wanted (sector read: must be 1) */
     uint8_t size_code;    /* N: 128 << N bytes per sector */
@@ -534,7 +538,9 @@ struct packed gw_logical_sector {
     uint8_t c, h, r, n;   /* ID field as read (r always set) */
     uint8_t attempts;     /* data fields decoded for this sector by this
                            * command (0 if served from the cache) */
-    uint16_t data_crc;    /* data CRC as recorded on disc */
+    uint16_t data_crc;    /* data CRC as recorded on disc. LENC_C64_GCR:
+                           * the header's disk ID instead, its two bytes
+                           * (little-endian) in the BAM's order */
 };                        /* 8 bytes */
 #define LSEC_OK         0
 #define LSEC_NOT_FOUND  1 /* no matching ID field seen */
@@ -554,8 +560,12 @@ struct packed gw_preset_req {
                            * first sector, whatever its ID */
     uint8_t count;        /* sectors, 1 .. sectors per track - first */
     uint8_t flags;        /* PFLAG_* */
-    uint8_t max_revs;     /* 0 -> 3, max 10 */
-    uint8_t fill;         /* Format Track with PFLAG_FILL */
+    uint8_t max_revs;     /* 0 -> 3, max 10. Logical Write Sectors of a
+                           * C64 GCR preset: the disk ID's first byte (BAM
+                           * byte A2) */
+    uint8_t fill;         /* Format Track with PFLAG_FILL. Logical Write
+                           * Sectors of a C64 GCR preset: the disk ID's
+                           * second byte (BAM byte A3) */
 };                        /* 9 bytes */
 #define PFLAG_ANY_CYL  (1u<<0) /* reads: do not check C */
 #define PFLAG_ANY_HEAD (1u<<1) /* reads: do not check H */
@@ -593,7 +603,9 @@ struct packed gw_write_track {
 struct packed gw_write_sector {
     uint8_t c, h, r, n;   /* ID field to write */
     uint8_t flags;        /* WSEC_* */
-    uint8_t _rsvd[3];
+    uint8_t disk_id[2];   /* LENC_C64_GCR: the disk ID, in the BAM's order
+                           * (track 18 sector 0, bytes A2 and A3); else 0 */
+    uint8_t _rsvd;
 };                        /* 8 bytes */
 #define WSEC_DELETED   (1u<<0) /* deleted data mark (0xF8) */
 /* Reply to CMD_WRITE_TRACK, sent once the track has been written. */

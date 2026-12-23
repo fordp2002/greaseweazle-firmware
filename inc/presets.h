@@ -19,6 +19,8 @@
 #define PL_SIZE_LIST  (1u << 2) /* size = offset into preset_sizes[] */
 #define PL_ID_LIST    (1u << 3) /* id = offset into preset_ids[] */
 #define PL_FIXED_H    (1u << 4) /* ID field H = h, not the head number */
+#define PL_C64_GCR    (1u << 5) /* Commodore GCR (else FM or MFM): sectors
+                                 * from 0, the track in the IDs from 1 */
 
 /* One track layout, with every gap already resolved. */
 struct preset_layout {

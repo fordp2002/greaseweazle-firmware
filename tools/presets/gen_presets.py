@@ -4,11 +4,12 @@
 # Build the firmware's disc-format preset table from the Greaseweazle host
 # software's disk definitions (src/greaseweazle/data/diskdefs*.cfg).
 #
-# Only IBM-style tracks (ibm.fm, ibm.mfm) are taken: those are the formats
-# logical Write Track can lay down. Gap sizes are resolved here, on the PC,
-# with the same rules as the host software (codec/ibm/ibm.py,
-# IBMTrack.from_config), so the firmware stores final numbers and needs no
-# layout arithmetic.
+# IBM-style tracks (ibm.fm, ibm.mfm) and, from 2.14, Commodore GCR tracks
+# (c64.gcr) are taken: those are the formats logical Write Track can lay
+# down. Gap sizes are resolved here, on the PC, with the same rules as the
+# host software (codec/ibm/ibm.py, IBMTrack.from_config; for GCR the fixed
+# gaps of codec/commodore/c64_gcr.py, master_track()), so the firmware
+# stores final numbers and needs no layout arithmetic.
 #
 # Preset numbers are stable: tools/presets/registry.txt lists "number name"
 # and is append-only. New names get the next free number; names that
@@ -106,9 +107,24 @@ def size_codes(bps):
 def num(v):
     return int(v, 0)
 
+def resolve_c64(td):
+    """A c64.gcr track definition: the bit cell (us) gives the rate, to the
+    nearest kbit/s; sectors from 0, 256 bytes; the host codec's gaps (10
+    bytes after the index, 9 after each block, of 0x55)."""
+    nsec = int(td.p['secs'])
+    return dict(
+        enc='GCR', rate=round(1000 / float(td.p['clock'])), rpm=300,
+        nsec=nsec, sz=(1,) * nsec, ids=(0,), h=None,
+        interleave=1, cskew=0, hskew=0,
+        iam=False, gap1=0, gap2=9, gap3=9, gap4a=10, gapbyte=0x55,
+        oversized=False)
+
 def resolve(td):
     """Resolve an ibm.fm/ibm.mfm track definition as IBMTrack.from_config
-    does. Returns a dict of final values, or None if not IBM FM/MFM."""
+    does, or a c64.gcr one. Returns a dict of final values, or None if
+    another encoding."""
+    if td.fmt == 'c64.gcr':
+        return resolve_c64(td)
     if td.fmt not in ('ibm.fm', 'ibm.mfm'):
         return None
     mfm = td.fmt == 'ibm.mfm'
@@ -253,7 +269,7 @@ def main():
         p['crules'] = out
 
     nrules = sum(len(p['crules']) for p in presets)
-    print('disk definitions: %d; IBM FM/MFM presets: %d; skipped (other '
+    print('disk definitions: %d; IBM FM/MFM and C64 GCR presets: %d; skipped (other '
           'encodings): %d' % (len(disks), len(presets), len(skipped)))
     print('distinct track layouts: %d; track rules: %d' %
           (len(layouts), nrules))
@@ -314,6 +330,8 @@ def write_c(path, presets, layouts):
             flags = []
             if l['enc'] == 'MFM':
                 flags.append('PL_MFM')
+            if l['enc'] == 'GCR':
+                flags.append('PL_C64_GCR')
             if l['iam']:
                 flags.append('PL_IAM')
             if not uni:

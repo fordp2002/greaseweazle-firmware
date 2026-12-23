@@ -1,9 +1,10 @@
 /*
  * sector_encode.h
  *
- * Portable IBM-style track encoder: turns a list of sectors into the flux
- * intervals of a whole formatted track, FM (IBM 3740 style) or MFM (IBM
- * System/34 style). Used by the logical-mode Write Track command. No
+ * Portable track encoder: turns a list of sectors into the flux intervals
+ * of a whole formatted track, FM (IBM 3740 style), MFM (IBM System/34
+ * style) or Commodore 1541 GCR. Used by the logical-mode Write Track
+ * command. No
  * hardware dependencies: also built and unit-tested on the host
  * (tests/logical), where its output is decoded again by sector_decode.c.
  *
@@ -16,7 +17,10 @@
 /* Sector header flags (byte 4 of each 8-byte header): as WSEC_*. */
 #define SE_FLAG_DELETED  (1u<<0) /* deleted data mark (0xF8) */
 
-/* Track layout parameters: as struct gw_write_track. */
+/* Track layout parameters: as struct gw_write_track. For C64 GCR: gap4a
+ * bytes after the index, gap2 between header and data blocks, gap3 after
+ * each data block, all of gap_byte (normally 0x55), written as they are,
+ * not GCR coded; iam and gap1 are not used. */
 struct se_layout {
     uint8_t nr_sectors;
     uint8_t iam;          /* write an index address mark */
@@ -26,24 +30,30 @@ struct se_layout {
 };
 
 struct sector_encoder {
-    uint8_t enc;          /* SD_FM or SD_MFM */
+    uint8_t enc;          /* SD_FM, SD_MFM or SD_C64_GCR */
     struct se_layout l;
-    const uint8_t *hdrs;  /* nr_sectors x gw_write_sector (8 bytes each) */
+    const uint8_t *hdrs;  /* nr_sectors x gw_write_sector (8 bytes each);
+                           * C64 GCR: c = track, r = sector, bytes 5 and 6
+                           * the disk ID in the BAM's order */
     const uint8_t *data;  /* nr_sectors x sec_sz */
     /* Position in the track layout. */
     uint8_t elem;
     uint8_t sec;
     uint32_t idx;
-    uint16_t crc;
-    /* Raw (clock/data interleaved) bits of the current byte, MSB first. */
+    uint16_t crc;         /* C64 GCR: the XOR checksum */
+    /* Raw (clock/data interleaved, or GCR) bits of the current byte, MSB
+     * first: 16 for FM and MFM; 10 for a GCR coded byte, 8 for a GCR sync
+     * or gap byte. */
     uint16_t raw;
     uint8_t raw_bits;
+    uint8_t raw_len;
     uint8_t prev_data;    /* MFM: last data bit written */
     /* Timing: raw cell in sample ticks x 2^16, and the fraction carried. */
     uint32_t cell_q16;
     uint32_t frac_q16;
-    /* Bytes produced, and how many when the last data CRC was produced. */
-    uint32_t bytes;
+    /* Raw bits produced, and the bytes on the disc (16 raw bits for FM and
+     * MFM, 8 for GCR) when the last data CRC (or checksum) was produced. */
+    uint32_t bits;
     uint32_t track_bytes; /* 0 until the last sector is complete */
     /* MFM write precompensation (se_set_precomp), 0 = none: the pulse
      * shift in 1/4096 ticks; the next interval's cells, read one interval
@@ -59,8 +69,8 @@ struct sector_encoder {
  * the last data CRC), for checking against the track's capacity. */
 uint32_t se_track_bytes(unsigned int enc, const struct se_layout *l);
 
-/* enc: SD_FM or SD_MFM. cell_q16: raw bit cell (half a data bit) in sample
- * ticks x 2^16. hdrs/data must stay valid while the encoder is in use. */
+/* enc: SD_FM, SD_MFM or SD_C64_GCR. cell_q16: raw bit cell (FM and MFM:
+ * half a data bit; GCR: one bit of the code) in sample ticks x 2^16. hdrs/data must stay valid while the encoder is in use. */
 void se_init(struct sector_encoder *e, unsigned int enc,
              const struct se_layout *l, const uint8_t *hdrs,
              const uint8_t *data, uint32_t cell_q16);

@@ -2,9 +2,14 @@
  * fdc_read.h
  *
  * Lowest level of the near-real-time disc read engine (the part of a
- * WD1770 behind its RAW READ pin):
+ * WD1770 behind its RAW READ pin, and of its GCR peer, the 1541's read
+ * electronics):
  *
  *   flux intervals -> digital PLL -> bit cells -> address marks and bytes
+ *
+ * Commodore GCR (FDC_GCR) has one cell per bit of the code. A sync is 10
+ * or more 1 cells; the first 0 after it starts a block, and from there
+ * every 10 cells (two 5-bit codes) are one byte.
  *
  * Each call takes one flux interval and returns at once with any bytes it
  * completed, so a byte reaches the layer above within one flux interval of
@@ -27,7 +32,8 @@
 typedef enum
 {
 	FDC_FM = 0,
-	FDC_MFM = 1
+	FDC_MFM = 1,
+	FDC_GCR = 2		/* Commodore 1541 4-to-5 GCR (engine 2.4) */
 } fdc_encoding_t;
 
 /*
@@ -40,6 +46,14 @@ typedef enum
 #define FDC_ITEM_DATA(i)	((uint8_t)(i))
 #define FDC_ITEM_CLOCK(i)	((uint8_t)((i) >> 8))
 #define FDC_ITEM_MARK		0x10000u
+
+/*
+ * GCR: a mark item (with data 0) is the end of a sync. Other items are one
+ * decoded byte, with FDC_ITEM_BAD_GCR if either 5-bit code was invalid;
+ * bits 8-15 hold nothing. Bytes come from the end of a sync until the next
+ * sync, gaps included, so a layer above can count its way through a gap.
+ */
+#define FDC_ITEM_BAD_GCR	0x20000u
 
 /* Most items one call to fdc_rd_flux() can return. */
 #define FDC_RD_MAX_ITEMS	8
@@ -63,7 +77,7 @@ typedef struct
 	uint32_t dropout;		/* longer intervals (raw ticks) lose lock */
 	uint16_t period_adj;	/* Q8 */
 	uint16_t phase_adj;	/* Q8 */
-	uint8_t max_zeros;	/* longest legal run of 0 cells: FM 1, MFM 3 */
+	uint8_t max_zeros;	/* longest legal run of 0 cells: FM 1, MFM 3, GCR 2 */
 
 	/* Cell shift register and byte framing. */
 	uint8_t encoding;
@@ -72,6 +86,7 @@ typedef struct
 	uint32_t sr;			/* last 32 cells, newest in bit 0 */
 	uint16_t mark[6];		/* raw 16-cell words that are address marks */
 	uint8_t nr_marks;
+	uint8_t ones;			/* GCR: 1 cells in a row (10 or more: a sync) */
 
 	/* Statistics. */
 	uint32_t cells;
@@ -82,7 +97,10 @@ typedef struct
 /*
  * Set up for one encoding and data rate. tick_hz is the flux sample clock
  * (50 MHz on the RP2350 at 150 MHz); data_rate is in bit/s (FM 125000,
- * MFM 250000 for double density at 300 rpm).
+ * MFM 250000 for double density at 300 rpm). It is half the cell rate,
+ * as FM and MFM have two cells for each data bit: so for GCR, whose cells
+ * are its bits, it is half the GCR bit rate (154000 for the 1541's 308
+ * kbit/s zone).
  */
 void fdc_rd_init(fdc_rd_t *rd, fdc_encoding_t enc, uint32_t tick_hz, uint32_t data_rate);
 

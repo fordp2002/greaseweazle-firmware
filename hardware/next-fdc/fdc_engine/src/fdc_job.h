@@ -36,11 +36,13 @@
 #define FDC_ACK_NOT_IMPLEMENTED	16
 #define FDC_ACK_BAD_RATE		17
 #define FDC_ACK_TRACK_TOO_LONG	18
+#define FDC_ACK_NOT_SUPPORTED	25
 #define FDC_ACK_DISC_CHANGED	27
 
 /* Encodings (LENC_*), as protocol 2. */
 #define FDC_LENC_FM				0
 #define FDC_LENC_MFM				1
+#define FDC_LENC_C64_GCR		6	/* Commodore 1541 GCR (engine 2.4) */
 #define FDC_LENC_LAST			8	/* highest defined */
 
 /* Request flags. */
@@ -123,7 +125,8 @@ struct FDC_PACKED fdc_track_sector
 {
 	uint8_t c, h, r, n;
 	uint8_t flags;
-	uint8_t _rsvd[3];
+	uint8_t disk_id[2];	/* GCR: BAM bytes A2, A3 (as logical mode's) */
+	uint8_t _rsvd;
 };
 
 struct FDC_PACKED fdc_track_result
@@ -157,7 +160,7 @@ struct FDC_PACKED fdc_info
 };
 
 #define FDC_INFO_ENGINE_OK	(1u << 1)
-#define FDC_ENGINE_VERSION	0x0203	/* 2.3: stops when the disc is taken out */
+#define FDC_ENGINE_VERSION	0x0204	/* 2.4: Commodore 1541 GCR */
 
 /* Jobs. */
 #define FDC_OP_READ			1

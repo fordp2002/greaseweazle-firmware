@@ -17,9 +17,10 @@
  * into flux intervals, which are fed to the write timer through the DMA
  * ring exactly as CMD_WRITE_FLUX does.
  *
- * Encodings that are defined by the protocol but not implemented here
- * are answered with ACK_NOT_IMPLEMENTED. Write Sector is not implemented
- * for any encoding.
+ * The encodings built are FM, MFM and, from 2.14, Commodore 1541 GCR
+ * (LENC_C64_GCR: docs/LOGICAL_MODE.md, "Commodore GCR"). Encodings that
+ * are defined by the protocol but not implemented here are answered with
+ * ACK_NOT_IMPLEMENTED. Write Sector is not implemented for any encoding.
  *
  * Included by floppy.c (like the mcu/ floppy files) so that it shares the
  * read and write paths' static state.
@@ -35,7 +36,7 @@
  * (FW_MAJOR.FW_MINOR in the Makefile), and the upstream version it is
  * based on. */
 #define LOGICAL_FORK_MAJOR  2
-#define LOGICAL_FORK_MINOR  13
+#define LOGICAL_FORK_MINOR  14
 #define LOGICAL_UPSTREAM_MAJOR 1
 #define LOGICAL_UPSTREAM_MINOR 8
 #if defined(FW_MAJOR) && (FW_MAJOR != LOGICAL_FORK_MAJOR || FW_MINOR != LOGICAL_FORK_MINOR)
@@ -46,8 +47,10 @@
 #endif
 
 /* Encodings implemented by this build. */
-#define LG_READ_ENCODINGS   ((1u << LENC_FM) | (1u << LENC_MFM))
-#define LG_WRITE_ENCODINGS  ((1u << LENC_FM) | (1u << LENC_MFM))
+#define LG_READ_ENCODINGS   ((1u << LENC_FM) | (1u << LENC_MFM) \
+                             | (1u << LENC_C64_GCR))
+#define LG_WRITE_ENCODINGS  ((1u << LENC_FM) | (1u << LENC_MFM) \
+                             | (1u << LENC_C64_GCR))
 
 #define LG_MAX_SECTORS      32
 #define LG_DEFAULT_REVS     3
@@ -65,12 +68,16 @@
 #define LG_CACHE_LIFETIME   time_ms(2000)
 
 /* Data rates (kbit/s): default, and the range implemented. MFM goes up
- * to 500 for high density (PC 1.2M and 1.44M) from 2.02. */
+ * to 500 for high density (PC 1.2M and 1.44M) from 2.02. C64 GCR's rate
+ * is the code's bit rate; its default (0 here) is the 1541's speed zone
+ * for the track (lg_gcr_zone_rate()), and the range takes a 360 rpm drive
+ * (x1.2) at the fastest zone. */
 static const struct lg_rate {
     uint16_t def, min, max;
 } lg_rates[] = {
     [LENC_FM]  = { 125, 100, 300 },
     [LENC_MFM] = { 250, 200, 500 },
+    [LENC_C64_GCR] = { 0, 200, 400 },
 };
 
 static struct {
@@ -117,6 +124,7 @@ static struct {
     bool_t done_seen;
     time_t write_start;
     bool_t preset;        /* preset Write Sectors (floppy_presets.c) */
+    bool_t rate_default;  /* the host gave rate 0 */
 } lw;
 
 static struct sector_decoder lg_dec;
@@ -139,31 +147,60 @@ static uint8_t lg_check_encoding(uint8_t enc, uint32_t implemented)
     return ACK_OKAY;
 }
 
-/* Resolve the data rate (0 = default). Returns 0 if out of range. */
-static unsigned int lg_rate(uint8_t enc, uint16_t rate_kbps)
+/* The 1541's speed zones, by the track number in the IDs (from 1), at
+ * 300 rpm: a 3.25, 3.50, 3.75 or 4.00 us bit cell, to the nearest kbit/s.
+ * The 1571's second side numbers its tracks from 36: give its rates. */
+static unsigned int lg_gcr_zone_rate(uint8_t track)
+{
+    if (track <= 17)
+        return 308;
+    if (track <= 24)
+        return 286;
+    if (track <= 30)
+        return 267;
+    return 250;
+}
+
+/* Resolve the data rate (0 = default; @track: C in the IDs, for C64 GCR's
+ * zones). Returns 0 if out of range. */
+static unsigned int lg_rate(uint8_t enc, uint16_t rate_kbps, uint8_t track)
 {
     const struct lg_rate *r = &lg_rates[enc];
     if (rate_kbps == 0)
-        return r->def;
+        return (enc == LENC_C64_GCR) ? lg_gcr_zone_rate(track) : r->def;
     if ((rate_kbps < r->min) || (rate_kbps > r->max))
         return 0;
     return rate_kbps;
 }
 
-/* A raw cell is half a data bit: 500000 / rate_kbps nanoseconds. */
-static uint32_t lg_cell_q4(unsigned int rate_kbps)
+/* The decoder's and encoder's raw cell: for FM and MFM half a data bit,
+ * 500000 / rate_kbps nanoseconds; for GCR a whole bit of the code. */
+static uint32_t lg_cell_ns_x1000(uint8_t enc)
 {
-    return (SAMPLE_MHZ * 500u * 16u) / rate_kbps;
+    return (enc == LENC_C64_GCR) ? 1000u : 500u;
 }
 
-static uint32_t lg_cell_q16(unsigned int rate_kbps)
+static uint32_t lg_cell_q4(uint8_t enc, unsigned int rate_kbps)
 {
-    return ((uint32_t)SAMPLE_MHZ * 500u << 16) / rate_kbps;
+    return (SAMPLE_MHZ * lg_cell_ns_x1000(enc) * 16u) / rate_kbps;
+}
+
+/* In 2^-16 ticks. SAMPLE_MHZ x 1000 << 16 doesn't fit 32 bits (GCR at 72
+ * MHz), so whole ticks and the remainder are divided apart: exact, with no
+ * 64-bit division. */
+static uint32_t lg_cell_q16(uint8_t enc, unsigned int rate_kbps)
+{
+    uint32_t n = (uint32_t)SAMPLE_MHZ * lg_cell_ns_x1000(enc);
+    return ((n / rate_kbps) << 16) + ((n % rate_kbps) << 16) / rate_kbps;
 }
 
 static uint8_t lg_sd_enc(uint8_t enc)
 {
-    return (enc == LENC_MFM) ? SD_MFM : SD_FM;
+    switch (enc) {
+    case LENC_MFM: return SD_MFM;
+    case LENC_C64_GCR: return SD_C64_GCR;
+    default: return SD_FM;
+    }
 }
 
 static unsigned int lg_reply_len(unsigned int nr, unsigned int n)
@@ -298,10 +335,13 @@ static uint8_t lg_read_prep(const struct gw_logical_req *rq, bool_t is_sector)
     ack = lg_check_encoding(rq->encoding, LG_READ_ENCODINGS);
     if (ack != ACK_OKAY)
         return ack;
-    rate = lg_rate(rq->encoding, rq->rate_kbps);
+    rate = lg_rate(rq->encoding, rq->rate_kbps, rq->cyl_id);
     if (rate == 0)
         return ACK_BAD_RATE;
     if (rq->size_code > lg_max_size_code())
+        return ACK_BAD_SIZE_CODE;
+    /* C64 GCR sectors are always 256 bytes. */
+    if ((rq->encoding == LENC_C64_GCR) && (rq->size_code != 1))
         return ACK_BAD_SIZE_CODE;
     if ((rq->nr_sectors == 0)
         || (rq->nr_sectors > LG_MAX_SECTORS)
@@ -316,8 +356,11 @@ static uint8_t lg_read_prep(const struct gw_logical_req *rq, bool_t is_sector)
         lg.req.max_revs = LG_DEFAULT_REVS;
     if (lg.req.max_revs > LG_MAX_REVS)
         lg.req.max_revs = LG_MAX_REVS;
+    /* C64 GCR headers have no head number. */
+    if (rq->encoding == LENC_C64_GCR)
+        lg.req.flags |= LFLAG_ANY_HEAD;
     lg.enc = lg_sd_enc(rq->encoding);
-    lg.cell_q4 = lg_cell_q4(rate);
+    lg.cell_q4 = lg_cell_q4(rq->encoding, rate);
     lg.sec_sz = 128u << rq->size_code;
     lg.reply_len = lg_reply_len(rq->nr_sectors, rq->size_code);
 
@@ -654,11 +697,19 @@ static uint8_t lg_write_prep(const struct gw_write_track *wt)
     ack = lg_check_encoding(wt->encoding, LG_WRITE_ENCODINGS);
     if (ack != ACK_OKAY)
         return ack;
-    rate = lg_rate(wt->encoding, wt->rate_kbps);
+    /* C64 GCR's default rate comes from the first header's track, once the
+     * headers have arrived (lg_write_start()). */
+    rate = lg_rate(wt->encoding, wt->rate_kbps, 1);
     if (rate == 0)
         return ACK_BAD_RATE;
     if (wt->size_code > SD_MAX_SIZE_CODE)
         return ACK_BAD_SIZE_CODE;
+    if (wt->encoding == LENC_C64_GCR) {
+        if (wt->size_code != 1)
+            return ACK_BAD_SIZE_CODE;
+        if (wt->flags & WFLAG_IAM)
+            return ACK_NOT_SUPPORTED; /* GCR has no index mark */
+    }
     sec_sz = 128u << wt->size_code;
     if ((wt->nr_sectors == 0)
         || (wt->nr_sectors > LG_MAX_SECTORS)
@@ -673,6 +724,7 @@ static uint8_t lg_write_prep(const struct gw_write_track *wt)
     lw.sec_sz = sec_sz;
     lw.data_len = wt->nr_sectors * (LW_HDR_SZ + sec_sz);
     /* Keep the rate in the (unused) rate field for lg_write_start(). */
+    lw.rate_default = (wt->rate_kbps == 0);
     lw.p.rate_kbps = rate;
     memset(&lg, 0, sizeof(lg));
 
@@ -711,6 +763,8 @@ static uint32_t lg_write_consumed(void)
     return lw.produced - ((dma.prod - dmacons) & buf_mask);
 }
 
+static void lg_write_finish(uint8_t status);
+
 /* All the sector data has arrived: build the encoder and arm the write. */
 static void lg_write_start(void)
 {
@@ -721,6 +775,20 @@ static void lg_write_start(void)
     if (lw.preset)
         ps_write_arrange(&hdrs, &data);
 
+    if (lw.p.encoding == LENC_C64_GCR) {
+        unsigned int i;
+        /* GCR has no deleted data mark: nothing is written. */
+        for (i = 0; i < lw.p.nr_sectors; i++) {
+            if (hdrs[i * LW_HDR_SZ + 4] & WSEC_DELETED) {
+                lg_write_finish(ACK_NOT_SUPPORTED);
+                return;
+            }
+        }
+        /* The 1541's zone, by the first header's track. */
+        if (lw.rate_default)
+            lw.p.rate_kbps = lg_gcr_zone_rate(hdrs[0]);
+    }
+
     l.nr_sectors = lw.p.nr_sectors;
     l.iam = !!(lw.p.flags & WFLAG_IAM);
     l.gap4a = lw.p.gap4a;
@@ -729,7 +797,8 @@ static void lg_write_start(void)
     l.gap3 = lw.p.gap3;
     l.gap_byte = lw.p.gap_byte;
     l.sec_sz = lw.sec_sz;
-    se_init(&lg_enc, lw.enc, &l, hdrs, data, lg_cell_q16(lw.p.rate_kbps));
+    se_init(&lg_enc, lw.enc, &l, hdrs, data,
+            lg_cell_q16(lw.p.encoding, lw.p.rate_kbps));
     /* MFM write precompensation (PARAMS_LOGICAL), ns to 1/4096 ticks. */
     se_set_precomp(&lg_enc, ((uint32_t)logical_params.mfm_precomp_ns
                              * SAMPLE_MHZ << 12) / 1000u);

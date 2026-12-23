@@ -13,6 +13,12 @@
  * the rotational order the Greaseweazle host software uses (sec_map()),
  * with ID headers built from the preset.
  *
+ * Commodore GCR presets (commodore.1541 and .1571, from 2.14): the track
+ * number in the IDs is cylinder + 1, counting on from the first side's
+ * last track on the second (as the host codec's tracknr()). Write Sectors
+ * takes the disk ID from the request's max_revs and fill bytes, which a
+ * logical write doesn't use otherwise (docs/FORMAT_PRESETS.md).
+ *
  * Format Track, Get Preset and Find Preset are deferred (6 Dec 2026) and
  * answer ACK_NOT_IMPLEMENTED. The FDC forms (logical + 8) need the FDC
  * engine and are unknown commands here.
@@ -40,6 +46,7 @@ static const char ps_missing[] = "MISSING SECTOR:";
 static struct {
     struct gw_preset_req rq;
     const struct preset_layout *pl;
+    uint8_t id_c;         /* C in the ID fields */
     uint8_t id_h;         /* H in the ID fields */
     unsigned int data_len;
 } psw;
@@ -47,7 +54,8 @@ static struct {
 /* A preset track: the request checked against the table. */
 struct ps_track {
     const struct preset_layout *pl;
-    uint8_t enc;          /* LENC_FM or LENC_MFM */
+    uint8_t enc;          /* LENC_FM, LENC_MFM or LENC_C64_GCR */
+    uint8_t id_c;         /* C in the ID fields */
     uint8_t id_h;         /* H in the ID fields */
 };
 
@@ -88,8 +96,15 @@ static uint8_t ps_lookup(const struct gw_preset_req *rq, struct ps_track *t)
         return ACK_NOT_IMPLEMENTED;
 
     t->pl = pl;
-    t->enc = (pl->flags & PL_MFM) ? LENC_MFM : LENC_FM;
+    t->id_c = rq->cyl;
     t->id_h = (pl->flags & PL_FIXED_H) ? pl->h : rq->head;
+    if (pl->flags & PL_C64_GCR) {
+        t->enc = LENC_C64_GCR;
+        t->id_c = rq->head * p->cyls + rq->cyl + 1;
+        t->id_h = 0;
+    } else {
+        t->enc = (pl->flags & PL_MFM) ? LENC_MFM : LENC_FM;
+    }
     return ACK_OKAY;
 }
 
@@ -114,7 +129,7 @@ static uint8_t ps_read_prep(const struct gw_preset_req *prq)
     /* PFLAG_ANY_CYL, _ANY_HEAD and _NO_CACHE are LFLAG_*'s bits. */
     rq.flags = prq->flags & PS_READ_FLAGS;
     rq.rate_kbps = t.pl->rate_kbps;
-    rq.cyl_id = prq->cyl;
+    rq.cyl_id = t.id_c;
     rq.head_id = t.id_h;
     rq.first_sector = t.pl->id + prq->first;
     rq.nr_sectors = prq->count;
@@ -164,6 +179,9 @@ static uint8_t ps_write_prep(const struct gw_preset_req *prq)
         return ack;
     if (prq->flags & ~PS_WRITE_FLAGS)
         return ACK_NOT_SUPPORTED;
+    /* GCR has no deleted data mark. */
+    if ((t.enc == LENC_C64_GCR) && (prq->flags & PFLAG_DELETED))
+        return ACK_NOT_SUPPORTED;
     /* Logical mode writes whole tracks only (docs/FORMAT_PRESETS.md 5.3). */
     if ((prq->first != 0) || (prq->count != t.pl->nr_sectors))
         return ACK_NOT_SUPPORTED;
@@ -192,6 +210,7 @@ static uint8_t ps_write_prep(const struct gw_preset_req *prq)
     lw.preset = TRUE;
     psw.rq = *prq;
     psw.pl = t.pl;
+    psw.id_c = t.id_c;
     psw.id_h = t.id_h;
     psw.data_len = t.pl->nr_sectors * sec_sz;
     lw.data_len = psw.data_len; /* the host sends data only */
@@ -224,11 +243,16 @@ static void ps_write_arrange(const uint8_t **hdrs, const uint8_t **data)
             (struct gw_write_sector *)&h[pos * LW_HDR_SZ];
         i = map[pos];
         memset(ws, 0, sizeof(*ws));
-        ws->c = psw.rq.cyl;
+        ws->c = psw.id_c;
         ws->h = psw.id_h;
         ws->r = pl->id + i;
         ws->n = pl->size;
         ws->flags = (psw.rq.flags & PFLAG_DELETED) ? WSEC_DELETED : 0;
+        if (pl->flags & PL_C64_GCR) {
+            /* The disk ID, in the BAM's order. */
+            ws->disk_id[0] = psw.rq.max_revs;
+            ws->disk_id[1] = psw.rq.fill;
+        }
         memcpy(&d[pos * sec_sz], &u_buf[i * sec_sz], sec_sz);
     }
 
@@ -259,7 +283,7 @@ static void ps_write_finish(uint8_t status)
     for (i = 0; i < nsec; i++) {
         struct gw_logical_sector *e = lg_entry(i);
         e->status = (status == ACK_OKAY) ? LSEC_OK : LSEC_NOT_WRITTEN;
-        e->c = psw.rq.cyl;
+        e->c = psw.id_c;
         e->h = psw.id_h;
         e->r = pl->id + i;
         e->n = pl->size;

@@ -14,6 +14,17 @@
  * that ID: 30 bytes (FM) or 43 bytes (MFM). Any sector size code up to 7
  * (16384 bytes) is read.
  *
+ * Commodore GCR, as the 1541 sees it (after a sync each time):
+ *
+ *   header block: 08, checksum, sector, track, ID2, ID1 (then 0F 0F)
+ *   data block:   07, 256 bytes, checksum (then 0F 0F)
+ *
+ * The checksums are the XOR of the bytes after the block ID. An invalid
+ * 5-bit code counts as a checksum error. The ID becomes C = track, H = 0,
+ * R = sector, N = 1, and the disk ID. A data block belongs to the last
+ * header if no other block came between them and it comes within 80 bytes
+ * (800 cells) of the header's end.
+ *
  * One item at a time, no hardware access: the same code runs on the
  * real-time core and in the PC tests.
  *
@@ -46,6 +57,8 @@ typedef struct
 	uint8_t r;
 	uint8_t n;
 	bool crc_ok;
+	uint16_t disk_id;		/* GCR: ID2 in the high byte, ID1 (BAM byte A2) in
+					 * the low, as logical mode gives it; else 0 */
 } fdc_id_t;
 
 typedef struct
@@ -69,6 +82,7 @@ typedef struct
 	uint8_t encoding;
 	uint8_t state;
 	uint8_t syncs;			/* MFM: A1 marks in a row */
+	bool gcr_bad;			/* GCR: an invalid code in this block */
 	uint8_t idbuf[6];
 	uint32_t pos;			/* bytes taken into the current field */
 	uint32_t need;			/* bytes the current field needs */

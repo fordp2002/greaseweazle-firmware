@@ -20,6 +20,19 @@
  *                 next ID (docs/ISSUES.md no. 5).
  *                 Optionally read each sector back on a later revolution.
  *
+ * Commodore 1541 GCR (engine 2.4) is the 1770's peer, done the 1541's way:
+ *
+ *   read          the header and data blocks after each sync (fdc_sector.c);
+ *                 each entry's data_crc is the header's disk ID.
+ *   write track   gap4a, then for each sector: sync, header block, gap2,
+ *                 sync, data block, gap3; gaps and syncs raw, blocks GCR
+ *                 coded, as logical mode's Write Track lays them.
+ *   write sector  after the header block's sector, track and disk ID,
+ *                 count GCR_GAP2_ITEMS bytes (the header's two 0F bytes and
+ *                 most of the gap), then write a sync and the data block
+ *                 over the old ones. Held back if too late, as for the
+ *                 1770.
+ *
  * Replies are laid out as logical mode's (fdc_job.h). Nothing here touches
  * USB or the Greaseweazle's own code.
  *
@@ -53,6 +66,18 @@
  * and leave the next ID clear. Normal starts measure under one byte late
  * (tests/ctrl_host). */
 #define LATE_BYTES		4u
+
+/* GCR Write Sector: bytes (10-cell items) to count after the header's ID1
+ * before writing. The header's 0F 0F are 2; Keir's layout and logical
+ * mode's then have 9 gap bytes of 8 cells (72 cells, the 1541's own have 8
+ * or 9) before the old sync. 8 items start the new sync 12 cells before
+ * Keir's and 4 before the 1541's shortest, so a slow reply still writes
+ * inside the old sync, and the new block ends before the old one did. The
+ * latest start is 2 items more: the field then ends at most 2 bytes into
+ * the gap after it, which is 4 bytes or more on any 1541 disc. */
+#define GCR_GAP2_ITEMS	8u
+#define GCR_LATE_ITEMS	2u
+#define GCR_SYNC_BYTES	5u
 
 /* Write Sector progress per sector. */
 #define WS_PENDING		0
@@ -144,11 +169,33 @@ static bool index_poll(void)
 
 static fdc_encoding_t encoding_of(uint8_t lenc)
 {
-	return (lenc == FDC_LENC_MFM) ? FDC_MFM : FDC_FM;
+	switch (lenc)
+	{
+		case FDC_LENC_MFM:
+		{
+			return FDC_MFM;
+		}
+		case FDC_LENC_C64_GCR:
+		{
+			return FDC_GCR;
+		}
+		default:
+		{
+			return FDC_FM;
+		}
+	}
 }
 
+/* The reader's and writer's rate: half the cell rate (fdc_read.h). FM and
+ * MFM give their data rate; GCR gives its bit rate, one cell a bit, so half
+ * of it. With no rate, the usual one (GCR: the 1541's slowest zone; core 0
+ * always gives the track's zone). */
 static uint32_t rate_of(uint8_t lenc, uint16_t kbps)
 {
+	if (lenc == FDC_LENC_C64_GCR)
+	{
+		return ((kbps != 0) ? (uint32_t)kbps : 250u) * 500u;
+	}
 	if (kbps != 0)
 	{
 		return (uint32_t)kbps * 1000u;
@@ -270,6 +317,8 @@ static struct
 {
 	bool started;
 	uint32_t queued;		/* words put before the machine was started */
+	uint32_t acc;			/* GCR: cells not yet a whole word, newest in bit 0 */
+	uint32_t nacc;			/* ... how many */
 	bool stop_at_index;	/* Write Track: an index pulse ends the write */
 	bool hit_index;
 	uint16_t crc;
@@ -284,6 +333,8 @@ static void wr_begin(uint8_t lenc, uint16_t kbps, bool stop_at_index)
 	fdc_hal_write_rate(hal_wr, rate_of(lenc, kbps));
 	w.started = false;
 	w.queued = 0;
+	w.acc = 0;
+	w.nacc = 0;
 	w.stop_at_index = stop_at_index;
 	w.hit_index = false;
 	w.timed = false;
@@ -329,6 +380,52 @@ static void wr_cells(uint16_t cells)
 	{
 		w.hit_index = true;
 	}
+}
+
+/* Queue n cells (the newest in bit 0 of cells), 16 at a time: GCR's
+ * bytes are 8 or 10 cells. */
+static void wr_bits(uint32_t cells, uint32_t n)
+{
+	w.acc = (w.acc << n) | cells;
+	w.nacc += n;
+	while (w.nacc >= 16)
+	{
+		w.nacc -= 16;
+		wr_cells((uint16_t)(w.acc >> w.nacc));
+	}
+}
+
+/* Nibble to 5-bit GCR code. */
+static const uint8_t gcr_code[16] =
+{
+	0x0a, 0x0b, 0x12, 0x13, 0x0e, 0x0f, 0x16, 0x17,
+	0x09, 0x19, 0x1a, 0x1b, 0x0d, 0x1d, 0x1e, 0x15
+};
+
+/* GCR: a byte of a block, coded (10 cells) and XORed into the checksum. */
+static void wr_gcr(uint8_t b)
+{
+	w.crc ^= b;
+	wr_bits(((uint32_t)gcr_code[b >> 4] << 5) | gcr_code[b & 15u], 10);
+}
+
+/* GCR: a sync or gap byte, as it is (8 cells). */
+static void wr_gcr_raw(uint8_t b)
+{
+	wr_bits(b, 8);
+}
+
+/* GCR: a sync, then a block's ID; the checksum starts after the ID. */
+static void wr_gcr_block(uint8_t id)
+{
+	uint32_t i;
+
+	for (i = 0; i < GCR_SYNC_BYTES; i++)
+	{
+		wr_gcr_raw(0xff);
+	}
+	wr_gcr(id);
+	w.crc = 0;
 }
 
 static void wr_byte(uint8_t b)
@@ -384,6 +481,11 @@ static bool wr_end(void)
 	{
 		return true;
 	}
+	if (w.nacc != 0)
+	{
+		/* GCR: fill the last word with gap cells (01). */
+		wr_bits(0x5555u >> w.nacc, 16 - w.nacc);
+	}
 	if (!w.started)
 	{
 		fdc_hal_write_start(hal_wr);
@@ -415,6 +517,7 @@ static void job_read(void)
 	uint8_t last_c = 0;
 	uint8_t last_h = 0;
 	uint8_t max_revs = (q->max_revs == 0) ? 3 : ((q->max_revs > 10) ? 10 : q->max_revs);
+	fdc_encoding_t enc = encoding_of(q->encoding);
 	int i;
 
 	fdc_job.reply_len = fdc_read_reply_len(q->nr_sectors, q->size_code);
@@ -501,7 +604,8 @@ static void job_read(void)
 						e[k].attempts++;
 					}
 					set_id(&e[k], &sec.id);
-					e[k].data_crc = (uint16_t)((hist[0] << 8) | hist[1]);
+					/* GCR has no CRC: the disk ID, as logical mode gives. */
+					e[k].data_crc = (enc == FDC_GCR) ? sec.id.disk_id : (uint16_t)((hist[0] << 8) | hist[1]);
 					memcpy(data + (uint32_t)k * size, sec.data, size);
 					if (sec.data_crc_ok)
 					{
@@ -540,6 +644,21 @@ static void job_write_track(void)
 	memset(&res, 0, sizeof(res));
 	res.status = FDC_ACK_OKAY;
 	res.nr_sectors = t->nr_sectors;
+	if (enc == FDC_GCR)
+	{
+		/* No index mark, no deleted data, and 256-byte sectors only. */
+		bool bad = (t->flags & FDC_WFLAG_IAM) || (t->size_code != 1);
+
+		for (s = 0; s < t->nr_sectors; s++)
+		{
+			bad = bad || (hdr[s].flags & FDC_WSEC_DELETED);
+		}
+		if (bad)
+		{
+			res.status = FDC_ACK_NOT_SUPPORTED;
+			goto out;
+		}
+	}
 	index_reset();
 
 	/* Start at an index pulse. */
@@ -555,6 +674,59 @@ static void job_write_track(void)
 	fdc_plat_write_pins(true);
 	wr_begin(t->encoding, t->rate_kbps, true);
 #define PUT(fn, b) do { fn(b); bytes++; if (w.hit_index || fdc_job.abort) goto too_long; } while (0)
+	if (enc == FDC_GCR)
+	{
+		/* Bytes on the disc, 8 cells each, as logical mode counts them:
+		 * a header block is 10, a data block 325. */
+		for (i = 0; i < t->gap4a; i++)
+		{
+			PUT(wr_gcr_raw, gap);
+		}
+		for (s = 0; s < t->nr_sectors; s++)
+		{
+			const struct fdc_track_sector *h = &hdr[s];
+
+			wr_gcr_block(0x08);
+			wr_gcr((uint8_t)(h->r ^ h->c ^ h->disk_id[1] ^ h->disk_id[0]));
+			wr_gcr(h->r);
+			wr_gcr(h->c);
+			wr_gcr(h->disk_id[1]);
+			wr_gcr(h->disk_id[0]);
+			wr_gcr(0x0f);
+			wr_gcr(0x0f);
+			bytes += GCR_SYNC_BYTES + 10;
+			for (i = 0; i < t->gap2; i++)
+			{
+				PUT(wr_gcr_raw, gap);
+			}
+			wr_gcr_block(0x07);
+			for (i = 0; i < 256; i++)
+			{
+				wr_gcr(data[(uint32_t)s * 256u + (uint32_t)i]);
+			}
+			wr_gcr((uint8_t)w.crc);
+			wr_gcr(0x0f);
+			wr_gcr(0x0f);
+			bytes += GCR_SYNC_BYTES + 325;
+			if (w.hit_index || fdc_job.abort)
+			{
+				goto too_long;
+			}
+			res.track_bytes = (uint16_t)bytes;
+			if (s + 1 < t->nr_sectors)
+			{
+				for (i = 0; i < t->gap3; i++)
+				{
+					PUT(wr_gcr_raw, gap);
+				}
+			}
+		}
+		while (!w.hit_index && !fdc_job.abort)
+		{
+			wr_gcr_raw(gap);
+		}
+		goto stop;
+	}
 	for (i = 0; i < t->gap4a; i++)
 	{
 		PUT(wr_byte, gap);
@@ -667,6 +839,30 @@ static int write_one(int k, uint32_t deadline_us)
 	wr_begin(q->encoding, q->rate_kbps, false);
 	w.timed = true;
 	w.deadline_us = deadline_us;
+	if (enc == FDC_GCR)
+	{
+		/* Sync, data block, its checksum and 0F 0F: 2640 cells, whole
+		 * words, ending with the 0F 0F as the old block did. */
+		wr_gcr_block(0x07);
+		if (w.late)
+		{
+			fdc_job.late_writes++;
+			return WRITE_LATE;
+		}
+		for (i = 0; i < 256; i++)
+		{
+			wr_gcr(p[i]);
+		}
+		wr_gcr((uint8_t)w.crc);
+		wr_gcr(0x0f);
+		wr_gcr(0x0f);
+		ok = wr_end();
+		if (ent[k].attempts < 255)
+		{
+			ent[k].attempts++;
+		}
+		return ok ? WRITE_OK : WRITE_UNDERRUN;
+	}
 	wr_sync_mark(enc, (q->flags & FDC_WFLAG_DELETED) ? 0xf8 : 0xfb);
 	if (w.late)
 	{
@@ -693,7 +889,11 @@ static void job_write_sector(void)
 	const struct fdc_req *q = &fdc_job.req;
 	fdc_encoding_t enc = encoding_of(q->encoding);
 	uint32_t size = 128u << q->size_code;
-	uint32_t gap2 = (enc == FDC_MFM) ? 22 : 11;
+	/* Bytes to count after the ID before writing, the latest start in
+	 * bytes after that, and the cells in a byte. */
+	uint32_t gap2 = (enc == FDC_GCR) ? GCR_GAP2_ITEMS : ((enc == FDC_MFM) ? 22 : 11);
+	uint32_t late = (enc == FDC_GCR) ? GCR_LATE_ITEMS : LATE_BYTES;
+	uint32_t byte_cells = (enc == FDC_GCR) ? 10 : 16;
 	bool verify = (q->flags & FDC_WFLAG_VERIFY) != 0;
 	struct fdc_result res;
 	uint32_t t0 = fdc_plat_time_us();
@@ -830,9 +1030,13 @@ static void job_write_sector(void)
 					else if (wstate[k] == WS_PENDING)
 					{
 						set_id(&ent[k], &sec.id);
+						if (enc == FDC_GCR)
+						{
+							ent[k].data_crc = sec.id.disk_id;
+						}
 						armed = k;
 						after_id = 0;
-						deadline_us = fdc_plat_time_us() + (gap2 + LATE_BYTES) * 16u * cell_ns() / 1000u;
+						deadline_us = fdc_plat_time_us() + (gap2 + late) * byte_cells * cell_ns() / 1000u;
 					}
 				}
 				else if ((ev == FDC_SEC_DATA) && verify)

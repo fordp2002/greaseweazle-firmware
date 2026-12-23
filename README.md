@@ -12,7 +12,7 @@ releases. Find the tools repository [here][tools].
 ### This fork: Greaseweazle Logical
 
 This branch (`gw-next` of `fordp2002/greaseweazle-firmware`) holds
-**Greaseweazle Logical 2.13**, based on Greaseweazle firmware 1.8. It adds
+**Greaseweazle Logical 2.14**, based on Greaseweazle firmware 1.8. It adds
 sector-level access to a floppy drive, for programs such as emulators that
 want to use a real disc live. It is a hobby project, separate from the
 official firmware, and no hardware is sold.
@@ -36,12 +36,15 @@ sectors itself:
   treat as a Gotek? Probe Drive also measures how long a real drive's
   spindle speed takes to settle after a seek, and writes wait that long
 
-It works with properly formatted discs, in FM and MFM today. Other encodings
-are defined in the protocol and answered "not implemented".
+It works with properly formatted discs: FM, MFM and, from 2.14, Commodore
+1541 GCR (with its four speed zones). Other encodings are defined in the
+protocol and answered "not implemented".
 
 **FDC mode** needs an RP2350. A WD1770-style controller in software, on the
 second core, reads and writes single sectors and leaves the rest of the track
-alone. It only listens to the drive, except during an FDC write.
+alone. From 2.14 it has a Commodore 1541 peer too, which rewrites single GCR
+sectors as a 1541 does. It only listens to the drive, except during an FDC
+write.
 
 **The RP2350 port** is for the Greaseweazle Next, a development board.
 

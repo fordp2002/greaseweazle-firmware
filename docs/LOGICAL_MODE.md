@@ -27,6 +27,7 @@ This fork of the Greaseweazle firmware (`fordp2002/greaseweazle-firmware`) adds 
 | 2.11 | `gw-next` | 2 | As 2.10. A read or write stops with `ACK_DISC_CHANGED` (27) when the disc is taken out part-way, in every mode |
 | 2.12 | `gw-next` | 2 | As 2.11. Logical and FDC writes wait for the spindle to settle after a seek (`write_settle_ms` in `PARAMS_LOGICAL`, 100 ms by default); Probe Drive's settle measurement (`PROBE_O_SETTLE`) sets it for each drive, and the whole check sets 0 for a Gotek. `fork_features` bit 6 |
 | 2.13 | `gw-next` | 2 | As 2.12. Detect Gotek (and Probe Drive's whole check) fits the flux grid on the first revolution instead of assuming 1 µs, so images that play at odd rates (Atari 8-bit, Atari ST 11-sector) are recognised; the limit is 16 ns, from 25 |
+| 2.14 | `gw-next` | 2 | As 2.13, with Commodore 1541 GCR (`LENC_C64_GCR`) in Read Track (64), Read Sector (65) and Write Track (66), and the presets `commodore.1541` (121) and `commodore.1571` (122) in Read Sectors (74) and Write Sectors (75), and in their FDC forms (82, 83) through the engine's GCR peer of the WD1770 (engine 2.4). `gw_write_sector` gains `disk_id`. See [Commodore GCR](#commodore-gcr-214) |
 
 Protocol 2 replaces the four encoding-specific READ FM/MFM commands of the earlier fork versions (0.1, 0.2). Commands 64–67 now mean Read Track, Read Sector, Write Track and Write Sector, with the encoding as a parameter.
 
@@ -41,18 +42,18 @@ Protocol 2 replaces the four encoding-specific READ FM/MFM commands of the earli
 
 The encoding is a parameter of every logical command. The protocol defines encodings beyond what Acorn discs need, so that hosts can be written for them now. **An encoding that is defined but not implemented is answered with `ACK_NOT_IMPLEMENTED`, and nothing is done** (the head does not move, no flux is read or written).
 
-| Value | Name | Discs | 2.00 | 2.01 |
-|---|---|---|---|---|
-| 0 | `LENC_FM` | IBM 3740 FM, single density: Acorn DFS, 8" SD | Read, Write Track | Read, Write Track |
-| 1 | `LENC_MFM` | IBM System/34 MFM, double density: Acorn ADFS, PC, CP/M | Not implemented | Read, Write Track |
-| 2 | `LENC_AMIGA` | Amiga whole-track MFM | Not implemented | Not implemented |
-| 3 | `LENC_APPLE2_62` | Apple II GCR 6-and-2: DOS 3.3, ProDOS | Not implemented | Not implemented |
-| 4 | `LENC_APPLE2_53` | Apple II GCR 5-and-3: DOS 3.1, 3.2 | Not implemented | Not implemented |
-| 5 | `LENC_MAC_GCR` | Apple 400K/800K GCR: Macintosh, IIgs | Not implemented | Not implemented |
-| 6 | `LENC_C64_GCR` | Commodore 4-to-5 GCR: 1541, 1571, 2031 | Not implemented | Not implemented |
-| 7 | `LENC_M2FM` | Intel / HP M2FM | Not implemented | Not implemented |
-| 8 | `LENC_VICTOR_GCR` | Victor 9000 / Sirius 1 GCR | Not implemented | Not implemented |
-| 9+ | | Undefined | `ACK_BAD_LOGICAL_ARGS` | `ACK_BAD_LOGICAL_ARGS` |
+| Value | Name | Discs | 2.00 | 2.01 | 2.14 |
+|---|---|---|---|---|---|
+| 0 | `LENC_FM` | IBM 3740 FM, single density: Acorn DFS, 8" SD | Read, Write Track | Read, Write Track | Read, Write Track |
+| 1 | `LENC_MFM` | IBM System/34 MFM, double density: Acorn ADFS, PC, CP/M | Not implemented | Read, Write Track | Read, Write Track |
+| 2 | `LENC_AMIGA` | Amiga whole-track MFM | Not implemented | Not implemented | Not implemented |
+| 3 | `LENC_APPLE2_62` | Apple II GCR 6-and-2: DOS 3.3, ProDOS | Not implemented | Not implemented | Not implemented |
+| 4 | `LENC_APPLE2_53` | Apple II GCR 5-and-3: DOS 3.1, 3.2 | Not implemented | Not implemented | Not implemented |
+| 5 | `LENC_MAC_GCR` | Apple 400K/800K GCR: Macintosh, IIgs | Not implemented | Not implemented | Not implemented |
+| 6 | `LENC_C64_GCR` | Commodore 4-to-5 GCR: 1541, 1571, 2031 | Not implemented | Not implemented | Read, Write Track |
+| 7 | `LENC_M2FM` | Intel / HP M2FM | Not implemented | Not implemented | Not implemented |
+| 8 | `LENC_VICTOR_GCR` | Victor 9000 / Sirius 1 GCR | Not implemented | Not implemented | Not implemented |
+| 9+ | | Undefined | `ACK_BAD_LOGICAL_ARGS` | `ACK_BAD_LOGICAL_ARGS` | `ACK_BAD_LOGICAL_ARGS` |
 
 **Data rate.** Every request carries `rate_kbps`; 0 means the encoding's default. Rates outside the implemented range get `ACK_BAD_RATE`.
 
@@ -60,6 +61,7 @@ The encoding is a parameter of every logical command. The protocol defines encod
 |---|---|---|---|
 | FM | 125 kbit/s | 100–300 | 250 for 8" single density |
 | MFM | 250 kbit/s | 200–500 (2.01: 200–300) | 300 for a double density disc in a 360 rpm (1.2 MB) drive; 500 for high density (PC 1.2M at 360 rpm, 1.44M at 300 rpm) |
+| C64 GCR | The 1541's zone for the track in `cyl_id`: 308 (tracks 1–17), 286 (18–24), 267 (25–30), 250 (31 and up) | 200–400 | The rate of the code's bits (a 3.25 to 4 µs cell). × 1.2 in a 360 rpm drive (369 at the fastest). Write Track takes the zone from its first header |
 
 **High density and buffer size.** A whole HD track needs more buffer than the smallest boards have. A 1.44M track is 18 × 512: Write Track needs 18 × (8 + 512) = 9,360 bytes, and a whole-track read 20 + 18 × 520 + 514 = 9,894 bytes. On a board with an 8 KB buffer (the smallest F1), Write Track of a whole 1.44M track is refused with `ACK_BAD_LOGICAL_ARGS`, and reads must ask for fewer sectors per command (9 + 9). A 1.2M track (15 × 512) can be written, but read in two parts. Boards with 64 KB or more (V4, V4.1, F7) take whole HD tracks. ⚠ The F1 at 72 MHz decoding 500 kbit/s flux in real time is untested on hardware.
 
@@ -224,7 +226,8 @@ struct packed gw_write_track {
 struct packed gw_write_sector {   /* 8 bytes, one per sector */
     uint8_t c, h, r, n;   /* ID field to write */
     uint8_t flags;        /* WSEC_DELETED: deleted data mark (0xF8) */
-    uint8_t _rsvd[3];
+    uint8_t disk_id[2];   /* C64 GCR (2.14): the disk ID, BAM order; else 0 */
+    uint8_t _rsvd;
 };
 struct packed gw_write_result {   /* 16 bytes */
     uint8_t status;       /* ACK_OKAY, ACK_NO_INDEX, ACK_FLUX_UNDERFLOW,
@@ -263,6 +266,44 @@ Layouts used in the tests:
 | Acorn DFS | FM 125 | 10 × 256, R 0–9, skew 3 per track | 16 | No | 11 | 16 | 3,050 | 3,125 |
 | Acorn ADFS L | MFM 250 | 16 × 256, R 0–15 | 60 | No | 22 | 57 | 6,003 | 6,250 |
 | PC 360K | MFM 250 | 9 × 512, R 1–9 | 80 | Yes (gap1 50) | 22 | 80 | 5,952 | 6,250 |
+
+### Commodore GCR (2.14)
+
+`LENC_C64_GCR` reads and writes the 1541's own format: 4-to-5 GCR, 256-byte sectors numbered from 0, in four speed zones. The format is that of Keir Fraser's codec in the Greaseweazle host software (`codec/commodore/c64_gcr.py`, public domain), and the PC tests check against it bit for bit. Half-tracks, other block IDs, and the tricks of copy-protected discs are not covered: such discs stay with flux.
+
+**The request.** As for FM and MFM, with these meanings:
+
+| Field | C64 GCR |
+|---|---|
+| `rate_kbps` | 0: the 1541's zone for `cyl_id` (see *Data rate* above). A 1571's second side numbers its tracks 36–70, but runs at the first side's rates: give the rate, or use the `commodore.1571` preset |
+| `cyl_id` | The track number in the headers, **from 1**: 1–35 (or 40) on a 1541 disc |
+| `head_id` | Not checked: the headers have no head number (`LFLAG_ANY_HEAD` is implied) |
+| `first_sector`, `nr_sectors` | Sectors from 0: 21, 19, 18 or 17 to a track, by zone |
+| `size_code` | Must be 1 (256 bytes), else `ACK_BAD_SIZE_CODE` |
+
+**The reply.** Each `gw_logical_sector` has `c` = the track, `h` = 0, `r` = the sector, `n` = 1. Its `data_crc` carries **the disk ID** from the sector's header instead of a CRC: as a little-endian `uint16_t`, its two bytes are in the BAM's order (track 18 sector 0, bytes `A2`–`A3`), which is also the host codec's `disk_id`. The header stores them the other way round. A host needs the disk ID to write the disc back: a 1541 refuses a sector whose ID differs from the disc's. The firmware checks the header and data checksums itself: a bad header checksum is `LSEC_ID_CRC`, a bad data checksum `LSEC_DATA_CRC`, and a 5-bit code that is not GCR counts as a bad checksum. `LSEC_DELETED` never occurs.
+
+**Write Track.** `gw_write_sector` has `c` = track, `r` = sector and `disk_id` (BAM order); `h` and `n` are not written. The layout is the host codec's `master_track()`:
+
+```text
+gap4a x gap_byte                      (not GCR coded; 10 x 55 by default)
+for each sector, in the order sent:
+    sync (5 x FF, not coded)
+    header block: 08, checksum, sector, track, ID2, ID1, 0F, 0F
+    gap2 x gap_byte                   (9)
+    sync (5 x FF)
+    data block: 07, 256 data bytes, checksum, 0F, 0F
+    gap3 x gap_byte                   (9)
+gap_byte until the index pulse
+```
+
+Each checksum is the XOR of the bytes before it in its block (the header's of sector, track and the two ID bytes). `track_bytes` in the reply counts bytes on the disc, so a header block is 10 and a data block 325. `WFLAG_IAM` is `ACK_NOT_SUPPORTED` (GCR has no index mark), and a sector with `WSEC_DELETED` stops the command before anything is written, with `ACK_NOT_SUPPORTED` in `gw_write_result`. `gap1` is not used. The 1541 ignores the index pulse, so the join may sit anywhere on the track.
+
+**Room on the track.** With these gaps a track fills the revolution at 300 rpm to within 0.9% (zone 1), 3.4%, 2.0% and 1.2% (zone 4). A drive more than about 0.9% fast gets `ACK_TRACK_TOO_LONG` on tracks 1–17: shorten `gap3` for such a drive. ⚠ A real 1541 sets its tail gap by measuring the track when it formats; to be compared with a real 1541.
+
+**The presets.** `commodore.1541` (121: 40 cylinders, 1 head) and `commodore.1571` (122: 35 cylinders, 2 heads) come from the host software's diskdefs, with the zones as track rules. Their `cyl` is the physical cylinder from 0; the track number in the headers is `head` × cylinders + `cyl` + 1 (so the 1571's second side has tracks 36–70, at its own zones' rates). Read Sectors (74) returns sectors in order from 0. **Write Sectors (75)** writes the whole track in order, with the disk ID taken from the request's `max_revs` (BAM byte `A2`) and `fill` (`A3`) bytes, which a logical write uses for nothing else: as a little-endian `uint16_t` from `max_revs`, the same value Read Track returns in `data_crc`. A host that sends 0, 0 gets the disk ID 00 00, as the host software writes when it has no BAM. `PFLAG_DELETED` is `ACK_NOT_SUPPORTED`.
+
+**The FDC forms** (82, 83; FDC image only). The engine has a GCR peer of its WD1770 (engine 2.4, `GETINFO_FDC` lists `LENC_C64_GCR` in `read_encodings` and `write_sector_encodings`). It works as a 1541 does: after each sync, a header block or a data block. The requests and replies are the logical forms', with C the track number and H not checked; the rate is the track's zone's. Each entry's `data_crc` is the header's disk ID, in reads and in Write Sectors FDC's reply. **Write Sectors FDC** rewrites data blocks only, splicing as a 1541 does: after a matching header it counts 8 bytes (the header's 0F 0F and most of the gap after it), then writes a sync and the data block (07, 256 bytes, checksum, 0F 0F) over the old ones. A write held up past 2 bytes more waits for the sector to come round again, as with FM and MFM. The headers keep the disk ID they were formatted with, so a host should check that it is the one it means (gwl_image does). `PFLAG_DELETED` is `ACK_NOT_SUPPORTED`; `PFLAG_VERIFY` reads each sector back. Format Track FDC (81) stays deferred; the engine's Write Track can already lay a GCR track (used by its PC tests).
 
 ### Write Sector
 
@@ -524,8 +565,10 @@ make -C tests/logical test
 | Program | Covers |
 |---|---|
 | `test_sector_decode` | FM and MFM decoding of synthetic DFS and ADFS tracks: clean, mid-track starts, ±3% and 8% speed, bit-shift, a nominal 2% off, noise, CRC errors, deleted data, FM and MFM not confused |
+| `test_gcr` | Commodore 1541 GCR in the encoder and decoder: the layout bit by bit (gaps, syncs, block IDs, checksums), round trips in all four zones at 72 and 50 MHz, with the spindle 2–3% off speed, 10–15% jitter, mid-track starts and a 360 rpm drive; a bad data checksum, an invalid code, a bad header and a missing sync. It prints how much of each zone's track the layout leaves free |
+| `gcr_crosscheck.py` | Run by `make test` with the Python of the Greaseweazle host software (`pipx install greaseweazle`; skipped without it). For a track in each zone: our raw bits are the host codec's `master_track()` bits, bit for bit; the host codec's flux decodes with our decoder; our encoder's flux decodes with the host codec: every sector, its data, the track and the disk ID |
 | `test_sector_encode` | The Write Track encoder: DFS (FM) and ADFS (MFM) tracks identical bit for bit to the reference track builder; round trips through the decoder for DFS, deleted data, 8" FM with an index mark at 250 kbit/s, ADFS, PC 360K (512-byte sectors, index mark) at 250 and 300 kbit/s, PC 1.2M and 1.44M at 500 kbit/s (72 and 50 MHz clocks), 1024-byte sectors, and a 50 MHz sample clock |
-| `test_floppy_logical` | `floppy_logical.c` unchanged, in a simulated firmware (DMA ring, 16-bit timers, index IRQ, USB, 8 KB buffer, write protect) with a simulated drive that records what is written. Reads: reply layout, early finish, `max_revs`, index timing, wrong cylinder, flags, no index, argument and rate checks, ZLP, the cache rules. Writes: DFS and ADFS tracks and a 360K track with 512-byte sectors written then read back; PC 1.2M (360 rpm) and 1.44M at 500 kbit/s written then read back, and the 8 KB limits for them; deleted data; track too long; write protect; no index; argument checks. Every unimplemented encoding answered `ACK_NOT_IMPLEMENTED` for every command, and Write Sector for every encoding |
+| `test_floppy_logical` | `floppy_logical.c` unchanged, in a simulated firmware (DMA ring, 16-bit timers, index IRQ, USB, 8 KB buffer, write protect) with a simulated drive that records what is written. Reads: reply layout, early finish, `max_revs`, index timing, wrong cylinder, flags, no index, argument and rate checks, ZLP, the cache rules. Writes: DFS and ADFS tracks and a 360K track with 512-byte sectors written then read back; PC 1.2M (360 rpm) and 1.44M at 500 kbit/s written then read back, and the 8 KB limits for them; deleted data; track too long; write protect; no index; argument checks. C64 GCR (2.14): a track in each zone written then read back, with Read Sector from the disc and the cache, a wrong track number, a given rate, the zones' default rates, the write cell exactly, and the refusals; the presets `commodore.1541` and `.1571` (the second side as tracks 36–) written with Write Sectors and its disk ID, then read with Read Sectors (with the 128 KB buffer; the 8 KB one refuses the writes). Every unimplemented encoding answered `ACK_NOT_IMPLEMENTED` for every command, and Write Sector for every encoding |
 | `test_floppy_gotek` | `floppy_gotek.c` unchanged, with simulated drives: a Gotek (FM, and high density at 360 rpm), no drive, a real drive stopped, turning when selected and slowing down, each sign on its own, the index stopping part-way, motors and selection, refusals. Run with the STM32/AT32 clocks and again with the RP2350's. The harness has no step or write pins, so the command can't come to use them |
 | `test_floppy_probe` | `floppy_probe.c` unchanged, with up to four simulated drives: Gotek, real drive with and without a disc, no drive, pin 34, recalibration, the whole check, and the hand-over to the settle measurement (stood in for) and the settle times it sets |
 | `test_floppy_probe_settle` | `floppy_probe_settle.c` unchanged, with a drive whose speed swings after a seek as the TEAC's did, with flux jitter and a speed error of its own: the settle time and swing curve, a steady drive, the 0.25% limit, a swing after long seeks only, FM DD and MFM HD, a blank disc, TRK0 lost. Run with the STM32/AT32 clocks and again with the RP2350's |

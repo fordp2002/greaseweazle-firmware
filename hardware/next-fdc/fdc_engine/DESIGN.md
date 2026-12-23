@@ -190,6 +190,17 @@ Real drives are expected to sit well inside these figures; captures of real disc
 
 Those need the board and real drives, as the last step.
 
+## 7b. Commodore GCR: the WD1770's peer (engine 2.4, 23 Dec 2026)
+
+The same engine, done the 1541's way, so that Read Sectors FDC (82) and Write Sectors FDC (83) take the 1541's presets too.
+
+- **Cells:** one cell for each bit of the code, so the reader and writer are given half the GCR bit rate as their "data rate" (`rate_of()`: 154000 for 308 kbit/s). `fdc_wr` and its pulse width are unchanged: the PIO simulator checks the five rates (`sim_pio.py`).
+- **Reader** (`fdc_read.c`): the same PLL, with runs of up to 2 zeros. A sync is 10 or more 1 cells; the first 0 after it is a block's first cell (both block IDs begin 01010). Then every 10 cells are one byte, flagged if a 5-bit code is invalid, until the next sync, gaps included.
+- **Sector layer** (`fdc_sector.c`): header block (08, checksum, sector, track, ID2, ID1) and data block (07, 256 bytes, checksum), XOR checksums; an invalid code is a checksum error. The ID is C = track, H = 0, R = sector, N = 1, and the disk ID, which replies give in `data_crc` as logical mode does.
+- **Write Sector** (`fdc_ctrl.c`): after the header's ID1, count 8 bytes (`GCR_GAP2_ITEMS`), then write a sync of five FF and the data block, 2640 cells, whole PIO words. That starts the new sync 12 cells before the old one on a track laid by logical mode (Keir's layout), and 4 before it on a 1541's own (8-byte gap), and ends before the old block's end. Held back if more than 2 bytes late (`GCR_LATE_ITEMS`).
+- **Write Track:** gap4a, then sync, header block, gap2, sync, data block, gap3 for each sector, as logical mode's encoder lays them. No command uses it yet (Format Track FDC is deferred). ⚠ It runs on past the index by the index check (100 µs) and the PIO FIFO (8 words on the RP2350, 4 in the model), over gap4a, which is only 10 bytes (260 µs at 308 kbit/s): in the model sector 0 keeps 33 of its sync's 40 ones. Check this on the hardware before Format Track FDC offers GCR.
+- **Tests** (`tests/ctrl_host`): every controller test on four GCR tracks (zones 1, 2 and 4, and zone 1 at 360 rpm), and a cross-check with logical mode's own codec (`gcr_ref.c`): the engine reads a track logical mode laid, splices sectors into it, and logical mode reads them; logical mode reads a track the engine laid.
+
 ## 8. Next steps
 
 1. Build the bench; `gw write` DFS, ADFS and DOS images and `.scp` captures of real discs into it; compare with `capture.py`.
