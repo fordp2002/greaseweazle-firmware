@@ -197,5 +197,5 @@ This is like the Next's mode code on A0–A3 at reset: the host picks the person
 3. ⚠ How write enable is set (§3.2).
 4. ⚠ Check: the user port voltage and pull-ups; the serial pin map that MiSTer cores use on the user port.
 5. ⚠ Check: the exact MCP23018 address-pointer behaviour the Minimig HDL relies on, against the datasheet and a bus capture from a real MiSTer Floppy if one can be borrowed.
-6. ⚠ Check: the MiSTer C64 core may offer real IEC devices on the user port. If so, the same connector could also carry IEC for Commodore cores (see `docs/RELATED_PROJECTS.md` §2).
+6. ⚠ Check: the MiSTer C64 core may offer real IEC devices on the user port. If so, the same connector could also carry IEC for Commodore cores (see `not-for-github/RELATED_PROJECTS.md` §2).
 7. Other FPGA platforms (MiST, SiDi and similar) could use Route B on any 2–7 spare 3.3 V pins. Worth a note in the board's README once Route B works.

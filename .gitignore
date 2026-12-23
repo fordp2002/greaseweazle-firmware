@@ -26,3 +26,6 @@ __pycache__/
 _autosave-*
 *-backups/
 /tools/gwl_image/.venv/
+
+# Private: never for GitHub (owner, 23 Dec 2026)
+/not-for-github/

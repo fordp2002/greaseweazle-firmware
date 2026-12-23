@@ -368,7 +368,7 @@ PIO also answers the bus, and in production flux and GCR are never needed at the
 ### 14.3 How it is proved
 
 1. **A C model first,** written from the schematic: the specification for the PIO programs, run on the PC against VICE's T1 and Greaseweazle's `c64.gcr`, from our captures.
-2. **The PIO programs,** run cycle by cycle on the PC in a PIO simulator against the C model: our `tests/sim_pio.py` as for the FDC engine, or Piers's `epio` (MIT, `RELATED_PROJECTS.md`).
+2. **The PIO programs,** run cycle by cycle on the PC in a PIO simulator against the C model: our `tests/sim_pio.py` as for the FDC engine, or Piers's `epio` (MIT, `not-for-github/RELATED_PROJECTS.md`).
 3. **On the board,** live on the Gotek playing slot 400, against `gw read --format commodore.1541` of the same playback.
 
 This replaces "L1 in C" in §13.4 steps 1 and 2: the C model stays, as the reference, and the PIO programs become what runs.

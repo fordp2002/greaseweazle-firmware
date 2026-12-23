@@ -57,7 +57,7 @@ This is a fork of Keir Fraser's Greaseweazle firmware (`origin` = keirf/greasewe
 | `docs/LOGICAL_MODE_LEGACY_COMPUTERS.md` | Logical mode on 1980s machines; §8 is the RS232 lead list per system |
 | `docs/PHYSICAL_TESTING_STUDY.md` | Physical twins of the synthetic tests on the bench's Gotek/FlashFloppy, under PC control (a Pi Zero 2 W as an emulated USB stick, power, buttons, log) |
 | `docs/LICENSING.md` | Licence policy: what we use, which sources can be pulled in, how to work with GPL projects |
-| `docs/RELATED_PROJECTS.md` | Piers Finlayson's projects (One ROM, pico1541-rs, 1541fs, epio, RBCP...): where they overlap ours, licences, and what to ask him (Commodore help) |
+| `not-for-github/` | **Private, git-ignored** (owner, 23 Dec 2026): anything not for the public, such as `RELATED_PROJECTS.md` (Piers Finlayson's projects and what to ask him), `LOGICAL_MODE_FOR_KEIR.md`, `UPSTREAM_ISSUE_DRAFT.md` and the first handover zip. Write such things there from the start |
 | `docs/MISTER_FLOPPY_STUDY.md` | **Future:** MiSTer Floppy compatibility on the MiSTer user port (Route A), and the Greaseweazle protocol over the same connector for other cores (Route B) |
 
 The claude.ai Project holds further design docs that are not in this repo, such as `PHASE7_FDC_ENGINE_DESIGN.md`, `WD1770_REGISTER_LEVEL.md` and `BREADBOARD_ITERATION1.md`. Ask the owner for them if needed.
@@ -75,6 +75,7 @@ The claude.ai Project holds further design docs that are not in this repo, such 
 - **Licences** (`docs/LICENSING.md`; owner, 23 Nov 2026: "any permissive licence that works", compatibility is the concern):
   - MIT for our new code; Unlicense for changes to Greaseweazle's files; CERN-OHL-P-2.0 for hardware; CC BY 4.0 for docs (⚠ the exact choices await confirmation).
   - **Never copy GPL code** (pico1541-rs, OpenCBM, Pi1541, B-em, jsbeeb, MiSTer) into our firmware or tools. Use program boundaries, permissive terms from the author, or clean-room work from specifications.
+- **Private material goes in `not-for-github/`** (git-ignored; owner, 23 Dec 2026): notes about people, drafts of messages to them, plans for gifts, handover archives. Put it there from the start, never in `docs/`.
 - **Commits:** commit only when asked. Add a machine-generated note to commit messages for mixed code.
 
 ## Code style
@@ -158,7 +159,7 @@ Test flux files (`tests/bench`, `tests/patterns`) are generated on the first run
 5. **Double-buffered Write Sector FDC** (future).
 6. **Mixed-encoding discs** (`docs/MIXED_ENCODING_DISCS.md`): make our own FM+MFM test discs with a per-track gw diskdef, then a session test switching encoding per request; also Acorn 40/80 dual-format discs (shared track 0, data stored twice: at T for 80-track drives and 2T for 40-track drives; read single- and double-stepped in one session; copy off and reformat); cache keyed by encoding and physical cylinder; virtual disc needs per-track cell rates.
 7. **Requirements doc:** P7-D43 is not in the project's copy of `REQUIREMENTS_ALL_PHASES.md` yet.
-8. **Piers Finlayson** (One ROM's maintainer): his pico1541-rs (xum1541 on the Pico, GPL-3.0, Rust) overlaps our Commodore plans. He may help as a developer, especially on the Commodore side. Contact is the owner's decision; see `docs/RELATED_PROJECTS.md` §3. His pico1541 code is GPL-3.0, so it can't be merged into ours: share knowledge and specs, build separate images, or ask him for MIT terms (`docs/LICENSING.md`).
+8. **Piers Finlayson's pico1541-rs** (xum1541 on the Pico, GPL-3.0, Rust) overlaps our Commodore plans. It is GPL-3.0, so it can't be merged into ours (`docs/LICENSING.md`). The owner's notes on related projects are in `not-for-github/RELATED_PROJECTS.md`.
 9. **Future, only after items 1–7 are proven: MiSTer Floppy compatibility** (`docs/MISTER_FLOPPY_STUDY.md`). The aim is to support FPGA projects beyond the Spectrum Next. It uses one MiSTer user port connector (USB3-A, 7 open-drain lines) with two routes:
    - **Route A**, for cores that already support MiSTer Floppy (Minimig): behave exactly like a MiSTer Floppy. PIO forwards the fast lines (WDATA, WGATE, SIDE1, RDATA, INDEX), and the RP2350 emulates the board's MCP23018 at I²C 0x20 for the slow ones. The RP2350 plays little part.
    - **Route B**, for other cores: the full Greaseweazle protocol over the connector, as over RS232 but faster (UART first, then SPI).

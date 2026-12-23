@@ -149,7 +149,7 @@ The Next is a Spectrum platform, so the +D and +3 come first in priority, testin
   - The flux engine needs a GCR decoder/encoder and per-zone timing, with no hardware change. ⚠ Greaseweazle's host tools already handle 1541 images; check that its format code can be reused.
 - **Not covered:** connecting real Commodore drives or an SD2IEC to the Next. That needs a DIN-6 IEC socket and three or more open-collector GPIOs, and none are spare. The two spare 74LS07 gates are not enough on their own.
 - **Priority:** after the +D, +3 and Acorn guests.
-- **Related work (23 Nov 2026):** Piers Finlayson's [pico1541-rs](https://github.com/piersfinlayson/pico1541-rs) is the host side of the same bus (an xum1541 on the Pico). See `docs/RELATED_PROJECTS.md` §2 for the overlap, and for asking him to help with this mode.
+- **Related work (23 Nov 2026):** Piers Finlayson's [pico1541-rs](https://github.com/piersfinlayson/pico1541-rs) is the host side of the same bus (an xum1541 on the Pico). See `not-for-github/RELATED_PROJECTS.md` §2 for the overlap, and for asking him to help with this mode.
 
 **How many address lines for a general-purpose FDC replacement? (18 Nov 2026)** The board is meant as a platform for any FDC, not only the Next's. These are the register-select lines of the likely controllers, with any separate latch or companion chip counted alongside:
 
