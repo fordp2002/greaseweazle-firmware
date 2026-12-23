@@ -84,6 +84,7 @@ The debug header and the RS232 port share UART0: GP33 is RX and GP34 is TX.
 - **(!) Pin 1 is +5 V,** from the carrier's 5 V rail through R8 (0R). Leave R8 out if you don't want the header to supply 5 V. A USB-serial lead's own 5 V pin should not go to pin 1, or the lead and the board would feed each other's 5 V. The UART itself is 3.3 V logic.
 - **(!) Jack pinout.** The pads come from LCSC's own footprint for C2939183, and they match KiCad's PJ320E pattern pad for pad: 4# = tip, 3# = ring (R1), 2# = R2, 5# = sleeve, 6# = mounting. HOOYA's drawing doesn't name the contacts, so before soldering the jack, plug in a 3.5 mm plug and check tip, ring and sleeve with a meter.
 - A lead for a legacy DB9 port needs three wires: tip to the host's TXD, ring to the host's RXD, and sleeve to GND. That is a null-modem crossing, because the jack's tip is this board's RXD.
+- **The PC lead and the port's test plan:** `RS232_TEST_PLAN.md`.
 
 ## Power
 
