@@ -15,6 +15,38 @@ sessions; maintained as testing goes on.
 
 ---
 
+## 23 December 2026
+
+### 1. FlashFloppy: a written Commodore 1541 track in an HFE v3 image loses its syncs
+
+A 1541 disc as an HFE v3 image (35 tracks at the four zone rates, built
+with the host software's `HFE` writer at `version = 3`) reads perfectly on
+the Gotek (FlashFloppy 3.44 with our background-write changes, which do not
+touch `hfe.c`). Writing any track of it spoils the track, whoever writes:
+
+- `gw write --tracks c=0:h=0` of the same disc's `.d64` failed its verify
+  three times, as did the fork's own logical write.
+- Read back, every sync byte is `10111111` instead of `11111111`, so the
+  track has no sync at all and no sector can be found; its revolution is
+  206.6 ms instead of 200.0.
+
+The cause seems to be the v3 write path in `src/image/hfe.c`: a written byte
+whose low nibble is all ones looks like an opcode, so it gets a bit flipped
+(`if ((b & 0xf) == 0xf) b ^= 2;`, with the comment that such a run "is
+garbage or the file needs twice the bitrate"). A GCR sync is ten or more ones
+in a row, so every sync byte is caught. The longer revolution looks like the
+image's `OP_SkipBits` being overwritten with `OP_Nop`, as the comment there
+says it would be.
+
+What works: the same disc as HFE v1 with `hfe-rpm = 300` in `FF.CFG`, so
+that each track is one revolution long and its length sets its zone rate.
+On that, the fork's whole-track and sector writes all read back exactly,
+by `gw read` too, every zone at 200.0 ms (stock `gw write` not yet tried on it). MFM is not affected (never two ones in a row). FM 0xFF
+bytes are all ones in the cells too, so an FM image in v3 would probably be
+caught the same way; we have not tried it.
+
+---
+
 ## 18 December 2026
 
 ### 1. `gw write` without `--precomp` failed on a weak patch that 125 ns got through
