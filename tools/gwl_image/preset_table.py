@@ -30,6 +30,10 @@ class Preset:
     hskew: int
     fixed_h: int = None  # H in every ID, or None for the head's number
     swap_h: bool = False  # H in the IDs is the other head's number
+    gcr: bool = False    # Commodore GCR (else FM or MFM, by mfm)
+    # Commodore GCR's speed zones: (first cylinder, last, sectors, kbit/s),
+    # every head alike. sectors and rate_kbps above are the first zone's.
+    zones: tuple = ()
 
     def id_h(self, head):
         """H in the IDs of the track under `head`."""
@@ -139,6 +143,8 @@ PRESETS = {
     "zx.watford.ds80": Preset(118, 80, 2, True, 250, 300, 10, 512, 0, True, 40, 50, 22, 36, 0x4E, 1, 0, 0),
     "apricot.single": Preset(119, 70, 1, True, 250, 300, 9, 512, 1, True, 80, 50, 22, 84, 0x4E, 1, 0, 0),
     "apricot.double": Preset(120, 80, 2, True, 250, 300, 9, 512, 1, True, 80, 50, 22, 84, 0x4E, 1, 0, 0),
+    "commodore.1541": Preset(121, 40, 1, False, 308, 300, 21, 256, 0, False, 10, 0, 9, 9, 0x55, 1, 0, 0, gcr=True, zones=((0, 16, 21, 308), (17, 23, 19, 286), (24, 29, 18, 267), (30, 39, 17, 250))),
+    "commodore.1571": Preset(122, 35, 2, False, 308, 300, 21, 256, 0, False, 10, 0, 9, 9, 0x55, 1, 0, 0, gcr=True, zones=((0, 16, 21, 308), (17, 23, 19, 286), (24, 29, 18, 267), (30, 34, 17, 250))),
 }
 
 # Their tracks are not all alike, so gwl_image can't offer them.

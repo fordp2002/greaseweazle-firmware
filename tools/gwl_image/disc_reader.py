@@ -122,6 +122,9 @@ def check_firmware(gw, fmt, commands, fdc):
         raise UsageError(f"This firmware speaks logical protocol {lg.api_version}; "
                          "protocol 2 is needed")
     if not lg.can_read(fmt.encoding):
+        if fmt.gcr:
+            raise UsageError(f"Firmware {lg.version} can't read Commodore GCR: Greaseweazle "
+                             "Logical 2.14 or later is needed")
         raise UsageError(f"This firmware can't read {gl.LENC_NAMES[fmt.encoding]}")
     if fmt.sector_size > 128 << lg.max_size_code:
         raise UsageError(f"This firmware can't read {fmt.sector_size}-byte sectors")
@@ -137,6 +140,14 @@ def check_firmware(gw, fmt, commands, fdc):
                              f"{fmt.name} is {fmt.preset}")
         if fdc and not fw.fork_features & gl.GW_FEAT_FDC:
             raise UsageError("FDC needs the FDC engine (the -fdc firmware image)")
+
+
+def check_rate(fmt, rate):
+    """A rate given by the user is for every track: not for a format whose
+    tracks each have their zone's rate."""
+    if rate and fmt.zones:
+        raise UsageError(f"{fmt.description} has a rate for each speed zone, so --rate can't "
+                         "be given")
 
 
 NO_DRIVE = ("No drive answers: track 0 was never found. Is a drive connected and powered, "
@@ -165,19 +176,20 @@ class DiscReader:
         with one command. Returns ({position: Sector}, [ReadResult])."""
         fmt, opt, gw = self.fmt, self.opt, self.gw
         flags = (gl.FLAG_ANY_HEAD if fmt.any_head else 0) | (gl.FLAG_NO_CACHE if no_cache else 0)
-        rate = opt.rate or fmt.rate_kbps
+        rate = opt.rate or fmt.rate_on(cyl)
+        c_id = fmt.id_cyl(cyl, head)
         got = {}
         results = []
         if how == "sector":
             for p in positions:
-                r = gw.read_sector(fmt.encoding, cyl, head, fmt.first_id + p, fmt.sector_size,
+                r = gw.read_sector(fmt.encoding, c_id, head, fmt.first_id + p, fmt.sector_size,
                                    flags, rate, opt.revs)
                 results.append(r)
                 got[p] = r.sectors[0]
             return got, results
         for run in runs(positions, gw.logical.sectors_per_request(fmt.sector_size)):
             if how == "track":
-                r = gw.read_track(fmt.encoding, cyl, head, fmt.first_id + run[0], len(run),
+                r = gw.read_track(fmt.encoding, c_id, head, fmt.first_id + run[0], len(run),
                                   fmt.sector_size, flags, rate, opt.revs)
             else:
                 r = gw.read_sectors(fmt.preset, cyl, head, run[0], len(run), fmt.sector_size,
@@ -193,7 +205,8 @@ class DiscReader:
         best = {}
         results = []
         for attempt in range(1 + self.opt.retries):
-            want = [p for p in range(self.fmt.sectors) if p not in best or not best[p].good]
+            want = [p for p in range(self.fmt.sectors_on(cyl))
+                    if p not in best or not best[p].good]
             if not want:
                 break
             # Asking again without NO_CACHE lets the firmware answer good
@@ -229,12 +242,13 @@ class DiscReader:
                     track.problems.append(f"C{cyl} H{head} {how}: "
                                           f"{gl.ACK_NAMES.get(r.status, r.status)}")
         first = track.reads[0]
-        for p in range(fmt.sectors):
+        nsec = fmt.sectors_on(cyl)
+        for p in range(nsec):
             s = first.sectors[p]
             if not s.good:
                 track.problems.append(f"C{cyl} H{head} R{fmt.first_id + p}: {s.status_name}")
         for cr in track.reads[1:]:
-            for p in range(fmt.sectors):
+            for p in range(nsec):
                 a, b = first.sectors[p], cr.sectors[p]
                 where = f"C{cyl} H{head} R{fmt.first_id + p}"
                 if a.good != b.good:
@@ -263,7 +277,7 @@ def compare_image(fmt, image, ref, tracks, absent=()):
     diffs = []
     for cyl, head in tracks:
         base = fmt.track_offset(cyl, head)
-        for p in range(fmt.sectors):
+        for p in range(fmt.sectors_on(cyl)):
             off = base + p * fmt.sector_size
             if (cyl, head, p) in absent:
                 diffs.append(f"C{cyl} H{head} R{fmt.first_id + p}: not in the file")

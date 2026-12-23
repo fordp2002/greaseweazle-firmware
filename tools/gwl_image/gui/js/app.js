@@ -256,6 +256,28 @@ function loadSettings()
 
 // --- Start-up ----------------------------------------------------------------------
 
+// A format's sectors per track and rate: Commodore GCR has a speed zone for
+// each band of tracks, with fewer sectors at lower rates further in.
+function sectorsText(f)
+{
+	if (!f.zones.length)
+	{
+		return f.sectors + " sectors";
+	}
+	const n = f.zones.map((z) => z[2]);
+	return Math.min(...n) + " to " + Math.max(...n) + " sectors (by zone)";
+}
+
+function rateText(f)
+{
+	if (!f.zones.length)
+	{
+		return f.rate_kbps + " kbit/s";
+	}
+	const r = f.zones.map((z) => z[3]);
+	return Math.min(...r) + " to " + Math.max(...r) + " kbit/s";
+}
+
 function formatByName(name)
 {
 	return GWL.hello.formats.find((f) => f.name === name);
@@ -535,7 +557,7 @@ function fillFormats(want)
 function showFormat()
 {
 	const f = formatByName($("sel-format").value);
-	$("fmt-facts").textContent = f.cyls + " tracks × " + f.heads + " side" + (f.heads > 1 ? "s" : "") + ", " + f.sectors + " sectors of " + f.sector_size + " bytes, " + f.encoding + " at " + f.rate_kbps + " kbit/s. " + (chosenMode() === "read" ? "Saved as a " : "Written from a ") + f.extensions[0] + " file.";
+	$("fmt-facts").textContent = f.cyls + " tracks × " + f.heads + " side" + (f.heads > 1 ? "s" : "") + ", " + sectorsText(f) + " of " + f.sector_size + " bytes, " + f.encoding + " at " + rateText(f) + ". " + (chosenMode() === "read" ? "Saved as a " : "Written from a ") + f.extensions[0] + " file.";
 }
 
 // --- Step 1: the Greaseweazle --------------------------------------------------------
@@ -1084,7 +1106,7 @@ function showSummary(s)
 		return;
 	}
 	const f = formatByName(s.format);
-	const all = f.cyls * f.heads * f.sectors;
+	const all = f.total_sectors;
 	const done = GWL.jobKind === "write" ? " written" : "";
 	$(target).textContent = s.good + "/" + s.total + " sectors" + done + " · " + s.tracks + "/" + f.cyls * f.heads + " tracks · " + s.elapsed_s + " s";
 	$("meter").style.width = (GWL.jobKind === viewKind() ? 100 * s.good / all : 0).toFixed(1) + "%";

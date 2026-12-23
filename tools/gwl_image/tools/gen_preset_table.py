@@ -8,8 +8,10 @@ The firmware's table (gw-next src/presets_table.c) is itself generated from
 the Greaseweazle host's diskdefs, so gwl_image, the firmware and `gw` all
 lay a track out the same way. Presets whose tracks differ from one another,
 or that mix sector sizes or number their sectors from a list, are left out:
-gwl_image gives every track of a disc the same layout. The one difference
-allowed is H in the IDs: the Commodore 1581 has head 0's as 1, and head 1's 0.
+gwl_image gives every track of a disc the same layout. The differences
+allowed are H in the IDs (the Commodore 1581 has head 0's as 1, and head
+1's 0) and the speed zones of Commodore GCR (the 1541, 1571), whose tracks
+differ only in their sector count and rate: those are given as `zones`.
 
     tools/gen_preset_table.py [path/to/presets_table.c]
 """
@@ -54,6 +56,10 @@ class Preset:
     hskew: int
     fixed_h: int = None  # H in every ID, or None for the head's number
     swap_h: bool = False  # H in the IDs is the other head's number
+    gcr: bool = False    # Commodore GCR (else FM or MFM, by mfm)
+    # Commodore GCR's speed zones: (first cylinder, last, sectors, kbit/s),
+    # every head alike. sectors and rate_kbps above are the first zone's.
+    zones: tuple = ()
 
     def id_h(self, head):
         """H in the IDs of the track under `head`."""
@@ -79,6 +85,26 @@ def swapped_heads(layouts, rules):
             and (a[6], b[6]) == ("1", "0"))
 
 
+def gcr_zones(layouts, rules, cyls, heads):
+    """A GCR preset's rules as zones, or None if they aren't zones: every
+    head alike, one after another from cylinder 0 to the last, the layouts
+    the same but for sector count and rate."""
+    all_heads = (1 << heads) - 1
+    zones, nxt, base = [], 0, None
+    for c0, c1, head_mask, layout in ((int(x) for x in r) for r in rules):
+        lay = layouts[layout]
+        if (c0 != nxt or head_mask & all_heads != all_heads
+                or "PL_C64_GCR" not in lay[0].split("|")):
+            return None
+        rest = lay[:1] + lay[2:3] + lay[4:]
+        if base is not None and rest != base:
+            return None
+        base = rest
+        zones.append((c0, c1, int(lay[3]), int(lay[1])))
+        nxt = c1 + 1
+    return tuple(zones) if nxt == cyls else None
+
+
 def generate(text):
     layouts = rows(text, "preset_layouts")
     rules = rows(text, "preset_rules")
@@ -95,6 +121,14 @@ def generate(text):
         (flags, rate, rpm, nsec, size, first_id, h, interleave, cskew, hskew,
          gap1, gap2, gap3, gap4a, gap_byte, _nr_ids) = layouts[layout]
         flags = flags.split("|")
+        zones = None
+        if "PL_C64_GCR" in flags:
+            zones = gcr_zones(layouts, rules[int(first_rule):int(first_rule) + int(nr_rules)],
+                              cyls, heads)
+            if zones is None:
+                left_out.append(name)
+                continue
+            nr_rules, c1, head_mask = 1, cyls - 1, all_heads
         if (int(nr_rules) != 1 or c0 != 0 or c1 < cyls - 1 or head_mask & all_heads != all_heads
                 or "PL_SIZE_LIST" in flags or "PL_ID_LIST" in flags):
             left_out.append(name)
@@ -104,6 +138,8 @@ def generate(text):
                   int(gap2), int(gap3)]
         text_values = ", ".join(str(v) for v in values)
         fixed_h = ", None, True" if swap else f", {int(h)}" if "PL_FIXED_H" in flags else ""
+        if zones:
+            fixed_h += f", gcr=True, zones={zones!r}"
         lines.append(f'    "{name}": Preset({text_values}, 0x{int(gap_byte, 16):02X}, '
                      f"{int(interleave)}, {int(cskew)}, {int(hskew)}{fixed_h}),")
     out = HEADER + "PRESETS = {\n" + "\n".join(lines) + "\n}\n"

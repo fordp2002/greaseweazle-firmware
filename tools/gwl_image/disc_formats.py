@@ -15,7 +15,14 @@ are two), cylinder 1 head 0, ... Most image files are exactly that:
     SSD, ADS, ADM, OPD (40 tracks)                         one side
     DSD, ADL, ADF, MGT, TRD, OPD, D80, ST, MSX, HDM, IMG   two sides
 
-so a track starts at (cyl x heads + head) x the track's size. The others:
+so a track starts at (cyl x heads + head) x the track's size, or, for
+Commodore GCR, whose four speed zones have 21, 19, 18 or 17 sectors to a
+track, at the sum of the tracks before it:
+
+    D64       (Commodore 1541) 35 or 40 tracks, perhaps with an error byte
+              for each sector after them
+
+The others:
 
     DSK       (Spectrum +3, Amstrad) holds the sectors in a container
     D81       (Commodore 1581) has head 1's track before head 0's
@@ -25,6 +32,11 @@ so a track starts at (cyl x heads + head) x the track's size. The others:
     VDK       (Dragon) has a header
 
 disc_images.py turns each kind of file into the plain dump and back.
+
+Commodore GCR (the 1541) needs Greaseweazle Logical 2.14 or later. Its
+headers number the tracks from 1, so a request asks for C = cylinder + 1
+(id_cyl()), and carry the disk ID, which a 1541 checks on every sector: it
+comes from the BAM (disk_id()) when writing.
 
 Most formats are presets of the firmware. The Amstrad CPC's are not (their
 `preset` is None): they can be read and written only with the commands that
@@ -36,8 +48,13 @@ platform the most common first (the owner's order, 15 December 2026).
 
 from dataclasses import dataclass, replace
 
-from gw_link import LENC_FM, LENC_MFM
+from gw_link import LENC_C64_GCR, LENC_FM, LENC_MFM
 from preset_table import PRESETS, Preset
+
+# Commodore: the BAM is track 18 (cylinder 17) sector 0; the disk ID is at
+# A2-A3 in it.
+BAM_CYL = 17
+BAM_DISK_ID = 0xA2
 
 
 @dataclass(frozen=True)
@@ -57,17 +74,68 @@ class DiscFormat:
     layout: Preset       # the track layout, for Write Track (66)
     platform: str = ""   # the window's first choice: Acorn DFS, ZX Spectrum, ...
     label: str = ""      # the format's name within its platform
+    # Speed zones (Commodore GCR): (first cylinder, last, sectors, kbit/s).
+    # sectors and rate_kbps above are then the most (the first zone's).
+    zones: tuple = ()
+
+    @property
+    def gcr(self):
+        return self.encoding == LENC_C64_GCR
+
+    def sectors_on(self, cyl):
+        """Sectors on each track of cylinder `cyl`."""
+        for c0, c1, nsec, _rate in self.zones:
+            if c0 <= cyl <= c1:
+                return nsec
+        return self.sectors
+
+    def rate_on(self, cyl):
+        """The data rate of cylinder `cyl`'s tracks, in kbit/s."""
+        for c0, c1, _nsec, rate in self.zones:
+            if c0 <= cyl <= c1:
+                return rate
+        return self.rate_kbps
+
+    def track_size(self, cyl):
+        """Bytes of data on each track of cylinder `cyl`."""
+        return self.sectors_on(cyl) * self.sector_size
+
+    def id_cyl(self, cyl, head):
+        """C in the IDs of the track: Commodore GCR numbers its tracks from 1,
+        on from the first side's last on the second (1571)."""
+        if self.gcr:
+            return head * self.layout.cyls + cyl + 1
+        return cyl
 
     @property
     def track_bytes(self):
+        """Bytes on a track, for formats whose tracks are all alike."""
+        assert not self.zones, "a zoned format's tracks differ: use track_size()"
         return self.sectors * self.sector_size
 
     @property
     def image_bytes(self):
+        if self.zones:
+            return self.track_offset(self.cyls, 0)
         return self.cyls * self.heads * self.track_bytes
 
+    @property
+    def total_sectors(self):
+        return sum(self.sectors_on(c) for c in range(self.cyls)) * self.heads
+
     def track_offset(self, cyl, head):
+        if self.zones:
+            before = sum(self.track_size(c) for c in range(cyl)) * self.heads
+            return before + head * self.track_size(cyl)
         return (cyl * self.heads + head) * self.track_bytes
+
+    def disk_id(self, image):
+        """Commodore GCR: the disk ID's two bytes from the BAM, in its order
+        (as Write Track and Write Sectors take them); else None."""
+        if not self.gcr or self.cyls <= BAM_CYL:
+            return None
+        at = self.track_offset(BAM_CYL, 0) + BAM_DISK_ID
+        return bytes(image[at:at + 2])
 
 
 def _format(name, image_type, platform, label, description, any_head=None, layout=None):
@@ -77,10 +145,19 @@ def _format(name, image_type, platform, label, description, any_head=None, layou
     H = 1 on side 1."""
     p = layout or PRESETS[name]
     if any_head is None:
-        any_head = p.fixed_h is not None or p.swap_h
+        any_head = p.fixed_h is not None or p.swap_h or p.gcr
+    encoding = LENC_C64_GCR if p.gcr else LENC_MFM if p.mfm else LENC_FM
     return DiscFormat(name, p.number, image_type, p.cyls, p.heads, p.sectors, p.sector_size,
-                      p.first_id, LENC_MFM if p.mfm else LENC_FM, p.rate_kbps, any_head,
-                      description, p, platform, label)
+                      p.first_id, encoding, p.rate_kbps, any_head,
+                      description, p, platform, label, p.zones)
+
+
+def _c1541(name, cyls, label):
+    """The 1541's disc: the firmware's preset has 40 tracks; most discs, and
+    .d64 files, have 35."""
+    f = _format("commodore.1541", "D64", "Commodore", label, "Commodore " + label)
+    zones = tuple((c0, min(c1, cyls - 1), n, r) for c0, c1, n, r in f.zones if c0 < cyls)
+    return replace(f, name=name, cyls=cyls, zones=zones)
 
 
 def _dfs(name, label):
@@ -149,6 +226,8 @@ FORMATS = {f.name: f for f in (
     _amstrad("amstrad.pcw.180", "PCW, 180K (CF2; also Spectrum +3)", PRESETS["zx.3dos.ss40"]),
     _amstrad("amstrad.pcw.720", "PCW, 720K (CF2DD; 80 tracks, double-sided)",
              PRESETS["zx.3dos.ds80"]),
+    _c1541("commodore.1541", 35, "1541, 170K (35 tracks, 5.25in)"),
+    _c1541("commodore.1541.40", 40, "1541, 40 tracks (192K)"),
     _on("Commodore", "Commodore", "D81", "commodore.1581", "1581, 800K (3.5in)"),
     _on("Atari ST", "Atari ST", "ST", "atarist.720", "720K (double-sided, 9 sectors)"),
     _on("Atari ST", "Atari ST", "ST", "atarist.360", "360K (single-sided, 9 sectors)"),
@@ -189,7 +268,8 @@ FORMATS = {f.name: f for f in (
 
 EXTENSIONS = {"SSD": (".ssd",), "DSD": (".dsd",), "ADS": (".ads",), "ADM": (".adm",),
               "ADL": (".adl",), "ADF": (".adf",), "DSK": (".dsk",), "MGT": (".mgt",),
-              "TRD": (".trd",), "OPD": (".opd",), "D80": (".d80",), "D81": (".d81",), "ST": (".st",),
+              "TRD": (".trd",), "OPD": (".opd",), "D80": (".d80",), "D64": (".d64",),
+              "D81": (".d81",), "ST": (".st",),
               "ATR": (".atr",), "MSX": (".dsk",), "VDK": (".vdk",), "JVC": (".dsk", ".jvc"),
               "FD": (".fd",), "HDM": (".hdm", ".xdf"), "IMG": (".img", ".ima")}
 PLATFORMS = list(dict.fromkeys(f.platform for f in FORMATS.values()))

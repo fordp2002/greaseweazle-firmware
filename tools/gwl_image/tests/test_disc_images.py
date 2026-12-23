@@ -244,7 +244,7 @@ def test_demo_trdos_disc_is_one_flashfloppy_would_load():
 
 def track_of(fmt, image, cyl, head):
     off = fmt.track_offset(cyl, head)
-    return image[off:off + fmt.track_bytes]
+    return image[off:off + fmt.track_size(cyl)]
 
 
 @pytest.mark.parametrize("name", list(FORMATS))
@@ -256,7 +256,8 @@ def test_every_format_saves_and_loads(name):
     assert loaded.image == image and not loaded.padded and not loaded.problems
     assert disc_images.load_to_compare(fmt, data).image == image
     assert fmt in disc_images.fits(data)
-    for cyl, head, pos in ((0, 0, 0), (2, fmt.heads - 1, 3), (fmt.cyls - 1, 0, fmt.sectors - 1)):
+    last = fmt.cyls - 1
+    for cyl, head, pos in ((0, 0, 0), (2, fmt.heads - 1, 3), (last, 0, fmt.sectors_on(last) - 1)):
         off = disc_images.sector_offset(fmt, cyl, head, pos)
         want = track_of(fmt, image, cyl, head)[pos * fmt.sector_size:(pos + 1) * fmt.sector_size]
         got = data[off:off + fmt.sector_size]

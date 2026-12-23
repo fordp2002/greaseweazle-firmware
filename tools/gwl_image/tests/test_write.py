@@ -67,7 +67,7 @@ def disc_image(disc, fmt, step=1):
     out = bytearray(fmt.image_bytes)
     for cyl in range(fmt.cyls):
         for head in range(fmt.heads):
-            for p in range(fmt.sectors):
+            for p in range(fmt.sectors_on(cyl)):
                 s = disc.sector(cyl * step, head, fmt.first_id + p)
                 off = fmt.track_offset(cyl, head) + p * fmt.sector_size
                 out[off:off + fmt.sector_size] = s["data"]
@@ -118,7 +118,7 @@ def test_check_image():
 @pytest.mark.parametrize("command", ["sectors", "track"])
 def test_format_and_write_every_format(name, command):
     fmt = FORMATS[name]
-    ser = FakeSerial(FakeDisc())  # a blank disc
+    ser = FakeSerial(FakeDisc(), fork_minor=14 if fmt.gcr else 10)  # a blank disc; GCR is 2.14
     image = image_for(fmt)
     if fmt.preset is None and command == "sectors":
         with pytest.raises(UsageError, match="no preset"):
@@ -126,7 +126,7 @@ def test_format_and_write_every_format(name, command):
         return
     done = write_disc(running(ser), fmt, WriteOptions("format", command), image)
     assert len(done) == fmt.cyls * fmt.heads
-    assert all(t.verified and not t.failed and t.good == fmt.sectors for t in done)
+    assert all(t.verified and not t.failed and t.good == fmt.sectors_on(t.cyl) for t in done)
     assert disc_image(ser.disc, fmt) == image
     cmd = gl.CMD_WRITE_TRACK if command == "track" else gl.CMD_WRITE_SECTORS
     assert {c for c, _, _ in ser.writes} == {cmd}

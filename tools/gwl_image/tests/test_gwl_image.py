@@ -49,7 +49,8 @@ def commands_sent(ser, cmd):
 def test_reads_every_format(tmp_path, name, command):
     fmt = FORMATS[name]
     image = random_image(fmt)
-    ser = FakeSerial(FakeDisc.from_image(fmt, image))
+    # GCR needs 2.14.
+    ser = FakeSerial(FakeDisc.from_image(fmt, image), fork_minor=14 if fmt.gcr else 10)
     code, data = run(tmp_path, ser, "read", name, "OUT", "--command", command)
     if fmt.preset is None and command == "sectors":
         assert code == 2 and data is None  # the firmware has no preset to name

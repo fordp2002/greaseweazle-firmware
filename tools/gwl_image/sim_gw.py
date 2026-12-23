@@ -10,6 +10,10 @@ ones it needs, Read Track (64), Read Sector (65) and Read Sectors (74,
 firmware's argument checks, from and to a FakeDisc. It has no sector
 cache, so nr_cached is always 0. It is a model written from the
 protocol header, not the firmware: real hardware has the last word.
+
+Commodore GCR (LENC_C64_GCR) is answered from fork_minor 14, as 2.14 does:
+C in the IDs is the track from 1, H isn't checked, sectors are 256 bytes,
+and each sector carries the disk ID, given in data_crc's place.
 """
 
 import random
@@ -20,8 +24,14 @@ import gw_link as gl
 from disc_formats import FORMATS, sector_order
 
 MISSING = b"MISSING SECTOR:"
-PRESETS = {f.preset: f for f in reversed(FORMATS.values()) if f.preset is not None}
-RATES = {gl.LENC_FM: (100, 300), gl.LENC_MFM: (200, 500)}
+# Each preset's format; where two share one (the 1541's 35 and 40 tracks),
+# the one with every cylinder of the preset.
+PRESETS = {}
+for _f in reversed(FORMATS.values()):
+    if _f.preset is not None and _f.cyls >= getattr(PRESETS.get(_f.preset), "cyls", 0):
+        PRESETS[_f.preset] = _f
+RATES = {gl.LENC_FM: (100, 300), gl.LENC_MFM: (200, 500), gl.LENC_C64_GCR: (200, 400)}
+GCR_ENCODINGS = 1 << gl.LENC_C64_GCR
 
 
 class FakeDisc:
@@ -39,16 +49,20 @@ class FakeDisc:
         disc = cls()
         image = image.ljust(fmt.image_bytes, b"\0")
         n = gl.size_code(fmt.sector_size)
+        disk_id = int.from_bytes(fmt.disk_id(image) or b"\0\0", "little")
         for cyl in range(fmt.cyls):
             for head in range(fmt.heads):
                 h = fmt.layout.id_h(head) if fmt.layout.swap_h else head
                 if head == 1 and side1_h is not None:
                     h = side1_h
+                if fmt.gcr:
+                    h = 0
                 base = fmt.track_offset(cyl, head)
                 disc.tracks[(cyl * step, head)] = [
-                    {"c": cyl, "h": h, "r": fmt.first_id + p, "n": n, "status": gl.LSEC_OK,
+                    {"c": fmt.id_cyl(cyl, head), "h": h, "r": fmt.first_id + p, "n": n,
+                     "status": gl.LSEC_OK, "id": disk_id if fmt.gcr else 0,
                      "data": image[base + p * fmt.sector_size:base + (p + 1) * fmt.sector_size]}
-                    for p in range(fmt.sectors)]
+                    for p in range(fmt.sectors_on(cyl))]
         return disc
 
     def sector(self, pcyl, head, r):
@@ -145,6 +159,14 @@ class FakeSerial:
 
     # --- The firmware ------------------------------------------------------
 
+    @property
+    def encodings(self):
+        """Read and write encodings: FM and MFM, and GCR from 2.14."""
+        return 0b11 | (GCR_ENCODINGS if self.fork_minor >= 14 else 0)
+
+    def _implemented(self, enc):
+        return enc in RATES and self.encodings & (1 << enc)
+
     def handle(self, cmd, args):
         if cmd == gl.CMD_GET_INFO:
             return self.get_info(args[0])
@@ -178,7 +200,7 @@ class FakeSerial:
         if self.logical and self.presets and cmd == gl.CMD_READ_SECTORS:
             return self.read_preset(args)
         if self.logical and self.fdc and cmd == gl.CMD_READ_SECTORS + gl.CMD_FDC_OFFSET:
-            return self.read_preset(args)
+            return self.read_preset(args, fdc=True)
         if self.logical and cmd == gl.CMD_WRITE_TRACK:
             return self.write_track(args)
         if self.logical and self.presets and cmd == gl.CMD_WRITE_SECTORS:
@@ -267,7 +289,7 @@ class FakeSerial:
             while max_sectors and 20 + max_sectors * (8 + 256) + 256 + 2 > self.buf_bytes:
                 max_sectors -= 1
             raw = struct.pack("<8B4IH", self.api_version, max_sectors, 3, 64, 2, self.fork_minor, 1, 6,
-                              self.buf_bytes, 0b11, 0b11, 0,
+                              self.buf_bytes, self.encodings, self.encodings, 0,
                               max(PRESETS) + 1 if self.presets else 0)
             return gl.ACK_OKAY, raw.ljust(32, b"\0")
         return gl.ACK_BAD_COMMAND, b""
@@ -276,11 +298,15 @@ class FakeSerial:
         enc, flags, rate, cyl_id, head_id, first, nr, n, _revs = struct.unpack("<BBHBBBBBB", args)
         if enc > 8:
             return 15, b""  # ACK_BAD_LOGICAL_ARGS
-        if enc not in RATES:
+        if not self._implemented(enc):
             return 16, b""  # ACK_NOT_IMPLEMENTED
         lo, hi = RATES[enc]
         if rate and not lo <= rate <= hi:
             return 17, b""  # ACK_BAD_RATE
+        if enc == gl.LENC_C64_GCR:
+            if n != 1:
+                return 14, b""  # ACK_BAD_SIZE_CODE
+            flags |= gl.FLAG_ANY_HEAD
         size = 128 << n
         if (nr == 0 or nr > 32 or (is_sector and nr != 1) or first + nr > 256
                 or 20 + nr * (8 + size) + size + 2 > self.buf_bytes):
@@ -288,15 +314,17 @@ class FakeSerial:
         rs = range(first, first + nr)
         return gl.ACK_OKAY, self.reply(enc, rs, cyl_id, head_id, n, flags, b"\0" * size)
 
-    def read_preset(self, args):
+    def read_preset(self, args, fdc=False):
         preset, cyl, head, first, count, flags, revs, _fill = struct.unpack("<HBBBBBBB", args)
         fmt = PRESETS.get(preset)
-        if fmt is None:
-            return 20, b""  # ACK_BAD_PRESET
+        if fmt is None or not self._implemented(fmt.encoding):
+            return 20, b""  # ACK_BAD_PRESET: not in this firmware's table
         if cyl >= fmt.cyls or head >= fmt.heads:
             return 21, b""  # ACK_PRESET_NO_TRACK
-        if count == 0 or first + count > fmt.sectors:
+        if count == 0 or first + count > fmt.sectors_on(cyl):
             return 15, b""
+        if fmt.gcr:
+            flags |= gl.FLAG_ANY_HEAD
         lo, hi = RATES[fmt.encoding]
         if not lo <= fmt.rate_kbps <= hi:
             return 17, b""
@@ -305,8 +333,8 @@ class FakeSerial:
             return 15, b""
         rs = range(fmt.first_id + first, fmt.first_id + first + count)
         missing = (MISSING * (size // len(MISSING) + 1))[:size]
-        return gl.ACK_OKAY, self.reply(fmt.encoding, rs, cyl, head, gl.size_code(size), flags,
-                                       missing)
+        return gl.ACK_OKAY, self.reply(fmt.encoding, rs, fmt.id_cyl(cyl, head), head,
+                                       gl.size_code(size), flags, missing)
 
     def reply(self, enc, rs, cyl_id, head_id, n, flags, missing):
         assert self.motor_on and self.unit is not None, "read with no drive running"
@@ -336,7 +364,7 @@ class FakeSerial:
             if status in (gl.LSEC_OK, gl.LSEC_DELETED):
                 good += 1
             c, h = (s["c"], s["h"]) if s else (0, 0)
-            entries += struct.pack("<6BH", status, c, h, r, n, 1, 0)
+            entries += struct.pack("<6BH", status, c, h, r, n, 1, s.get("id", 0) if s else 0)
             data += s["data"] if s and status in (0, 4, 5) else missing
         head = struct.pack("<8BIIHxx", 0, len(rs), good, 0, 1, self.cyl, self.head, enc,
                            200_000, 200_000, 1000)
@@ -368,11 +396,16 @@ class FakeSerial:
 
     def write_track(self, args):
         enc, flags, rate, nr, n, _g4a, _g1, _g2, _g3, _gb = struct.unpack("<BBHBBBBBBBx", args)
-        if enc not in RATES:
+        if not self._implemented(enc):
             return 16, b""  # ACK_NOT_IMPLEMENTED
         lo, hi = RATES[enc]
         if rate and not lo <= rate <= hi:
             return 17, b""  # ACK_BAD_RATE
+        if enc == gl.LENC_C64_GCR:
+            if n != 1:
+                return 14, b""  # ACK_BAD_SIZE_CODE
+            if flags & gl.WFLAG_IAM:
+                return gl.ACK_NOT_SUPPORTED, b""  # no index address mark in GCR
         size = 128 << n
         if nr == 0 or nr * (8 + size) > self.buf_bytes:
             return 15, b""  # ACK_BAD_LOGICAL_ARGS
@@ -382,11 +415,18 @@ class FakeSerial:
         def finish(data):
             sectors = []
             for i in range(nr):
-                c, h, r, sn, wflags = struct.unpack_from("<5B3x", data, i * 8)
+                c, h, r, sn, wflags, id1, id2 = struct.unpack_from("<7Bx", data, i * 8)
+                if enc == gl.LENC_C64_GCR:
+                    # No head or size in a GCR header; the disk ID instead.
+                    h, sn = 0, 1
                 sectors.append({"c": c, "h": h, "r": r, "n": sn,
                                 "status": gl.LSEC_DELETED if wflags & 1 else gl.LSEC_OK,
+                                "id": id1 | id2 << 8 if enc == gl.LENC_C64_GCR else 0,
                                 "data": data[nr * 8 + i * size:nr * 8 + (i + 1) * size]})
-            status = self._written(gl.CMD_WRITE_TRACK, sectors)
+            if enc == gl.LENC_C64_GCR and any(x["status"] == gl.LSEC_DELETED for x in sectors):
+                status = gl.ACK_NOT_SUPPORTED  # no deleted data mark in GCR
+            else:
+                status = self._written(gl.CMD_WRITE_TRACK, sectors)
             return struct.pack("<BBHII4x", status, nr, 3000 if status == 0 else 0,
                                200_000, 400_000)
 
@@ -394,36 +434,47 @@ class FakeSerial:
         return gl.ACK_OKAY, b""
 
     def write_preset(self, args, fdc):
-        preset, cyl, head, first, count, flags, _revs, _fill = struct.unpack("<HBBBBBBB", args)
+        preset, cyl, head, first, count, flags, revs, fill = struct.unpack("<HBBBBBBB", args)
         fmt = PRESETS.get(preset)
-        if fmt is None:
+        if fmt is None or not self._implemented(fmt.encoding):
             return 20, b""  # ACK_BAD_PRESET
         if cyl >= fmt.cyls or head >= fmt.heads:
             return 21, b""  # ACK_PRESET_NO_TRACK
-        if count == 0 or first + count > fmt.sectors:
+        nsec = fmt.sectors_on(cyl)
+        if count == 0 or first + count > nsec:
             return 15, b""
-        if not fdc and (first != 0 or count != fmt.sectors or flags & ~gl.PFLAG_DELETED):
+        if fmt.gcr and flags & gl.PFLAG_DELETED:
+            return gl.ACK_NOT_SUPPORTED, b""  # GCR has no deleted data mark
+        if not fdc and (first != 0 or count != nsec or flags & ~gl.PFLAG_DELETED):
             return gl.ACK_NOT_SUPPORTED, b""  # logical: whole tracks only
+        if fmt.gcr:
+            flags |= gl.FLAG_ANY_HEAD   # GCR headers have no head number
         if self.wrprot:
             return gl.ACK_WRPROT, b""
         size = fmt.sector_size
         n = gl.size_code(size)
 
-        def reply(status, statuses):
+        def reply(status, statuses, ids=None):
+            """ids: what each entry's data_crc holds (83 gives a GCR
+            sector's disk ID; the simulation gives 0 for a CRC)."""
+            ids = ids or [0] * len(statuses)
             good = sum(1 for st in statuses if st == gl.LSEC_OK)
             head_bytes = struct.pack("<8BIIHxx", status, count, good, 0, 1, self.cyl, self.head,
                                      fmt.encoding, 200_000, 400_000, 0)
+            c_id, h_id = fmt.id_cyl(cyl, head), (0 if fmt.gcr else head)
             return head_bytes + b"".join(
-                struct.pack("<6BH", st, cyl, head, fmt.first_id + first + i, n, 1, 0)
+                struct.pack("<6BH", st, c_id, h_id, fmt.first_id + first + i, n, 1, ids[i])
                 for i, st in enumerate(statuses))
 
         def finish_logical(data):
             lay = fmt.layout
-            h = lay.id_h(head)
+            h = 0 if fmt.gcr else lay.id_h(head)
             st = gl.LSEC_DELETED if flags & gl.PFLAG_DELETED else gl.LSEC_OK
-            sectors = [{"c": cyl, "h": h, "r": fmt.first_id + i, "n": n, "status": st,
-                        "data": data[i * size:(i + 1) * size]}
-                       for i in sector_order(fmt.sectors, lay, cyl, head)]
+            # Commodore GCR: max_revs and fill are the disk ID, BAM order.
+            disk_id = revs | fill << 8 if fmt.gcr else 0
+            sectors = [{"c": fmt.id_cyl(cyl, head), "h": h, "r": fmt.first_id + i, "n": n,
+                        "status": st, "id": disk_id, "data": data[i * size:(i + 1) * size]}
+                       for i in sector_order(nsec, lay, cyl, head)]
             status = self._written(gl.CMD_WRITE_SECTORS, sectors)
             ok = gl.LSEC_OK if status == gl.ACK_OKAY else gl.LSEC_NOT_WRITTEN
             return reply(status, [ok] * count)
@@ -436,9 +487,11 @@ class FakeSerial:
             if self.disc is None:
                 return reply(gl.ACK_NO_INDEX, [gl.LSEC_NOT_WRITTEN] * count)
             statuses = []
+            ids = []
             for i in range(count):
                 sec = self.disc.sector(self.cyl, self.head, fmt.first_id + first + i)
-                if (sec is None or sec["c"] != cyl or sec["n"] != n
+                ids.append(sec.get("id", 0) if sec and fmt.gcr else 0)
+                if (sec is None or sec["c"] != fmt.id_cyl(cyl, head) or sec["n"] != n
                         or not (flags & gl.FLAG_ANY_HEAD or sec["h"] == head)):
                     statuses.append(gl.LSEC_NOT_FOUND)
                     continue
@@ -451,7 +504,7 @@ class FakeSerial:
                                     else gl.LSEC_OK)
                 else:
                     statuses.append(gl.LSEC_OK)
-            return reply(gl.ACK_OKAY, statuses)
+            return reply(gl.ACK_OKAY, statuses, ids)
 
         self.pending = (count * size, finish_fdc if fdc else finish_logical)
         return gl.ACK_OKAY, b""
@@ -471,6 +524,28 @@ def trdos_info(name, files=0):
     return bytes(info)
 
 
+def c1541_bam(name, disk_id):
+    """A 1541 BAM (track 18 sector 0) for an empty disc: the directory at
+    18/1, DOS version A, every block of tracks 1-35 free but the BAM's and
+    the directory's; the name and disk ID padded with shifted spaces."""
+    bam = bytearray(256)
+    bam[0:4] = bytes([18, 1, 0x41, 0])
+    for t in range(1, 36):
+        nsec = 21 if t <= 17 else 19 if t <= 24 else 18 if t <= 30 else 17
+        free = (1 << nsec) - 1
+        if t == 18:
+            free &= ~0b11
+        bam[4 * t:4 * t + 4] = bytes([bin(free).count("1"), free & 0xFF, free >> 8 & 0xFF,
+                                      free >> 16])
+    bam[0x90:0xA0] = name[:16].ljust(16, b"\xa0")
+    bam[0xA0:0xA2] = b"\xa0\xa0"
+    bam[0xA2:0xA4] = disk_id
+    bam[0xA4] = 0xA0
+    bam[0xA5:0xA7] = b"2A"
+    bam[0xA7:0xAB] = b"\xa0" * 4
+    return bytes(bam)
+
+
 def demo_disc(fmt, seed=1):
     """A disc in `fmt` with something to look at, and three faults:
     C2 H0's third sector always has a bad data CRC, C3 H0's fifth sector
@@ -486,6 +561,8 @@ def demo_disc(fmt, seed=1):
         image[256:264] = bytes(8)
     elif fmt.image_type == "TRD":
         image[0x800:0x900] = trdos_info(b"GWLDEMO")
+    elif fmt.gcr:
+        image[fmt.track_offset(17, 0):fmt.track_offset(17, 0) + 256] = c1541_bam(b"GWLDEMO", b"GW")
     else:
         boot = b"Greaseweazle Logical demo disc"
         image[:len(boot)] = boot

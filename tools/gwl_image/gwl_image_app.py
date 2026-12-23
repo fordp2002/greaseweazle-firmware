@@ -40,8 +40,8 @@ import disc_writer
 from disc_formats import EXTENSIONS, FORMATS
 from disc_writer import DiscWriter, WriteOptions, check_image, check_mode
 from disc_reader import (COMMANDS, DRIVES, NO_DRIVE, DiscReader, ReadOptions, UsageError,
-                         check_commands, check_firmware, command_name, compare_image,
-                         parse_list)
+                         check_commands, check_firmware, check_rate, command_name,
+                         compare_image, parse_list)
 
 VERSION = "0.1"
 HERE = Path(__file__).resolve().parent
@@ -205,6 +205,7 @@ class Session:
                          "cyls": f.cyls, "heads": f.heads, "sectors": f.sectors,
                          "sector_size": f.sector_size, "first_id": f.first_id,
                          "encoding": gl.LENC_NAMES[f.encoding], "rate_kbps": f.rate_kbps,
+                         "total_sectors": f.total_sectors, "zones": f.zones,
                          "preset": f.preset, "extensions": EXTENSIONS[f.image_type]}
                         for f in FORMATS.values()],
             "commands": [{"id": k, "name": v} for k, v in COMMANDS.items()],
@@ -251,8 +252,10 @@ class Session:
             disc, self._sim_image = sim_gw.demo_disc(fmt)
             if device != SIMULATED:
                 disc = None
+            # Commodore GCR needs 2.14; otherwise the oldest firmware the window takes.
             ser = sim_gw.FakeSerial(disc, fdc=True, rev_s=self._sim_rev_s,
-                                    drive=not device.endswith("nodrive"))
+                                    drive=not device.endswith("nodrive"),
+                                    fork_minor=14 if fmt.gcr else 10)
             gw = gl.Greaseweazle(ser, trace=self._on_trace)
         else:
             gw = gl.Greaseweazle.open(device, trace=self._on_trace)
@@ -419,8 +422,8 @@ class Session:
                         "is it the drive chosen? (A Gotek is often drive 1 on the Shugart bus.)"}
             gw.head(0)
             flags = gl.FLAG_NO_CACHE | (gl.FLAG_ANY_HEAD if fmt.any_head else 0)
-            r = gw.read_track(fmt.encoding, 0, 0, fmt.first_id, 1, fmt.sector_size, flags,
-                              fmt.rate_kbps, 2)
+            r = gw.read_track(fmt.encoding, fmt.id_cyl(0, 0), 0, fmt.first_id, 1,
+                              fmt.sector_size, flags, fmt.rate_on(0), 2)
             wrprot = False
             if mode != "read" and r.status != gl.ACK_NO_INDEX:
                 # Probe Drive reads the write-protect line (and leaves the motor be).
@@ -496,6 +499,7 @@ class Session:
                               int(params.get("rate") or 0))
         if not 0 <= options.retries <= 20 or not 0 <= options.revs <= 10:
             raise UsageError("Retries must be 0 to 20, and revolutions 0 to 10")
+        check_rate(fmt, options.rate)
         only = params.get("only")
         if only:
             if fmt is not self._fmt or self._image is None:
@@ -540,7 +544,7 @@ class Session:
                                        if self._state in ("reading", "writing") else 0)
             done = self._reads if self._mode == "read" else self._writes
             good = sum(t.good for t in done.values())
-            total = len(done) * (self._fmt.sectors if self._fmt else 0)
+            total = sum(self._fmt.sectors_on(c) for c, _h in done) if self._fmt else 0
             return {"state": self._state, "message": self._message, "epoch": self._epoch,
                     "mode": self._mode, "log": log, "tracks": tracks,
                     "track_next": len(self._tracks),
@@ -642,7 +646,8 @@ class Session:
             state = "good"
         else:
             state = "written"
-        return {"cyl": tw.cyl, "head": tw.head, "good": tw.good, "total": fmt.sectors,
+        return {"cyl": tw.cyl, "head": tw.head, "good": tw.good,
+                "total": fmt.sectors_on(tw.cyl),
                 "state": state, "problems": tw.problems, "mismatches": [], "write": True,
                 "how": tw.how, "name": disc_writer.command_name(tw.how), "verified": tw.verified,
                 "status": tw.status, "status_name": gl.ACK_NAMES.get(tw.status, "?"),
@@ -769,7 +774,7 @@ class Session:
     def _track_dict(self, track, options):
         fmt = self._fmt
         state = "good"
-        if track.good < fmt.sectors or track.problems:
+        if track.good < fmt.sectors_on(track.cyl) or track.problems:
             state = "bad"
         if track.mismatches:
             state = "differ"
@@ -787,7 +792,8 @@ class Session:
                              "status_name": s.status_name, "good": s.good, "c": s.c, "h": s.h,
                              "id_r": s.r, "n": s.n, "attempts": s.attempts}
                             for p, s in sorted(cr.sectors.items())]})
-        return {"cyl": track.cyl, "head": track.head, "good": track.good, "total": fmt.sectors,
+        return {"cyl": track.cyl, "head": track.head, "good": track.good,
+                "total": fmt.sectors_on(track.cyl),
                 "state": state, "problems": track.problems, "mismatches": track.mismatches,
                 "reads": reads}
 

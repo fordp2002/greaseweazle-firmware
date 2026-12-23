@@ -313,3 +313,24 @@ def test_find_drives_one_command_per_drive(session):
     assert all(len(a) == 5 and a[4] == app.gl.PROBE_O_WHOLE for a in probes)
     assert not [c for c, _ in session._gw.ser.log if c in (app.gl.CMD_DETECT_GOTEK,
                                                           app.gl.CMD_MOTOR)]
+
+
+def test_commodore_1541_window():
+    """The window with a 1541 demo disc: a rate for each zone, 683 sectors."""
+    s = app.Session("commodore.1541", sim_rev_s=0)
+    h = s.hello()
+    f = next(f for f in h["formats"] if f["name"] == "commodore.1541")
+    assert f["total_sectors"] == 683 and len(f["zones"]) == 4
+    info = s.connect(app.SIMULATED)
+    assert info["logical"]["version"] == "2.14"
+    try:
+        assert s.check_drive({"format": "commodore.1541", "drive": "1"})["level"] == "good"
+        assert s.start(params(format="commodore.1541", commands=["track", "sectors"]))["ok"]
+        r = wait(s)
+        assert r["state"] == "done"
+        assert r["summary"]["tracks"] == 35 and r["summary"]["total"] == 683
+        assert r["summary"]["good"] == 681    # the demo disc's two bad sectors
+        _, image = sim_gw.demo_disc(FORMATS["commodore.1541"])
+        assert s.compare(base64.b64encode(image).decode())["diffs"] == ["C3 H0 R4"]
+    finally:
+        s.disconnect()

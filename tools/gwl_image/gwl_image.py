@@ -39,7 +39,8 @@ import gw_link as gl
 from disc_formats import EXTENSIONS, FORMATS
 import disc_writer
 from disc_reader import (DRIVES, DiscReader, ReadOptions, UsageError, check_commands,
-                         check_firmware, command_name, compare_image, parse_list)
+                         check_firmware, check_rate, command_name, compare_image,
+                         parse_list)
 from disc_writer import DiscWriter, WriteOptions, check_image, check_mode
 
 MAX_PROBLEMS_SHOWN = 30
@@ -81,9 +82,9 @@ def read_disc(reader, cyls, heads, verbose):
                     print(f"    C{cyl} H{head} {cr.how}: {describe(cr.results)}")
             problems += track.problems
             mismatches += track.mismatches
-            nr_read += fmt.sectors
+            nr_read += fmt.sectors_on(cyl)
             nr_good += track.good
-            line.append(f"H{head} {track.good:2d}/{fmt.sectors}")
+            line.append(f"H{head} {track.good:2d}/{fmt.sectors_on(cyl)}")
         print("  ".join(line), flush=True)
     return image, problems, mismatches, nr_read, nr_good, sectors
 
@@ -104,9 +105,15 @@ def cmd_formats(args, opener):
     print(f"{'Format':18} {'Type':4} {'Cyls':>4} {'Hd':>2} {'Secs':>4} {'Size':>4} "
           f"{'ID':>3} {'Enc':3} {'kbps':>4} {'Preset':>6}  Description")
     for f in FORMATS.values():
-        print(f"{f.name:18} {f.image_type:4} {f.cyls:4} {f.heads:2} {f.sectors:4} "
+        secs, rate = f"{f.sectors:4}", f"{f.rate_kbps:4}"
+        if f.zones:
+            # A rate and sector count for each speed zone: the first zone's.
+            secs, rate = f"{f.sectors:3}*", f"{f.rate_kbps:3}*"
+        print(f"{f.name:18} {f.image_type:4} {f.cyls:4} {f.heads:2} {secs} "
               f"{f.sector_size:4} {f.first_id:3} {gl.LENC_NAMES[f.encoding]:3} "
-              f"{f.rate_kbps:4} {'-' if f.preset is None else f.preset:>6}  {f.description}")
+              f"{rate} {'-' if f.preset is None else f.preset:>6}  {f.description}")
+    if any(f.zones for f in FORMATS.values()):
+        print("* the first of several speed zones: fewer sectors, at lower rates, further in")
     return 0
 
 
@@ -156,6 +163,7 @@ def cmd_read(args, opener):
     if args.compare:
         with open(args.compare, "rb") as f:
             ref = disc_images.load_to_compare(fmt, f.read())
+    check_rate(fmt, args.rate)
     options = ReadOptions(commands, args.fdc, args.double_step, args.retries, args.revs,
                           args.rate)
 

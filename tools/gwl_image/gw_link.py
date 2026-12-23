@@ -52,7 +52,8 @@ CMD_WRITE_SECTORS_FDC = CMD_WRITE_SECTORS + CMD_FDC_OFFSET  # 83
 
 LENC_FM = 0
 LENC_MFM = 1
-LENC_NAMES = {LENC_FM: "FM", LENC_MFM: "MFM"}
+LENC_C64_GCR = 6   # Commodore 1541 GCR, Greaseweazle Logical 2.14 and up
+LENC_NAMES = {LENC_FM: "FM", LENC_MFM: "MFM", LENC_C64_GCR: "GCR"}
 
 # LFLAG_* (Read Track/Sector) and PFLAG_* (Read Sectors) share these bits.
 FLAG_ANY_CYL = 1 << 0
@@ -137,6 +138,8 @@ ACK_NAMES = {
 
 LSEC_OK = 0
 LSEC_NOT_FOUND = 1
+LSEC_ID_CRC = 2
+LSEC_NO_DATA = 3
 LSEC_DATA_CRC = 4
 LSEC_DELETED = 5
 LSEC_VERIFY_FAIL = 6
@@ -187,7 +190,7 @@ _PRESET_REQ = struct.Struct("<HBBBBBBB")     # 9 bytes
 _RESULT = struct.Struct("<8BIIHxx")          # 20 bytes
 _SECTOR = struct.Struct("<6BH")              # 8 bytes
 _WRITE_TRACK = struct.Struct("<BBHBBBBBBBx")  # 12 bytes
-_WRITE_SECTOR = struct.Struct("<5B3x")        # 8 bytes
+_WRITE_SECTOR = struct.Struct("<7Bx")         # 8 bytes: c h r n flags, disk ID (GCR)
 _WRITE_RESULT = struct.Struct("<BBHII4x")     # 16 bytes
 
 _SECONDS_PER_REV = 0.25   # allow for a slow drive
@@ -301,7 +304,7 @@ class Sector:
     r: int
     n: int
     attempts: int
-    data_crc: int
+    data_crc: int        # C64 GCR: the header's disk ID instead, BAM order, little-endian
     data: bytes
 
     @property
@@ -620,15 +623,16 @@ class Greaseweazle:
     # --- Logical-mode writes ----------------------------------------------
 
     def write_sectors(self, preset, cyl, head, first, count, data, flags=0, max_revs=0,
-                      fdc=False):
+                      fdc=False, fill=0):
         """Write Sectors (75, or 83 with fdc): `count` sectors' data from
         position `first`, in logical order. The logical form writes whole
         tracks only (first 0, count = the track's sectors) in the preset's
         layout; the FDC form finds each sector's ID on the disc and
         replaces only its data field. Returns a ReadResult whose sectors
-        carry statuses (LSEC_*), no data."""
+        carry statuses (LSEC_*), no data. For a Commodore GCR preset,
+        max_revs and fill are the disk ID's two bytes, in the BAM's order."""
         cmd = CMD_WRITE_SECTORS_FDC if fdc else CMD_WRITE_SECTORS
-        args = _PRESET_REQ.pack(preset, cyl, head, first, count, flags, max_revs, 0)
+        args = _PRESET_REQ.pack(preset, cyl, head, first, count, flags, max_revs, fill)
         # Wait for the index, a revolution's write; the FDC form may search
         # max_revs revolutions and verify on the next.
         timeout = _read_timeout(max_revs) + 3 * _SECONDS_PER_REV + 2.0
@@ -639,12 +643,14 @@ class Greaseweazle:
     def write_track(self, encoding, sectors, data, sector_size, rate_kbps=0, flags=0,
                     gap4a=0, gap1=0, gap2=0, gap3=0, gap_byte=0):
         """Write Track (66): the whole track from index to index, laid out
-        from the gaps given, with `sectors` ((c, h, r, n, wsec_flags) each)
-        in the order they pass the head and their data in the same order."""
+        from the gaps given, with `sectors` ((c, h, r, n, wsec_flags) each,
+        and for Commodore GCR the disk ID's two bytes in the BAM's order
+        after them) in the order they pass the head and their data in the
+        same order."""
         args = _WRITE_TRACK.pack(encoding, flags, rate_kbps, len(sectors), size_code(sector_size),
                                  gap4a, gap1, gap2, gap3, gap_byte)
         self.command(CMD_WRITE_TRACK, args, timeout=_read_timeout(0) + 2.0)
-        headers = b"".join(_WRITE_SECTOR.pack(*s) for s in sectors)
+        headers = b"".join(_WRITE_SECTOR.pack(*(tuple(s) + (0, 0))[:7]) for s in sectors)
         self._send_data(headers + bytes(data))
         entry, self._pending = self._pending, None
         raw = b""
@@ -685,11 +691,14 @@ def describe_request(cmd, args):
                     ("max_revs", f"{revs} (0: 3)" if revs == 0 else str(revs)),
                     ("fill", str(fill))]
         if cmd in (CMD_WRITE_SECTORS, CMD_WRITE_SECTORS_FDC):
-            preset, c, h, first, count, flags, revs, _fill = _PRESET_REQ.unpack(args)
-            return [("preset", str(preset)), ("cyl", str(c)), ("head", str(h)),
-                    ("first (position)", str(first)), ("count", str(count)),
-                    ("flags", f"0x{flags:02x} {_flag_names(flags)}".rstrip()),
-                    ("max_revs", f"{revs} (0: 3)" if revs == 0 else str(revs))]
+            preset, c, h, first, count, flags, revs, fill = _PRESET_REQ.unpack(args)
+            fields = [("preset", str(preset)), ("cyl", str(c)), ("head", str(h)),
+                      ("first (position)", str(first)), ("count", str(count)),
+                      ("flags", f"0x{flags:02x} {_flag_names(flags)}".rstrip()),
+                      ("max_revs", f"{revs} (0: 3)" if revs == 0 else str(revs))]
+            if fill:
+                fields.append(("fill", f"{fill} (GCR: max_revs, fill are the disk ID)"))
+            return fields
         if cmd == CMD_WRITE_TRACK:
             enc, flags, rate, nr, n, g4a, g1, g2, g3, gb = _WRITE_TRACK.unpack(args)
             return [("encoding", f"{enc} ({LENC_NAMES.get(enc, '?')})"),

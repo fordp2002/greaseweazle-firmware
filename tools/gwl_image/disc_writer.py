@@ -16,6 +16,12 @@ The plan is docs/WRITING_PLAN.md. Two modes:
            formatted in this format. Verify is the command's own flag.
 
 A track that fails stops the whole write: nothing is retried.
+
+Commodore GCR (the 1541): Format and write puts the disk ID from the
+image's BAM (track 18 sector 0) in every header; a 1541 refuses a sector
+whose ID differs from the disc's (29 DISK ID MISMATCH). Verify checks it
+too. Write by sectors (83, from 2.14) leaves the headers as they are, so it
+checks that the disc's disk ID is the image's.
 """
 
 from dataclasses import dataclass, field
@@ -115,6 +121,9 @@ def check_firmware(gw, fmt, options):
     if lg is None or lg.api_version < 2:
         raise UsageError("This firmware has no logical mode (protocol 2)")
     if not lg.write_encodings & (1 << fmt.encoding):
+        if fmt.gcr:
+            raise UsageError(f"Firmware {lg.version} can't write Commodore GCR: Greaseweazle "
+                             "Logical 2.14 or later is needed")
         raise UsageError(f"This firmware can't write {gl.LENC_NAMES[fmt.encoding]}")
     if fmt.sector_size > 128 << lg.max_size_code:
         raise UsageError(f"This firmware can't write {fmt.sector_size}-byte sectors")
@@ -155,6 +164,7 @@ class DiscWriter:
         self.fmt = fmt
         self.opt = options
         self.image = image
+        self.disk_id = fmt.disk_id(image) or b"\0\0"   # Commodore GCR only
         self.reader = DiscReader(gw, fmt, ReadOptions([verify_command(fmt)], double_step=options.double_step))
 
     def seek_cyl(self, cyl):
@@ -167,21 +177,23 @@ class DiscWriter:
 
     def track_data(self, cyl, head):
         base = self.fmt.track_offset(cyl, head)
-        return self.image[base:base + self.fmt.track_bytes]
+        return self.image[base:base + self.fmt.track_size(cyl)]
 
     def _write_track_66(self, cyl, head, data):
         fmt = self.fmt
         lay = fmt.layout
         n = gl.size_code(fmt.sector_size)
         h = lay.id_h(head)
-        order = sector_order(fmt.sectors, lay, cyl, head)
-        sectors = [(cyl, h, fmt.first_id + i, n, 0) for i in order]
+        nsec = fmt.sectors_on(cyl)
+        order = sector_order(nsec, lay, cyl, head)
+        sectors = [(fmt.id_cyl(cyl, head), h, fmt.first_id + i, n, 0) + tuple(self.disk_id)
+                   for i in order]
         ordered = b"".join(data[i * fmt.sector_size:(i + 1) * fmt.sector_size] for i in order)
-        r = self.gw.write_track(fmt.encoding, sectors, ordered, fmt.sector_size, fmt.rate_kbps,
-                                gl.WFLAG_IAM if lay.iam else 0, lay.gap4a, lay.gap1, lay.gap2,
-                                lay.gap3, lay.gap_byte)
+        r = self.gw.write_track(fmt.encoding, sectors, ordered, fmt.sector_size,
+                                fmt.rate_on(cyl), gl.WFLAG_IAM if lay.iam else 0, lay.gap4a,
+                                lay.gap1, lay.gap2, lay.gap3, lay.gap_byte)
         ok = r.status == gl.ACK_OKAY
-        statuses = [gl.LSEC_OK if ok else gl.LSEC_NOT_WRITTEN] * fmt.sectors
+        statuses = [gl.LSEC_OK if ok else gl.LSEC_NOT_WRITTEN] * nsec
         detail = {"track_bytes": r.track_bytes, "index_us": r.index_us,
                   "elapsed_us": r.elapsed_us}
         return r.status, statuses, detail
@@ -192,10 +204,18 @@ class DiscWriter:
         if fdc:
             flags |= gl.PFLAG_VERIFY if self.opt.verify else 0
             flags |= gl.FLAG_ANY_HEAD if fmt.any_head else 0
-        r = self.gw.write_sectors(fmt.preset, cyl, head, 0, fmt.sectors, data, flags,
-                                  self.opt.revs, fdc)
+        revs, fill = self.opt.revs, 0
+        if fmt.gcr and not fdc:
+            # Logical Write Sectors (75) takes the disk ID, in the BAM's
+            # order, in max_revs and fill; 83 writes data blocks only.
+            revs, fill = self.disk_id
+        r = self.gw.write_sectors(fmt.preset, cyl, head, 0, fmt.sectors_on(cyl), data, flags,
+                                  revs, fdc, fill)
         statuses = [s.status for s in r.sectors]
         detail = {"revs_used": r.revs_used, "index_us": r.index_us, "elapsed_us": r.elapsed_us}
+        if fdc and fmt.gcr:
+            # 83 gives each sector's header disk ID in place of a CRC.
+            detail["disk_ids"] = [s.data_crc for s in r.sectors]
         return r.status, statuses, detail
 
     def write_track(self, cyl, head):
@@ -214,7 +234,8 @@ class DiscWriter:
                 status, statuses, detail = self._write_sectors(cyl, head, data, how == "fdc")
         except gl.GwError as exc:
             if exc.code in WRITE_FAILURES:
-                tw = TrackWrite(cyl, head, how, [gl.LSEC_NOT_WRITTEN] * fmt.sectors, exc.code)
+                tw = TrackWrite(cyl, head, how, [gl.LSEC_NOT_WRITTEN] * fmt.sectors_on(cyl),
+                                exc.code)
                 tw.problems.append(f"{where}: {WRITE_FAILURES[exc.code]}")
                 return tw
             raise gl.GwError(f"{exc} ({where}, {command_name(how)})", exc.code) from None
@@ -229,6 +250,15 @@ class DiscWriter:
                 if st == gl.LSEC_NOT_FOUND:
                     what += ": is the disc formatted in this format? Format and write doesn't need it"
                 tw.problems.append(f"{where} R{fmt.first_id + p}: {what}")
+        if how == "fdc" and fmt.gcr:
+            want = int.from_bytes(self.disk_id, "little")
+            for p, got in enumerate(detail.get("disk_ids", [])):
+                if statuses[p] == gl.LSEC_OK and got != want:
+                    tw.problems.append(
+                        f"{where} R{fmt.first_id + p}: the disc's header has disk ID {got:04x}, the "
+                        f"image's BAM {want:04x}: a 1541 would give 29 DISK ID MISMATCH. Use "
+                        "Format and write, which writes the headers too")
+                    tw.statuses[p] = gl.LSEC_VERIFY_FAIL
         if tw.problems:
             return tw
         if how == "fdc":
@@ -239,9 +269,11 @@ class DiscWriter:
 
     def _verify(self, tw, data):
         fmt = self.fmt
+        nsec = fmt.sectors_on(tw.cyl)
         got, _results = self.reader._read_positions(verify_command(fmt), tw.cyl, tw.head,
-                                                    list(range(fmt.sectors)), no_cache=True)
-        for p in range(fmt.sectors):
+                                                    list(range(nsec)), no_cache=True)
+        disk_id = int.from_bytes(self.disk_id, "little")
+        for p in range(nsec):
             s = got[p]
             want = data[p * fmt.sector_size:(p + 1) * fmt.sector_size]
             where = f"C{tw.cyl} H{tw.head} R{fmt.first_id + p}"
@@ -250,5 +282,10 @@ class DiscWriter:
                 tw.statuses[p] = gl.LSEC_VERIFY_FAIL
             elif s.data != want:
                 tw.problems.append(f"{where}: read back different")
+                tw.statuses[p] = gl.LSEC_VERIFY_FAIL
+            elif fmt.gcr and s.data_crc != disk_id:
+                # Read Sectors gives the header's disk ID in place of a CRC.
+                tw.problems.append(f"{where}: read back with disk ID {s.data_crc:04x}, not "
+                                   f"{disk_id:04x}")
                 tw.statuses[p] = gl.LSEC_VERIFY_FAIL
         tw.verified = not tw.problems

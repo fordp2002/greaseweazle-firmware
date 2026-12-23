@@ -20,7 +20,9 @@ Written from the format's published description, and checked against
 FlashFloppy's reader (src/image/dsk.c, public domain).
 
 The others need less: a header (.atr, .vdk, .jvc), the tracks in another
-order (.d81, .fd) or the data inverted (.atr). An Atari ST .msa, which is a
+order (.d81, .fd) or the data inverted (.atr). A .d64 (Commodore 1541) may
+end with an error byte for each sector, 1 for a good one, as emulators
+read them; gwl_image writes them only when a sector wasn't read well. An Atari ST .msa, which is a
 packed .st, can be opened but not saved.
 """
 
@@ -223,6 +225,13 @@ VDK_HEADER = 12
 D81_SECTORS = 3200      # a .d81 may end with a status byte for each 256-byte block
 MSA_SIG = b"\x0e\x0f"
 
+# A .d64's error bytes: the 1541's error number less 18 (20 READ ERROR is 2).
+D64_OK = 1
+D64_ERRORS = {gl.LSEC_NOT_FOUND: 2,   # 20: header block not found
+              gl.LSEC_NO_DATA: 4,     # 22: data block not found
+              gl.LSEC_DATA_CRC: 5,    # 23: checksum error in the data block
+              gl.LSEC_ID_CRC: 9}      # 27: checksum error in the header block
+
 
 def _file_track(fmt, cyl, head):
     """A track's place in the file, in tracks."""
@@ -294,6 +303,10 @@ def _strip_header(fmt, data):
         if any(b not in (0, 1) for b in data[size:]):
             raise UsageError("The .d81 file records sectors with errors, so it isn't a good copy")
         return data[:size]
+    if fmt.image_type == "D64" and len(data) == size + fmt.total_sectors:
+        if any(b not in (0, D64_OK) for b in data[size:]):
+            raise UsageError("The .d64 file records sectors with errors, so it isn't a good copy")
+        return data[:size]
     return data
 
 
@@ -340,8 +353,22 @@ def _load_msa(fmt, data):
     return bytes(out)
 
 
+def _d64_errors(fmt, tracks):
+    """A .d64's error bytes, or b"" if every sector was read well."""
+    out = bytearray()
+    for cyl in range(fmt.cyls):
+        for head in range(fmt.heads):
+            for p in range(fmt.sectors_on(cyl)):
+                s = tracks.get((cyl, head), {}).get(p)
+                status = gl.LSEC_NOT_FOUND if s is None else s.status
+                out.append(D64_OK if status == gl.LSEC_OK else D64_ERRORS.get(status, 2))
+    return bytes(out) if any(b != D64_OK for b in out) else b""
+
+
 def _save_plain(fmt, image, tracks):
     data = _reorder(fmt, image, True)
+    if fmt.image_type == "D64" and tracks is not None:
+        return bytes(data) + _d64_errors(fmt, tracks)
     if fmt.image_type == "ATR":
         out = bytearray(_invert(data))
         # What wasn't read is zeros in the file, not zeros inverted.
@@ -438,7 +465,13 @@ def fits(data):
 
 def sector_offset(fmt, cyl, head, pos):
     """Where a sector's data sits in a complete image file."""
+    if fmt.zones:
+        return _sector_offset_zoned(fmt, cyl, head, pos)
     off = _file_track(fmt, cyl, head) * fmt.track_bytes + pos * fmt.sector_size
     if fmt.image_type == "DSK":
         return off + HEADER + (cyl * fmt.heads + head + 1) * HEADER
     return off + len(_make_header(fmt))
+
+
+def _sector_offset_zoned(fmt, cyl, head, pos):
+    return fmt.track_offset(cyl, head) + pos * fmt.sector_size
