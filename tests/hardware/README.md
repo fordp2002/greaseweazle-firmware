@@ -14,6 +14,9 @@ Tests of Greaseweazle firmware on real hardware: a Greaseweazle (today the V4.1 
 | `tools/check_stick.py` | Select each slot and check it (no pytest needed) | Yes |
 | `tools/read_disc.py` | Read whole images (logical, and stock flux with `--flux`) and compare them with their files | Yes |
 | `tools/make_images.py` | Makes the Spectrum scratch images, and adds `.dsk` files to the library | Yes |
+| `tools/make_apple_images.py` | Makes the Apple II images' contents (a pattern, and blanks); `tools/make_hfe.py` then makes their HFE files | Yes |
+| `tools/apple2_gotek.py` | Apple II GCR on the Gotek (2.15): reads a test slot with 64, 65, 74 and 82, or takes a scratch slot through 75, 83 and 66, each checked by 64, 74, 82 and stock flux (82 and 83 only on the FDC image) | Yes |
+| `tools/apple2_splice.py` | Where Write Sectors FDC (83) splices an Apple sector, measured from flux (FDC image) | Yes |
 | `tools/build_stick.py` | Builds both stick folders (or one, `--stick`) from the catalogues, checking every hash | Yes |
 | `staging-images/` | Drop new images here to be added (see its README) | Folder only |
 | `$GW_HWTEST_DIR` (default `~/fordp2002/gotek-tests`) | The **master test directory** on the test machine | No |
@@ -42,6 +45,7 @@ The pytest suite needs the **tests** stick. No test writes to Tricky's stick, an
 | 200–211, 220–227, 240–246 | test | PC, FreeDOS 1.4: 12 × 720K, 8 × 1.2M, 7 × 1.44M |
 | 300–301 | test | Amstrad PCW discs in the Spectrum +3's format: an extended `.dsk` and a standard one |
 | 400 | test | Commodore 1541: "Galway Test" (35 tracks, GCR) as an HFE v3, with the four speed zones' rate changes. Read by stock flux (`flux_only`); logical mode has GCR from 2.14 (23 Dec 2026), not yet tried on this slot |
+| 500–501 | test | Apple II: a 16-sector (6-and-2) and a 13-sector (5-and-3) disc holding a pattern, as HFE v1, sectors in physical order (`flux_only`; logical mode has them from 2.15) |
 | 4xx, 5xx | | The rest kept for Commodore and Apple |
 | 910–912 | scratch | Acorn: blank DFS SS, DFS DS, ADFS L |
 | 913–915 | scratch | The same three as HFE, built by `tools/make_hfe.py` |
@@ -49,6 +53,8 @@ The pytest suite needs the **tests** stick. No test writes to Tricky's stick, an
 | 930–933 | scratch | ZX Spectrum: blank +3, +D, TR-DOS and Opus, built by `tools/make_images.py` |
 | 923 | scratch | PC: blank 1.68M |
 | 940 | scratch | Commodore: blank 1581 (`.d81`) |
+| 941 | scratch | Commodore: blank 1541, HFE v1 (GCR writes, 2.14) |
+| 950–951 | scratch | Apple II: blank 16-sector and 13-sector, HFE v1 (GCR writes, 2.15) |
 | 960–962 | scratch | Atari: blank ST 880K (`.st`), 8-bit 90K and 130K (`.atr`) |
 | 970–971 | scratch | Blank Dragon 180K (`.vdk`) and CoCo 157K (`.jvc`) |
 | 980 | scratch | Blank PC-98 and X68000 1.2M (`.hdm`) |
@@ -91,6 +97,8 @@ Scratch slots are the only ones tests write, and are always 9xx. FlashFloppy all
 **FlashFloppy makes its own sector IDs.** For a `.dsd` image it puts head 1 in the IDs on side 1, whatever a Write Track sent. Real Acorn DFS discs, and Greaseweazle's `acorn.dfs.ds80`, have head 0 on both sides. So the tests write head 0 (`id_head = 0` in `catalogue.toml`), but decode flux from the Gotek with `dfs.ds80.flashfloppy` from `gotek_diskdefs.cfg` (`gotek_diskdef`). Found on 6 Dec 2026, when the quick level first ran the double-sided DFS write test.
 
 **Commodore 1541 discs are read by flux.** Logical mode has no GCR yet (`docs/GCR_LOGICAL_MODE.md`), so the 1541 format is `flux_only`: the image check (`tools/check_stick.py`, and `Gotek.check`) reads it with stock flux and Greaseweazle's `commodore.1541` decoder, and tests that use logical mode skip it. Its sector count changes by speed zone (`track_sectors`). `tools/make_hfe.py` makes it an HFE v3, so the bit rate can change between zones (the first use of HFE v3 on the stick, 19 Dec 2026: FlashFloppy's playback of it is the thing to check). It's the first step of `docs/VICE_1541_STUDY.md` §13.
+
+**Apple II discs too** (23 Dec 2026). Slots 500, 501, 950 and 951 are `flux_only` in the same way, so the generic tests skip them and the image check reads them by flux; `tools/apple2_gotek.py` tests them with logical mode and the FDC forms. Greaseweazle 1.23 has no 5-and-3 decoder, so the image check, `make_hfe.py` and the Apple tools need a newer copy of the host software on `PYTHONPATH`: `make -C tests/logical host-ref` in `../gw-next` builds one from a clone (`GW_HOST_SRC`). The images are HFE v1, as for the 1541, and FlashFloppy's v1 writer keeps the Apple self-syncs.
 
 **TR-DOS needs its disc details.** FlashFloppy won't load a `.trd` unless C0/H0's ninth sector holds them, so a test that writes that track must keep the sector (`keep_sector` in `catalogue.toml`, `Format.keep()`).
 
