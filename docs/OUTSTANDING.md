@@ -54,7 +54,7 @@ Details are in `ISSUES.md`. No. 7 (83 on real discs) is closed: the owner cleare
 | 3 | **Fuse** (ZX Spectrum), the first Spectrum emulator | Reading and writing done on the Gotek (19 Dec): `FUSE_STUDY.md` §0. Next: menus (step 5). Writes whole tracks (66) only; no sector writes (owner, 19 Dec) |
 | 4 | **Write Sector (67):** one sector into an existing track. Asked for by jsbeeb | Reserved, not built |
 | 5 | **Format Track** (73, 81), then **Get Preset and Find Preset** (76, 77) | Deferred. Needs issue 3: `FORMAT_PRESETS.md` |
-| 6 | **Commodore 1541 and Apple II** in logical mode | Planned. Four questions for the owner: `GCR_LOGICAL_MODE.md` §8 |
+| 6 | **Commodore 1541 and Apple II** in logical mode | **1541 built (23 Dec)** in 2.14 (`gw-next`, not committed), logical and FDC forms (the engine's GCR peer of the 1770), and gwl_image (`.d64`); PC tests pass, not run on hardware. Choices on the ⚠ points (disk ID, Write Sectors' `max_revs`/`fill`) in `GCR_LOGICAL_MODE.md` §9. Next: slot 400 (HFE v3) on the Gotek. Apple II not started |
 | 7 | **gwl_image:** the remaining platforms | `tools/gwl_image/docs/PLATFORMS_PLAN.md` |
 | 8 | **Discs with FM and MFM mixed,** and Acorn 40/80 track discs | Planned: `MIXED_ENCODING_DISCS.md` |
 | 9 | **User formats** | Specified; build after Format Track: `USER_FORMATS.md` |
@@ -67,6 +67,7 @@ Windows versions are hoped for from a contributor.
 
 1. **Before more boards are made:** check the 3.5 mm jack's contacts, and that socket pins 11 and 30 are GND and pin 21 is VCC, with a meter.
 2. **Correct the board's README:** it says the 5 V lead (J10) may not be needed. It is.
+   - It also needs to stay on: on 23 Dec 2026 the lead came off, and the 74LS07s, unpowered, made the inputs oscillate (~154 kHz, a false index every 0.23 ms) whenever drive select 1 was asserted. A latching or screw connector for J10 on the next revision, or a symptom note in the README.
 3. **The HDL for the Spectrum Next.** Simple, much like the Tube interface. We can write it, but Dave has to take it upstream.
 
 ## 6. Housekeeping
@@ -79,7 +80,7 @@ Windows versions are hoped for from a contributor.
 ## 7. Decisions waiting for the owner
 
 1. Are 2.11's changes to the stock flux commands to stay until Keir has answered?
-2. 1541 or Apple II first? The 1541 is proposed. What hardware is there to test with?
+2. The 1541's choices in `GCR_LOGICAL_MODE.md` §9.1 (where the disk ID goes, Write Sectors' use of `max_revs` and `fill`): keep them? What hardware is there to test with?
 3. Real discs: which machine is the reference reader, are test scripts wanted, and is the Acorn ADFS L test to be included? (`REAL_DISC_TEST_PLAN.md` §10)
 
 ## 8. Suggested order

@@ -41,7 +41,7 @@ The pytest suite needs the **tests** stick. No test writes to Tricky's stick, an
 | 100–104, 110–111, 120–122 | test | Acorn, Bikes: 5 DFS SSD, 2 DFS DSD, 3 ADFS L (ADL) |
 | 200–211, 220–227, 240–246 | test | PC, FreeDOS 1.4: 12 × 720K, 8 × 1.2M, 7 × 1.44M |
 | 300–301 | test | Amstrad PCW discs in the Spectrum +3's format: an extended `.dsk` and a standard one |
-| 400 | test | Commodore 1541: "Galway Test" (35 tracks, GCR) as an HFE v3, with the four speed zones' rate changes. Read by stock flux (`flux_only`), as logical mode has no GCR yet |
+| 400 | test | Commodore 1541: "Galway Test" (35 tracks, GCR) as an HFE v3, with the four speed zones' rate changes. Read by stock flux (`flux_only`); logical mode has GCR from 2.14 (23 Dec 2026), not yet tried on this slot |
 | 4xx, 5xx | | The rest kept for Commodore and Apple |
 | 910–912 | scratch | Acorn: blank DFS SS, DFS DS, ADFS L |
 | 913–915 | scratch | The same three as HFE, built by `tools/make_hfe.py` |

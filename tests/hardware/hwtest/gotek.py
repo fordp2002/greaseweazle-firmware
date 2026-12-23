@@ -71,6 +71,22 @@ MAX_OFF_GRID_US = 0.016   # as the firmware's Detect Gotek (2.13; 0.025 before)
 MIN_PULSES = 10000
 
 
+def grid_fit(gaps, seed):
+    """The mean distance (us) of the pulses from the grid fitted from `seed`."""
+    grid = seed
+    for _ in range(5):
+        grid = sum(gaps) / sum(max(1, round(t / grid)) for t in gaps)
+    return sum(abs(t - grid * round(t / grid)) for t in gaps) / len(gaps)
+
+
+def shortest_common(gaps):
+    """The shortest interval (to 0.1 us) that holds at least 5% of them."""
+    counts = {}
+    for t in gaps:
+        counts[round(t, 1)] = counts.get(round(t, 1), 0) + 1
+    return min(t for t, n in counts.items() if n >= len(gaps) // 20)
+
+
 def real_drive_signs(flux):
     """Why `flux`, read with the motor off, may not be a Gotek's; empty if
     it is one's."""
@@ -88,10 +104,14 @@ def real_drive_signs(flux):
     else:
         # The grid is 1 us at the usual rates, but a little less for some
         # images (Atari ST 11-sector 0.975, Atari 8-bit 0.96), so fit it.
-        grid = 1.0
-        for _ in range(5):
-            grid = sum(gaps) / sum(round(t / grid) for t in gaps)
-        off = sum(abs(t - grid * round(t / grid)) for t in gaps) / len(gaps)
+        # Commodore GCR's cells (3.25 to 4 us, by zone) are a grid of their
+        # own, which a fit from 1 us misses: so fit from the shortest
+        # common interval too, and keep the better (23 Dec 2026). That
+        # interval may be two or three cells (a blank GCR track is mostly
+        # 2-cell gaps), so try its half and third as well, never below 1 us.
+        common = shortest_common(gaps)
+        seeds = [1.0] + [common / k for k in (1, 2, 3) if common / k >= 1.0]
+        off = min(grid_fit(gaps, seed) for seed in seeds)
         if off > MAX_OFF_GRID_US:
             signs.append(f"its pulses are {off:.2f} us out on average")
     return signs

@@ -44,6 +44,10 @@ extend-image = no
 # Bench build of FlashFloppy (version "...-dans..."): enter Direct Access
 # mode after 10 steps out past track 0. Stock FlashFloppy ignores it.
 da-negative-steps = 10
+# Each HFE v1 track one revolution long, so a track's length sets its bit
+# rate (the 1541's speed zones). HFE v3 cannot store a written GCR sync
+# (docs/ISSUES.md no. 13).
+hfe-rpm = 300
 """
 
 [formats.dfs-ss80]
@@ -1100,6 +1104,16 @@ format = "c1581"
 role = "scratch"
 sha256 = "bd4a49b616e8e44b0e88a17b74ea13559e8383f910d896dc3eea73ea5e74157d"
 notes = "Blank, full size, every byte E5 on the disc. Write tests use and change it. Built by tools/make_images.py."
+
+[[image]]
+slot = 941
+id = "scratch-c1541-hfe"
+file = "scratch/c1541.hfe"
+contents = "scratch/c1541-blank.d64"
+format = "c1541-hfe"
+role = "scratch"
+sha256 = "40a20c5a52b38daff4d933d82b21e12d63b5df232bca4a282bf44e90fad64d0c"
+notes = "A blank 1541 disc (35 tracks; BAM for an empty disc named GW SCRATCH, disk ID GW; every other byte 00) as an HFE v3 with the four zones' bit rates, built by tools/make_hfe.py (23 Dec 2026). For GCR writes: logical 66 and 75, and Write Sectors FDC (83). Write tests use and change it."
 
 [[image]]
 slot = 960

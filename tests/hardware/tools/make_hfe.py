@@ -30,8 +30,11 @@ def build(image):
     fmt, data = image.format, image.read()
     diskdef = fmt.flux_diskdef()
     hfe = HFE(image.path, None)
-    if fmt.track_sectors:
-        hfe.opts.version = 3   # the bit rate changes from zone to zone
+    # Always HFE v1, even when the bit rate changes from zone to zone (the
+    # 1541): FlashFloppy's v3 writer breaks every run of ones, so a written
+    # GCR sync is lost (docs/ISSUES.md no. 13). The stick's FF.CFG has
+    # hfe-rpm = 300, which makes each v1 track one revolution long, so a
+    # track's length sets its rate.
     for cyl in range(fmt.cyls):
         for head in range(fmt.heads):
             track = diskdef.mk_track(cyl, head)
