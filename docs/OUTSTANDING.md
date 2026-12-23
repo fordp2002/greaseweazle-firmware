@@ -85,5 +85,5 @@ Windows versions are hoped for from a contributor.
 
 ## 8. Suggested order
 
-2. jsbeeb and B-em: error 27 handled in both; run B-em itself on the bench.
-3. Fuse.
+1. jsbeeb and B-em: error 27 handled in both; run B-em itself on the bench.
+2. Fuse.
