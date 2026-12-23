@@ -145,6 +145,11 @@ PRESETS = {
     "apricot.double": Preset(120, 80, 2, True, 250, 300, 9, 512, 1, True, 80, 50, 22, 84, 0x4E, 1, 0, 0),
     "commodore.1541": Preset(121, 40, 1, False, 308, 300, 21, 256, 0, False, 10, 0, 9, 9, 0x55, 1, 0, 0, gcr=True, zones=((0, 16, 21, 308), (17, 23, 19, 286), (24, 29, 18, 267), (30, 39, 17, 250))),
     "commodore.1571": Preset(122, 35, 2, False, 308, 300, 21, 256, 0, False, 10, 0, 9, 9, 0x55, 1, 0, 0, gcr=True, zones=((0, 16, 21, 308), (17, 23, 19, 286), (24, 29, 18, 267), (30, 34, 17, 250))),
+    "apple2.nofs.140": Preset(123, 35, 1, False, 255, 300, 16, 256, 0, False, 16, 0, 6, 16, 0xFF, 1, 0, 0),
+    "apple2.nofs.114": Preset(124, 35, 1, False, 255, 300, 13, 256, 0, False, 37, 0, 11, 18, 0xFF, 1, 0, 0),
+    "apple2.appledos.140": Preset(125, 35, 1, False, 255, 300, 16, 256, 0, False, 16, 0, 6, 16, 0xFF, 1, 0, 0),
+    "apple2.appledos.114": Preset(126, 35, 1, False, 255, 300, 13, 256, 0, False, 37, 0, 11, 18, 0xFF, 1, 0, 0),
+    "apple2.prodos.140": Preset(127, 35, 1, False, 255, 300, 16, 256, 0, False, 16, 0, 6, 16, 0xFF, 1, 0, 0),
 }
 
 # Their tracks are not all alike, so gwl_image can't offer them.

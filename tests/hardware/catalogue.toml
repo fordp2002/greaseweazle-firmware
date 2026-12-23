@@ -420,6 +420,52 @@ write_skew = 0
 track_sectors = "21*17,19*7,18*6,17*5"
 flux_only = true
 
+[formats.apple2-62-hfe]
+description = "Apple II 16-sector (GCR 6-and-2: DOS 3.3, ProDOS), as an HFE v1, sectors in physical order"
+representative = "apple2-pattern-16"   # used by the confidence check
+gw_diskdef = "apple2.nofs.140"   # needs a host software with 5-and-3 for the other (after 1.23)
+encoding = "apple2_62"
+rate_kbps = 255
+rpm = 300
+cyls = 35
+heads = 1
+sectors = 16
+sector_size = 256
+first_sector = 0
+extension = "HFE"
+file_layout = "sequential"
+min_firmware = "2.00"    # any Greaseweazle Logical, for Direct Access; checked by stock flux
+write_gap4a = 0          # Apple's Write Track layout is not FM's or MFM's
+write_gap1 = 0
+write_gap2 = 0
+write_gap3 = 0
+write_iam = false
+write_skew = 0
+flux_only = true
+
+[formats.apple2-53-hfe]
+description = "Apple II 13-sector (GCR 5-and-3: DOS 3.1, 3.2), as an HFE v1, sectors in physical order"
+representative = "apple2-pattern-13"   # used by the confidence check
+gw_diskdef = "apple2.nofs.114"   # in the host software after 1.23 (623f6d3)
+encoding = "apple2_53"
+rate_kbps = 255
+rpm = 300
+cyls = 35
+heads = 1
+sectors = 13
+sector_size = 256
+first_sector = 0
+extension = "HFE"
+file_layout = "sequential"
+min_firmware = "2.00"
+write_gap4a = 0
+write_gap1 = 0
+write_gap2 = 0
+write_gap3 = 0
+write_iam = false
+write_skew = 0
+flux_only = true
+
 [formats.c1581]
 description = "Commodore 1581 800K (MFM DD; H in the IDs is the other head's)"
 representative = "scratch-c1581"   # used by the confidence check
@@ -967,6 +1013,26 @@ sha256 = "5f87e1bec32c0d6fdf3f252669dbf439318bdf93524efec0fdf220306489ef5d"
 notes = "\"Galway Test\", a 35-track 1541 disc (.d64) from the owner's files, made into an HFE v3 by tools/make_hfe.py. The first Commodore GCR image: checks that FlashFloppy plays the 1541's four bit rates. Read by stock flux until logical mode has GCR."
 
 [[image]]
+slot = 500
+id = "apple2-pattern-16"
+file = "apple2/pattern-16-sector.hfe"
+contents = "apple2/pattern-16-sector.img"
+format = "apple2-62-hfe"
+role = "test"
+sha256 = "028d19a23f5e5f4a8b7c28c36724a15444fe43824e25f0118c7aef87364a7275"
+notes = "A 35-track Apple II 16-sector (6-and-2) disc holding a pattern (tools/make_apple_images.py: no Apple discs among the owner's files), made into an HFE v1 by tools/make_hfe.py with Keir's codec (volume 254). Read by logical mode (64, 65, 74 with preset 123) and the FDC form (82)."
+
+[[image]]
+slot = 501
+id = "apple2-pattern-13"
+file = "apple2/pattern-13-sector.hfe"
+contents = "apple2/pattern-13-sector.img"
+format = "apple2-53-hfe"
+role = "test"
+sha256 = "e0e8b7cf316faac942f9b5047f96fe142dc5f1f872bd120f6b3761142a4e4049"
+notes = "As slot 500, for the 13-sector (5-and-3) format of DOS 3.1 and 3.2. Preset 124."
+
+[[image]]
 slot = 910
 id = "scratch-dfs-ss80"
 file = "scratch/dfs-ss80.ssd"
@@ -1114,6 +1180,26 @@ format = "c1541-hfe"
 role = "scratch"
 sha256 = "40a20c5a52b38daff4d933d82b21e12d63b5df232bca4a282bf44e90fad64d0c"
 notes = "A blank 1541 disc (35 tracks; BAM for an empty disc named GW SCRATCH, disk ID GW; every other byte 00) as an HFE v3 with the four zones' bit rates, built by tools/make_hfe.py (23 Dec 2026). For GCR writes: logical 66 and 75, and Write Sectors FDC (83). Write tests use and change it."
+
+[[image]]
+slot = 950
+id = "scratch-apple2-16-hfe"
+file = "scratch/apple2-16.hfe"
+contents = "scratch/apple2-16-blank.img"
+format = "apple2-62-hfe"
+role = "scratch"
+sha256 = "f61079da129051fffd7eb4cd5be1e64814f765a7b9a863d3876aac07cff65f1f"
+notes = "A blank Apple II 16-sector disc (35 tracks, every byte 00, volume 254) as an HFE v1, built by tools/make_hfe.py (23 Dec 2026). For 6-and-2 writes: logical 66 and 75 (preset 123), and Write Sectors FDC (83). Write tests use and change it."
+
+[[image]]
+slot = 951
+id = "scratch-apple2-13-hfe"
+file = "scratch/apple2-13.hfe"
+contents = "scratch/apple2-13-blank.img"
+format = "apple2-53-hfe"
+role = "scratch"
+sha256 = "2182900a0e31c17b04e5088f70c22597659ae05eff94b99681d1c8a340ecc3c5"
+notes = "As slot 950, for the 13-sector (5-and-3) format: preset 124."
 
 [[image]]
 slot = 960
