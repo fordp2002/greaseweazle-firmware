@@ -103,7 +103,7 @@ SEL      = A7 * /A6 * /A5 * /A4 * /CNPGFC               ; &FC80–&FC8F (A3 goes
 The owner makes a cable from the Master's **RS423** port (the 5-pin DIN) to a **USB serial adapter** on the PC. The hardware tests then use the Master as they use the Gotek: unattended.
 
 - **Levels:** RS423 swings about ±5 V, which RS232 adapters read correctly, and the Master reads RS232's levels too. An RS232 adapter (not a TTL one) is the usual choice.
-- **The lead** (the owner makes it; 23 Dec 2026): a DB9 female, for the FTDI adapter's port 1 (`/dev/ttyUSB0`, serial FTANIUTP), to a 5-pin domino DIN plug. A null-modem crossing with the full handshake. The pinout is from the Master's service manual drawing of SK10 (8-Bit Software's *Inside the Master 128*) and agrees with Sprow's BBC-to-PC lead drawing:
+- **The lead** (the owner makes it; 23 Dec 2026): a DB9 female, for the FTDI adapter's **port 2** (serial FTANIUU3; found by serial number, as ttyUSB numbers move; owner, 24 Dec 2026: port 1, FTANIUTP, is the Greaseweazle Next's RS232 lead), to a 5-pin domino DIN plug. A null-modem crossing with the full handshake. The pinout is from the Master's service manual drawing of SK10 (8-Bit Software's *Inside the Master 128*) and agrees with Sprow's BBC-to-PC lead drawing:
 
   | Master DIN | Signal (the Master's view) | DB9 (PC) |
   |---|---|---|
