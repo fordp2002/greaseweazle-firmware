@@ -188,4 +188,78 @@ This is what the port is for: the Greaseweazle protocol for hosts without USB (`
 - **The transport:** the same command and reply bytes as over USB, on UART0. Logical mode suits it: a 256-byte sector takes about 22 ms at 115,200 baud. Flux reads don't: a track of flux is far too much for any RS232 rate.
 - **The link, for users:** when a host gets no reply over RS232, the host tools say "is the J9 link fitted on pins 4–5?" first (§0).
 - **Testing it:** the kit's logical tests (`tests/hardware/gw_logical.py`) already talk through pyserial, so they can be pointed at the FTDI port. Run the logical part of the quick level over RS232 on the Gotek, and compare with the same run over USB.
-- ⚠ **Decisions for later:** the default rate; how a host picks the transport (USB, RS232, or both at once); flow control (none, or XON/XOFF, because the jack has no handshake lines); and what happens if both USB and RS232 send commands.
+- **Decided (owner, 24 Dec 2026): the rate and the reset.**
+  - **A BREAK is the RS232 link reset.** In any state, at any rate, it puts the board back to **9600 baud** and drops any half-finished command. From 9600 the host can then set another rate. Over USB the reset stays as stock (10000 baud, then 9600).
+  - **The floor is 1200 baud.** Rates below 9600 will be needed for some older hosts, but they can wait; everything is designed so that they work later.
+  - **So a BREAK must be long enough to be seen at 1200.** The UART sees a BREAK only when the line stays low for a whole frame at the rate it is on: at 1200 8N1 that is 10 bits, 8.3 ms. A host holds the line low for **at least 25 ms** (three frames at 1200), and longer is fine: Linux's `tcsendbreak(fd, 0)` gives 0.25–0.5 s, and today's tests used 250 ms. The board takes one break however long it lasts, and replies only once the line is back high.
+  - Setting the rate follows the echo image (tested at 9600–921600 on 24 Dec 2026): the board replies at the old rate, waits until that reply has gone, then changes. The host then proves the new rate with a GETINFO, and on failure sends a BREAK and is back at 9600.
+- **Decided (owner, 24 Dec 2026): no top rate, and who has the board.**
+  - **High rates are not blocked.** The firmware accepts any rate it can make; the documents warn that rates above the MAX3232's rated 250 kbit/s are beyond its specification (this board passed 921600 on 24 Dec 2026, §7, but another board or lead may not).
+  - **A BREAK also hands the board to RS232.** From then on, USB commands get a busy reply until RS232 has been idle for **10 s**. The busy reply is the `ACK_DRIVE_BUSY` (28) planned for the Master rig (`docs/MASTER_8271_DEV_PLATFORM.md` §5.3).
+  - **So the board has three buses:** USB, RS232, and the host computer's bus (the Next's edge connector, or the Master's 1 MHz bus in the rig), each of which can be told the board is busy.
+  - **One rule for all three (owner, 24 Dec 2026):** the bus that has the board keeps it. Another bus can take it over only once the owner has been idle for **10 s**. Until then the others are told busy, each in its own way: `ACK_DRIVE_BUSY` (28) over USB and RS232, an empty-looking drive on the host computer's bus (as in the Master rig, `docs/MASTER_8271_DEV_PLATFORM.md` §5.3).
+  - So a BREAK always resets the RS232 link (9600, half-finished command dropped), but it hands the board to RS232 only if the bus that has it has been idle for 10 s; otherwise RS232's commands get the busy reply.
+- **Decided (owner, 24 Dec 2026): the rate is set with `SET_PARAMS`,** not a new command. Proposed: index **0x41** (`PARAMS_SERIAL`), beside our `PARAMS_LOGICAL` (0x40), holding the rate as a 32-bit little-endian number of baud. `SET_PARAMS` 0x41 is answered with the ACK at the old rate; the board waits until the ACK has gone, then changes; the host then proves the new rate with a GETINFO, or sends a BREAK and is back at 9600. `GET_PARAMS` 0x41 reads the rate back. Over USB the index is accepted and changes nothing. Like our other numbers, 0x41 moves into Keir's third-party range (0xF0–0xFF) if we renumber.
+- **Decided (owner, 24 Dec 2026): the busy rule's details.**
+  - **A bus without the board is still answered.** Commands that don't touch what the owner is using (GET_INFO, for one) get their normal reply, so a host can see the board and why it is refused. Only the commands that would be refused get `ACK_DRIVE_BUSY` (28).
+  - **The 10 s start when nothing is in progress** that another bus's commands would have to be refused for: a command still running (a flux read, say), a selected drive, a motor still on. A command already running always finishes.
+- ⚠ **Still open:** flow control (none, or XON/XOFF, because the jack has no handshake lines); exactly which commands are refused and which are answered (a list for the spec); and the stock rule: over USB, stock flux stays exactly stock while RS232 and the host bus are never used, but a busy reply to a stock command is new behaviour, as in the Master rig.
+
+## 7. Results
+
+### 24 December 2026
+
+- **The new lead (§1.1) is made.** §1.2: sleeve to tip about −6 V (the PC's TXD at mark), as expected.
+- **§3.1, power and the charge pump:** the owner's readings look good: 3.3 V, V+ and V−, T1OUT and R1OUT all as expected.
+- **The board's TX path and the jack's pinout (§3.2), by a simpler route than the meter:** a TX test image, `greaseweazle-rp2350-next-fdc-txtest.uf2` (in `../gw-next`: the FDC image, with `src/mcu/rp2350/tx_test.c` on core 1), sends a numbered text line out of UART0 TX (GP34) every 0.5 s at 9600 8N1 for 60 s after boot, then an end line. It was flashed to the Next, and the PC listened on FTDI port 1 (FTANIUTP) through the new lead: **all 120 lines and the end line arrived intact, in order, with no gaps.** The only other bytes were `00 FF` while the board rebooted. So the board's TXD is on the jack's **ring**, as designed, and the new lead (§1.1) is right. Core 0 still answered over USB as a Greaseweazle (2.15).
+- **The board's RX, by an echo:** a second image, `greaseweazle-rp2350-next-fdc-echo.uf2` (`src/mcu/rp2350/echo_test.c` on core 1), sends `GWN ECHO 9600` at boot, then echoes every byte received on GP33 at 9600 8N1; a BREAK is answered with the UART's counters (bytes in and out, framing, parity, overrun and break errors) instead of being echoed. With the J9 4–5 link fitted, through the new lead:
+  - the link check (§4.2: BREAK, then a reply within 1 s) passed, before and after;
+  - all 256 byte values × 16, in a fixed random order (4,096 bytes, sent 64 at a time), came back **identical**, in 5.2 s;
+  - the board's counters: rx = 4,096, framing 0, parity 0, overrun 0, nothing lost.
+
+  So the whole path works both ways: the jack's tip → MAX3232 R1 → J9 pin 5 → the link → GP33, and GP34 → MAX3232 T1 → the ring. Core 0 still answered over USB as a Greaseweazle (2.15).
+- **Higher rates.** The echo image gained a command mode, close to §4.1: `B <rate>` (`OK <rate>`, then the new rate once the reply has gone), `E` (`GO`, then echo until a BREAK), `I` (counters); a BREAK puts it back to 9600 and command mode and answers with the counters. At each rate: BREAK (the link check), `B`, `E`, then all 256 byte values × 16 in random order as one 4,096-byte burst; then BREAK for the counters:
+
+  | Rate | Bytes | Echo | Board's counters |
+  |---|---|---|---|
+  | 9600 | 4,096 | identical | framing, parity, overrun 0; nothing lost |
+  | 19200 | 4,096 | identical | the same |
+  | 38400 | 4,096 | identical | the same |
+  | 57600 | 4,096 and 65,536 | identical | the same |
+  | 115200 | 4,096, 65,536 and 262,144 | identical, at 100 % of the line rate (262,144 bytes in 22.85 s) | the same |
+
+  A first 64 KB run at 115200 lost bytes **on the PC**: the script blocked in its 5.7 s write while the echo overflowed the PC's receive buffer. The board's counters were clean (all bytes in and out, no errors). With a reader thread on the PC, every run passed. Host software for RS232 (§6) must read while it writes.
+- **Above 115200 (characterisation, §4.2), the same way.** The MAX3232 is specified for 250 kbit/s, but this clone, with the 2 m lead, passes at every rate tried:
+
+  | Rate | Bytes | Echo | Board's counters |
+  |---|---|---|---|
+  | 230400 | 4,096 and 65,536 | identical | no errors, nothing lost |
+  | 460800 | 4,096 and 65,536 | identical | the same |
+  | 921600 | 4,096 and 65,536 | identical | the same |
+  | 921600 | 1,048,576, paced (below) | identical | the same |
+
+  **A rate mismatch, not a line fault, at 921600:** sent without a break, 1 MB failed. The board received every byte with no framing, parity or overrun errors, but its 1,024-byte echo queue overflowed (560 lost). The FTDI makes 921600 from 3 MHz as 3 MHz / 3.25 = 923,077 baud. The board's UART probably makes about 921,650 (150 MHz / (16 × 10 11/64); its clock not checked). So the PC is about 0.15 % faster, and over 1 MB that comes to about 1,600 bytes more than the board can send back. Paced so that the PC is never more than about 900 bytes ahead of the echo, the same 1 MB passed (117 s, slow because of the FTDI's 16 ms latency timer, but each burst at the full rate). For §6: a host that streams at high rates needs flow control, or replies that are shorter than the requests, which is how the Greaseweazle protocol works anyway.
+- **The soak with USB traffic (§4.2), with `gw bandwidth` in place of the quick level.** The kit's stick check refused to step drive 1 ("no index pulses with the motor off": not a Gotek with an image loaded), so nothing that drives a drive was run. Stock Greaseweazle's `gw bandwidth` loads core 0's USB without one. Echo at 115200 (paced, as above: the FTDI's 115,385 baud against the board's about 115,207 is the same 0.15 % as at 921600), with `gw bandwidth` on the Next in a loop beside it:
+  - **RS232:** 3,525,248 bytes in 395 s, all identical; the board's counters clean (no framing, parity or overrun errors, nothing lost).
+  - **USB:** 92 runs of `gw bandwidth`, none failed.
+  - **But the bandwidth fell,** from 6.79–6.83 Mbps to 4.50–4.55. **The cause is the PC's USB, not the board.** The Next, the V4.1 and the FTDI (through its own full-speed TI hub) share the bench hub, a Genesys 05e3:0610, which has a single transaction translator: every full-speed device on it shares one 12 Mbit/s path. Two controls showed it: (1) the FTDI port open with the line idle, the board doing nothing, already took 6.82 → 6.35 Mbps; (2) during a second soak, the **V4.1**, which has no part in the echo, fell just as far, 6.60–6.76 → 4.45–4.51 Mbps, alongside the Next's 6.82–6.84 → 4.50–4.55. That soak also passed (363,904 bytes, identical, counters clean).
+  - For flux reads this matters on the PC side: on a shared hub, an FTDI in use takes about a third of the full-speed bandwidth. Put the FTDI on another hub or root port when both are busy.
+- **Retest with the FTDI on its own port.** The owner moved the FTDI adapter off the bench hub. (Its own TUSB2046 hub takes its power from USB, so the kernel refused it on the Belkin hub, which had no power supply connected: "can't connect bus-powered hub to this port".) Plugged straight into the PC, it is on bus 8, a separate controller from the Greaseweazles' bus 3:
+
+  | `gw bandwidth` | FTDI port closed | FTDI open, line idle | During the echo soak (66 runs each, alternating, none failed) |
+  |---|---|---|---|
+  | Next | 6.81 Mbps | 6.63–6.80 | 6.92–7.04, mean 6.99 |
+  | V4.1 | 6.56–6.76 | 6.71–6.74 | 6.71–7.01, mean 6.91 |
+
+  The echo soak: 2,709,632 bytes at 115200 in 303 s, all identical; the board's counters clean (no framing, parity or overrun errors, nothing lost). **No drop in USB bandwidth:** the 6.8 → 4.5 Mbps on the shared hub was the hub's single TT, not the board's cores. (Slightly higher during the soak, on both boards: probably the PC, not the boards.) **The FTDI stays on its own port for RS232 work.**
+- **The soak with the kit's quick level (§4.2), on the Gotek on the Next's cable.** The stick check passed through the Next (slots 0 and 910) before each run.
+  - **First try, on the `-fdc-echo` image: the echo stalled after 32 s.** The board counted one UART overrun and about 800 bytes never arrived. In that image the echo shares core 1 with the FDC engine and is polled only between FDC jobs, so during the kit's Read Sectors FDC (82) and Write Sectors FDC (83) tests nothing empties the 32-byte RX FIFO (2.8 ms at 115200). That is a limit of the test image, not core 1 upsetting core 0. The quick level itself passed on that image: **441 passed**, 36 skipped (formats with no logical mode yet), 25 min 47 s. For §6: Greaseweazle over RS232 in the FDC image must not depend on core 1's polling during FDC jobs (UART DMA into a ring, say).
+  - **So a new image, `greaseweazle-rp2350-next-echo.uf2`** (in `../gw-next`): the stock image, with the echo test alone on core 1 (`src/mcu/rp2350/echo_core1.c`), as §4.1 intended.
+  - **Run on it: both passed.** The echo at 115200 (paced) ran for 1,009 s, the whole quick level: **9,012,096 bytes, all identical**; the board's counters clean (no framing, parity or overrun errors, nothing lost). The quick level: **332 passed**, 145 skipped (the FDC tests, as this image has no FDC engine, and the formats with no logical mode yet), 16 min 4 s. 332 is the V4.1's count on 2.15, so core 0 is unaffected while core 1 works the UART.
+- **The negative checks (§4.4),** on the `-echo` image, with the owner at the bench. Baseline first, with the link on and the new lead: the link check passed, 1,024 bytes echoed identical.
+  1. **J9 link off:** the link check reported only "J9 link 4–5 missing: fit it and rerun", four times out of four, and no echo was tried. A reboot (the same image reloaded with `flash.sh`) still sent its banner, `GWN ECHO 9600`, to the PC: the board talks without the link but can't hear. **Link refitted:** the link check passed, 4,096 bytes echoed identical, counters clean.
+  2. **The moulded lead** (on FTDI port 2, FTANIUU3): nothing got through, and the link check reported "J9 link 4–5 missing" (it can't tell a wrong lead from a missing link, as expected). **The new lead back:** the link check passed, 4,096 bytes identical, counters clean, so TX meeting TX did no harm.
+  3. **The plug pulled out mid-echo** at 115200: after about 14 s of clean echo the echo stopped (88,576 bytes sent, 87,808 reached the board; one byte came back wrong as the plug came out). The board kept running, answered the first BREAK after the plug went back in, and then echoed 4,096 bytes identical with clean counters. **Unlike the plan's expectation, the board counted no framing or break errors:** with nothing on its input the MAX3232 holds the line at idle, so a pulled lead looks like silence, not a fault. For §6: a host has to notice a pulled lead by its timeouts; the board can't.
+
+  (A first try at check 3 missed the pull: the script's echo phase stopped after 5 minutes, before the plug was pulled. The board was fine; the test was rerun with longer limits.)
+- Still to do: the scope (§3.3).
