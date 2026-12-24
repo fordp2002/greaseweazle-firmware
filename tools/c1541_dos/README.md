@@ -13,7 +13,7 @@ the results and the differences from a 1541 are in `docs/VICE_OUR_DOS.md`.
 | `iec_pio.c`, `iec_pio.h` | `iec.c` on those programs; the same code for the board and the simulator |
 | `iec_sim.c`, `iec_sim.h` | The board on the PC: `iec.pio` in the simulator of `../c1541_l1`, and a CPU that is late |
 | `dos.c`, `dos.h` | Channels, directory, files, error channel, commands |
-| `gcr.c`, `gcr.h` | Sectors from the bytes and SYNCs of `../c1541_l1`, with the 1541's error numbers |
+| `gcr.c`, `gcr.h` | Sectors from the bytes and SYNCs of `../c1541_l1`, with the 1541's error numbers; and the cells of a data block or a formatted track, to write |
 | `test_gcr.c` | Tests it on made-up tracks, good and damaged |
 | `vice_drive.c` | Runs them on the PC on a `.d64`, in place of VICE's drive 8 |
 | `bus_test.c`, `bus_test.h` | The bus tests, with a model C64: the same on the PC and on the board |
@@ -30,4 +30,5 @@ makes the CPU up to that much late; both can be given to the baseline and to
 On the board (`gw-next` branch): `src/mcu/rp2350/iec_rp2350.c` is the hardware under
 `iec_pio.c`, and `scripts/rp2350/iec_boardtest.py` runs the bus tests on a Greaseweazle
 Next. With `--live disc.d64` the disc is a real one, in the floppy drive
-(`src/mcu/rp2350/c1541_drive.c`), and with `--write disc.d64` it is written to. This folder is kept the same on both branches.
+(`src/mcu/rp2350/c1541_drive.c`), with `--write disc.d64` it is
+written to, and with `--format` it is formatted. This folder is kept the same on both branches.

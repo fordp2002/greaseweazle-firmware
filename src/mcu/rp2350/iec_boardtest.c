@@ -22,6 +22,9 @@
  * sector of a track in each speed zone, then files over the bus. For a disc
  * that may be spoilt, and never a real one without its owner's word.
  *
+ * With C1541_FORMAT instead (<image>-c1541format) the C64 formats the disc,
+ * and saves a file on it.
+ *
  * It drives GPIO8 to 10 only after checking that nothing else does, and
  * without C1541_LIVE touches no floppy drive pin.
  *
@@ -277,7 +280,7 @@ static void finish(void)
 	port_give_up();
 }
 
-#ifdef C1541_WRITE
+#if defined(C1541_WRITE) || defined(C1541_FORMAT)
 
 /* Bytes the PC can make too. */
 static void pattern(uint32_t seed, uint8_t *buf, unsigned length)
@@ -321,6 +324,34 @@ static void save(const char *name, unsigned length)
 	port_log("saved %s: %u bytes in %lu ms, loaded in %lu ms\n", name, length, (unsigned long)((saved - start) / 1000), (unsigned long)((time_us_32() - saved) / 1000));
 }
 
+#ifdef C1541_FORMAT
+
+static void c64_side(void)
+{
+	static const bus_run_t how = {1, 0, 0, 1, 1};
+	uint32_t start;
+
+	m33_hw->demcr |= M33_DEMCR_TRCENA_BITS;
+	m33_hw->dwt_ctrl |= M33_DWT_CTRL_CYCCNTENA_BITS;
+	bus_patience = 60000000;
+	bus_begin(&how, &c1541_disc);
+	CHECK(status_starts("73,CBM DOS"));
+	start = time_us_32();
+	bus_command("N0:FORMAT TEST,F1");
+	CHECK(status_starts("00, OK"));
+	port_log("formatted in %lu ms: revolutions of %lu to %lu us, gaps of %u to %u bytes\n", (unsigned long)((time_us_32() - start) / 1000),
+		(unsigned long)c1541_stats.turn_min_us, (unsigned long)c1541_stats.turn_max_us, c1541_stats.gap_min, c1541_stats.gap_max);
+	save("TWO", 2000);
+	finish();
+}
+
+/* The disc may hold anything at all. */
+static void disc_first(void)
+{
+}
+
+#else
+
 static void c64_side(void)
 {
 	static const bus_run_t how = {1, 0, 0, 1, 1};
@@ -337,9 +368,6 @@ static void c64_side(void)
 	bus_command("S0:ONE");
 	CHECK(status_starts("01, FILES SCRATCHED,01"));
 	save("THREE", 1500);
-	/* new headers: refused, and nothing written */
-	bus_command("N0:NEVER,XX");
-	CHECK(status_starts("26,"));
 	finish();
 }
 
@@ -371,6 +399,8 @@ static void disc_first(void)
 		port_log("track %u written, %lu ms\n", track, (unsigned long)((time_us_32() - start) / 1000));
 	}
 }
+
+#endif
 
 #else
 

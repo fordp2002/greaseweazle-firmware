@@ -90,14 +90,14 @@ static void send_data(unsigned sector, int flip)
 
 /* What we write: bit by bit through the 1541's SYNC detector and shift
  * register, as the read electronics would see it. */
-static void send_block(const uint16_t *words)
+static void send_cells(const uint16_t *words, int count)
 {
 	unsigned ones = 0;
 	unsigned bits = 0;
 	unsigned n = 0;
 	int i;
 
-	for (i = 0; i < GCR_BLOCK_CELLS; i++)
+	for (i = 0; i < count; i++)
 	{
 		unsigned bit = words[i / 16] >> (15 - i % 16) & 1u;
 
@@ -133,11 +133,50 @@ static void written(void)
 		gcr_start(&g, 7);
 		send_header(7, s, 'A', -1);
 		CHECK(gcr_after_header(&g, s) && !gcr_after_header(&g, s + 1));
-		send_block(words);
+		send_cells(words, GCR_BLOCK_CELLS);
 		CHECK(g.syncs == 2 && g.good == 1u << s && memcmp(g.data[s], sectors[s], 256) == 0);
 		gcr_forget(&g, s);
 		CHECK(g.good == 0 && !gcr_after_header(&g, s));
 	}
+}
+
+/* Formatted tracks, in every zone and on drives that are off their speed. */
+static void formatted(void)
+{
+	static const unsigned tracks[] = {1, 18, 25, 31};
+	static const unsigned cells[] = {61538, 57143, 53333, 50000};
+	static const uint8_t id[2] = {'G', 'W'};
+	static uint16_t words[4200];
+	unsigned i;
+	int speed;
+
+	for (i = 0; i < 4; i++)
+	{
+		for (speed = -40; speed <= 20; speed += 5)
+		{
+			unsigned count = dos_sectors(tracks[i]);
+			unsigned n = cells[i] * (unsigned)(1000 - speed) / 1000 / 16;
+			unsigned gap;
+			unsigned s;
+
+			words[n] = 0x1234;
+			gap = gcr_make_track(tracks[i], count, id, sectors[2], words, n);
+			CHECK(words[n] == 0x1234);
+			CHECK(gap >= GCR_GAP_MIN);
+			memset(&g, 0, sizeof(g));
+			gcr_start(&g, tracks[i]);
+			send_cells(words, (int)n * 16);
+			CHECK(g.good == (1u << count) - 1 && g.syncs == 2 * count && g.bad_headers == 0);
+			CHECK(g.id[0] == 'G' && g.id[1] == 'W' && g.id_changes == 0);
+			for (s = 0; s < count; s++)
+			{
+				CHECK(memcmp(g.data[s], sectors[2], 256) == 0);
+			}
+		}
+	}
+	/* 5 % fast in zone 1 there is no room: refused, and nothing written */
+	words[0] = 0x1234;
+	CHECK(gcr_make_track(1, 21, id, sectors[2], words, 61538 * 95 / 100 / 16) == 0 && words[0] == 0x1234);
 }
 
 static void made_here(void)
@@ -269,6 +308,7 @@ int main(int argc, char **argv)
 {
 	made_here();
 	written();
+	formatted();
 	if (argc > 1)
 	{
 		from_l1(argv[1]);

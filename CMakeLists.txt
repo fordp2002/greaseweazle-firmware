@@ -350,13 +350,13 @@ endforeach()
 # on a Greaseweazle Next with an empty edge connector. It has no Greaseweazle
 # in it, runs from RAM and leaves the flash alone; load it with picotool.
 # <image>-c1541live: the same with a real disc in the floppy drive;
-# <image>-c1541write: that writes to it.
+# <image>-c1541write: that writes to it; <image>-c1541format: formats it.
 if(GW_BOARD STREQUAL "gw_next")
     set(C1541_DOS ${GW}/tools/c1541_dos)
     set(C1541_L1 ${GW}/tools/c1541_l1)
     # iec_boardtest: with a disc in RAM; c1541_live: with a real one, only
-    # read; c1541_write: with a real one, written
-    foreach(target iec_boardtest c1541_live c1541_write)
+    # read; c1541_write: with a real one, written; c1541_format: formatted
+    foreach(target iec_boardtest c1541_live c1541_write c1541_format)
         add_executable(${target}
             ${GW}/src/mcu/rp2350/iec_boardtest.c
             ${GW}/src/mcu/rp2350/iec_rp2350.c
@@ -387,7 +387,10 @@ if(GW_BOARD STREQUAL "gw_next")
     set_target_properties(c1541_write PROPERTIES OUTPUT_NAME ${GW_IMAGE}-c1541write)
     pico_set_program_name(c1541_write "1541 live write test (${GW_BOARD})")
     target_compile_definitions(c1541_write PRIVATE C1541_WRITE)
-    foreach(target c1541_live c1541_write)
+    set_target_properties(c1541_format PROPERTIES OUTPUT_NAME ${GW_IMAGE}-c1541format)
+    pico_set_program_name(c1541_format "1541 live format test (${GW_BOARD})")
+    target_compile_definitions(c1541_format PRIVATE C1541_FORMAT)
+    foreach(target c1541_live c1541_write c1541_format)
         target_sources(${target} PRIVATE
             ${GW}/src/mcu/rp2350/c1541_drive.c
             ${C1541_DOS}/gcr.c

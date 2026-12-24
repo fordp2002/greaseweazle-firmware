@@ -73,6 +73,13 @@
 #define SEEN_US         8u
 #define IRQS_OFF_US     15u
 
+/* Formatting: a track begins this long after its index pulse does. The slowest
+ * drive there is room for turns at 280 rpm. */
+#define INDEX_US        50u
+#define INDEX_LATE_US   500u
+#define TURN_MIN_US     180000u
+#define TRACK_WORDS     4200
+
 /* A transfer count that never runs out. The count itself must not be 0, or
  * nothing is transferred at all. */
 #define DMA_ENDLESS     ((DMA_CH0_TRANS_COUNT_MODE_VALUE_ENDLESS << DMA_CH0_TRANS_COUNT_MODE_LSB) | 1u)
@@ -247,9 +254,9 @@ static uint32_t write_clkdiv256(int zone)
 	return (uint32_t)((uint64_t)clock_get_hz(clk_sys) * (13u + (uint32_t)zone) / 250000u);
 }
 
-/* Write the block at this time (in microseconds). False: it was too late, and
+/* Write count words of 16 cells at this time (in microseconds). False: it was too late, and
  * nothing was written. The read electronics are left stopped. */
-static bool __no_inline_not_in_flash_func(write_block)(const uint16_t *words, int zone, uint32_t due, uint32_t latest)
+static bool __no_inline_not_in_flash_func(write_cells)(const uint16_t *words, unsigned count, int zone, uint32_t due, uint32_t latest)
 {
 	uint32_t div = write_clkdiv256(zone);
 	uint16_t patch[FDC_WR_NR_PATCHED];
@@ -278,7 +285,7 @@ static bool __no_inline_not_in_flash_func(write_block)(const uint16_t *words, in
 	channel_config_set_write_increment(&c, false);
 	channel_config_set_high_priority(&c, true);
 	channel_config_set_dreq(&c, pio_get_dreq(sep_pio, write_sm, true));
-	dma_channel_configure(dma_write, &c, &sep_pio->txf[write_sm], words, GCR_BLOCK_WORDS, true);
+	dma_channel_configure(dma_write, &c, &sep_pio->txf[write_sm], words, count, true);
 
 	while ((int32_t)(due - time_us_32()) > (int32_t)IRQS_OFF_US)
 	{
@@ -553,7 +560,7 @@ static int write_sector(void *ctx, unsigned track, unsigned sector, const uint8_
 			return 20;
 		}
 		due = seen + (2 * SPLICE_CELLS - SEEN_LATE_X2) * half_cell_ns / 1000;
-		if (write_block(words, zone, due, due + 2 * SPLICE_LATE * half_cell_ns / 1000))
+		if (write_cells(words, GCR_BLOCK_WORDS, zone, due, due + 2 * SPLICE_LATE * half_cell_ns / 1000))
 		{
 			break;
 		}
@@ -581,12 +588,166 @@ static int write_sector(void *ctx, unsigned track, unsigned sector, const uint8_
 	return 0;
 }
 
-/* New headers need whole tracks written: not built yet. */
+/* When the index pulse begins; false: none came. */
+static bool next_index(uint32_t *at)
+{
+	uint32_t start = time_us_32();
+
+	while (!gpio_get(RP2_PIN_INDEX))
+	{
+		if (time_us_32() - start > NO_INDEX_US)
+		{
+			return false;
+		}
+	}
+	while (gpio_get(RP2_PIN_INDEX))
+	{
+		if (time_us_32() - start > NO_INDEX_US)
+		{
+			return false;
+		}
+	}
+	*at = time_us_32();
+	return true;
+}
+
+/* 0, or why this track could not be formatted. */
+static int format_track(unsigned track, unsigned sectors, const uint8_t *id, const uint8_t *data)
+{
+	static uint16_t words[TRACK_WORDS];
+	int zone = l1_zone_of_track((int)track);
+	uint32_t cell_ns = (13u + (uint32_t)zone) * 250;
+	uint32_t first;
+	uint32_t at;
+	uint32_t turn;
+	uint32_t start;
+	unsigned count;
+	unsigned gap;
+	int error = go_to((int)track);
+
+	if (error != 0)
+	{
+		return error;
+	}
+	while (time_us_32() - motor_on_us < WRITE_SPIN_US || time_us_32() - stepped_us < WRITE_SETTLE_US)
+	{
+	}
+
+	/* As many cells as this drive's revolution holds */
+	if (!next_index(&first) || !next_index(&at))
+	{
+		return 74;
+	}
+	turn = at - first;
+	count = (unsigned)((uint64_t)turn * 1000 / cell_ns / 16);
+	if (turn < TURN_MIN_US || count > TRACK_WORDS)
+	{
+		return 74;
+	}
+	gap = gcr_make_track(track, sectors, id, data, words, count);
+	if (gap == 0)
+	{
+		return 24;      /* the disc turns too fast to hold the track */
+	}
+	if (c1541_stats.gap_min == 0 || gap < c1541_stats.gap_min)
+	{
+		c1541_stats.gap_min = gap;
+	}
+	if (gap > c1541_stats.gap_max)
+	{
+		c1541_stats.gap_max = gap;
+	}
+	if (c1541_stats.turn_min_us == 0 || turn < c1541_stats.turn_min_us)
+	{
+		c1541_stats.turn_min_us = turn;
+	}
+	if (turn > c1541_stats.turn_max_us)
+	{
+		c1541_stats.turn_max_us = turn;
+	}
+
+	if (!next_index(&at))
+	{
+		return 74;
+	}
+	if (!write_cells(words, count, zone, at + INDEX_US, at + INDEX_US + INDEX_LATE_US))
+	{
+		l1_start((int)track);
+		return 24;
+	}
+
+	/* Read it all back: every header with the new ID, and the data. */
+	gcr_start(&c1541_track, track);
+	c1541_track.have_id = 0;
+	l1_start((int)track);
+	start = time_us_32();
+	index_us = start;
+	while (c1541_track.good != (1u << sectors) - 1)
+	{
+		used_us = time_us_32();
+		c1541_drive_poll();
+		if (time_us_32() - start > GIVE_UP_US)
+		{
+			for (unsigned s = 0; s < sectors; s++)
+			{
+				if (!(c1541_track.good & 1u << s))
+				{
+					return gcr_error(&c1541_track, s);
+				}
+			}
+		}
+	}
+	if (c1541_track.id[0] != id[0] || c1541_track.id[1] != id[1] || c1541_track.id_changes != 0)
+	{
+		return 24;
+	}
+	for (unsigned s = 0; s < sectors; s++)
+	{
+		for (unsigned i = 0; i < 256; i++)
+		{
+			if (c1541_track.data[s][i] != data[i])
+			{
+				return 25;
+			}
+		}
+	}
+	return 0;
+}
+
 static int format_disc(void *ctx, const uint8_t *id)
 {
+	/* What a 1541 leaves in empty sectors: 4B (00 on track 1), then 01s. */
+	static uint8_t data[256];
+
 	(void)ctx;
-	(void)id;
-	return 26;
+	for (unsigned i = 0; i < sizeof(data); i++)
+	{
+		data[i] = 1;
+	}
+	used_us = time_us_32();
+	if (!turning)
+	{
+		motor_on();
+	}
+	if (!gpio_get(RP2_PIN_WRPROT))
+	{
+		return 26;
+	}
+	head = -1;      /* find track 1 afresh, as nothing on the disc will tell */
+	for (unsigned track = 1; track <= DOS_TRACKS; track++)
+	{
+		int error;
+
+		data[0] = track == 1 ? 0 : 0x4b;
+		error = format_track(track, dos_sectors(track), id, data);
+		used_us = time_us_32();
+		if (error != 0)
+		{
+			head = -1;
+			return error;
+		}
+	}
+	return 0;
 }
 
 const dos_disc_t c1541_disc = {read_sector, write_sector, NULL, NULL, format_disc};
