@@ -40,6 +40,9 @@ struct iec_hw
 
 void iec_sim_init(iec_hw_t *hw, iec_t *dev, int wired, uint32_t latency, int fixed);
 
+/* The drive's outputs at this instant, even in the middle of iec_sim_run() */
+unsigned iec_sim_out(const iec_hw_t *hw);
+
 /* Go on to a cycle, where the C64 then drives these lines. Returns ours. */
 unsigned iec_sim_run(iec_hw_t *hw, uint64_t cycle, unsigned c64);
 

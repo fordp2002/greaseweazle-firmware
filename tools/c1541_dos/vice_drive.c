@@ -167,7 +167,7 @@ static void serve(int fd)
 int main(int argc, char **argv)
 {
 	struct sockaddr_un addr = {.sun_family = AF_UNIX};
-	dos_disc_t disc = {image_read, image_write, image_busy, &image};
+	dos_disc_t disc = {image_read, image_write, image_busy, &image, NULL};
 	uint32_t latency = 0;
 	int listener;
 	int fd;

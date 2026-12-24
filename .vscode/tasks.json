@@ -226,6 +226,13 @@
             "problemMatcher": []
         },
         {
+            "label": "Our 1541 DOS: live WRITE test on the Greaseweazle Next (WRITES to the Gotek: slot 941 only, edge connector empty, about 3 minutes)",
+            "type": "shell",
+            "command": "scripts/rp2350/build.sh --board next && ~/.local/share/pipx/venvs/greaseweazle/bin/python scripts/rp2350/iec_boardtest.py ${input:nextSerial} --write ~/fordp2002/gotek-tests/images/scratch/c1541-blank.d64",
+            "options": { "cwd": "${workspaceFolder}/../gw-next" },
+            "problemMatcher": []
+        },
+        {
             "label": "FDC monitor: capture (Debug Probe UART)",
             "type": "shell",
             "command": "python3 ${workspaceFolder}/hardware/next-fdc/fdc_engine/tools/capture.py ${input:monPort} --format ${input:monFormat} --compare ${input:monImage} --out ${workspaceFolder}/build-rp2350/fdcmon-got.img",

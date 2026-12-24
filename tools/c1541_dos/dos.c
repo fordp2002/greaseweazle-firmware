@@ -1468,7 +1468,18 @@ static void new_disc(dos_t *dos)
 		*id++ = 0;
 		/* what a 1541 leaves in the empty sectors */
 		memset(dos->work, 1, 256);
-		for (track = 1; track <= DOS_TRACKS; track++)
+		if (dos->disc.format != NULL)
+		{
+			uint8_t new_id[2] = {id[0] != 0 ? (uint8_t)id[0] : ' ', id[0] != 0 && id[1] != 0 ? (uint8_t)id[1] : ' '};
+			int err = dos->disc.format(dos->disc.ctx, new_id);
+
+			if (err != 0)
+			{
+				set_status(dos, err, 0, 0);
+				return;
+			}
+		}
+		for (track = 1; dos->disc.format == NULL && track <= DOS_TRACKS; track++)
 		{
 			dos->work[0] = track == 1 ? 0 : 0x4b;
 			for (sector = 0; sector < dos_sectors(track); sector++)

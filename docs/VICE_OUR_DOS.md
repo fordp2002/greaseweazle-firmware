@@ -201,7 +201,7 @@ The disc in RAM is replaced by a real one. The path, all on the board:
 - **`c1541_drive.c`** (`gw-next`) does the motor, the head and the DMA. The ring holds a
   whole revolution, so the disc is still being read while the CPU serves the bus. The
   motor stops after 5 s without a read. Sectors are forgotten if the disc goes away.
-- **Read only.** A write gets error 26, write protect on.
+- **Writing** is in §8.
 
 ### 7.1 The test
 
@@ -234,9 +234,51 @@ With 0 nothing moved, and every sector gave error 21, no SYNC.
 **Not tested yet:** real discs, a damaged disc on the board (`test_gcr.c` covers the
 errors on the PC), and a disc taken out during a read.
 
-## 8. Next
+## 8. Writing sectors
 
-1. **Writing** to the disc: GCR out, in the right place behind a sector's header.
+A sector is written as a 1541 writes it: a new SYNC and data block behind the sector's
+own header, then read back and compared (error 25 if it differs).
+
+- **`fdc_wr`**, the FDC engine's PIO program, drives WDATA and WGATE together. Nothing is
+  read during a write, so it borrows `l1_sep`'s place in PIO2 for those 10 ms. Stock
+  flux's PIO0 is not touched.
+- **Where:** WGATE goes on 60 cells after the header's last byte (±4), as in the FDC
+  engine, just before the old SYNC. If the CPU cannot tell to 8 µs when the header went
+  by, or is more than 8 cells late, it writes nothing and waits for the next turn.
+- **When:** at least 750 ms after the motor starts and 100 ms after a head step.
+- **Write protect** gives error 26, before anything is written.
+- **`N0:NAME,ID`** needs new headers and is refused for now (26). `N0:NAME` works.
+
+### 8.1 The test
+
+    scripts/rp2350/iec_boardtest.py GW00002350... --write blank.d64     (in gw-next)
+
+**It writes to the disc in the drive.** On the Gotek, use scratch slot 941 and put it back
+to blank before and after. It writes every sector of one track in each zone, then empties
+the disc and saves, loads and scratches files over the bus. Then stock flux (`gw read`)
+reads the whole disc, and the PC checks every sector, untouched ones included.
+
+### 8.2 Results (24 December 2026, Gotek slot 941)
+
+| | Result |
+|---|---|
+| Tracks 1, 20, 28 and 35, all 75 sectors | Right, by stock flux too |
+| `N0:LIVE WRITE`, three SAVEs, a scratch, LOADs | Right, by stock flux too |
+| Sectors not written | Unchanged |
+| Writes in all | 103, none wrong, none late |
+| Time for a sector, with its check | About 240 ms |
+
+**A real fault it found:** in a SAVE longer than one block, the drive has to write a sector
+in the middle of the file. `iec.c` did that before DATA had really been pulled to accept
+the byte. The C64 allows 1 ms for that, so a real one would have reported an error. With
+the disc in RAM the write took no time, and VICE's timing had hidden it as well. The byte
+is now accepted first, and the bus tests check it (the old code fails them).
+
+**Not tested yet:** real discs.
+
+## 9. Next
+
+1. **Formatting:** `N0:NAME,ID` with whole tracks and new headers.
 2. **The C64 core:** ask its developer whether it can put ATN, CLK and DATA out as plain
    levels (mode 5).
 3. **The disc's real speed** in VICE: `vice_drive -s` adds a fixed time to each sector.

@@ -191,6 +191,11 @@ void iec_sim_init(iec_hw_t *hw, iec_t *dev, int wired, uint32_t latency, int fix
 	hw->seen = signature(p, wired);
 }
 
+unsigned iec_sim_out(const iec_hw_t *hw)
+{
+	return pio_out(&hw->pio);
+}
+
 unsigned iec_sim_run(iec_hw_t *hw, uint64_t cycle, unsigned c64)
 {
 	while (hw->pio.now < cycle)

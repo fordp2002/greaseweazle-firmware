@@ -54,6 +54,18 @@ void gcr_byte(gcr_t *g, uint8_t byte);
 /* The bytes to come do not follow on from those before. */
 void gcr_gap(gcr_t *g);
 
+/* Forget this sector, so that it is read again. */
+void gcr_forget(gcr_t *g, unsigned sector);
+
+/* The last block read was this sector's header, and good. */
+int gcr_after_header(const gcr_t *g, unsigned sector);
+
+/* The cells of a data block to write behind a header: the SYNC, 07, the data,
+ * its checksum and two 0F bytes. The first cell is bit 15 of the first word. */
+#define GCR_BLOCK_CELLS 2640
+#define GCR_BLOCK_WORDS (GCR_BLOCK_CELLS / 16)
+void gcr_make_block(const uint8_t *data, uint16_t *words);
+
 /* Why this sector is not there: a DOS error number, 20 to 27. */
 int gcr_error(const gcr_t *g, unsigned sector);
 

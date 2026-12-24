@@ -45,6 +45,11 @@ static int disc_read(void *ctx, unsigned track, unsigned sector, uint8_t *buf)
 	return 0;
 }
 
+/* While the C64 sends a file: a block is written in the middle of it. */
+static volatile int receiving;
+static volatile int writes_seen;
+static volatile int not_accepted;
+
 static int disc_write(void *ctx, unsigned track, unsigned sector, const uint8_t *buf)
 {
 	(void)ctx;
@@ -52,11 +57,18 @@ static int disc_write(void *ctx, unsigned track, unsigned sector, const uint8_t 
 	{
 		return 26;
 	}
+	if (receiving)
+	{
+		/* A real write takes far longer than the 1 ms in which the C64 must
+		 * see its byte accepted: DATA must be down before it starts. */
+		writes_seen++;
+		not_accepted += (port_pins() & IEC_DATA) != 0;
+	}
 	memcpy(disc_data[track][sector], buf, 256);
 	return 0;
 }
 
-const dos_disc_t test_disc = {disc_read, disc_write, NULL, NULL};
+const dos_disc_t test_disc = {disc_read, disc_write, NULL, NULL, NULL};
 
 static unsigned lines(void)
 {
@@ -343,6 +355,27 @@ unsigned bus_load(const char *name, uint32_t *crc, uint8_t *keep, unsigned max)
 	return n;
 }
 
+void bus_save(const char *name, const uint8_t *data, unsigned length)
+{
+	unsigned i;
+
+	send_text(0xf1, name);
+	command(0x28);
+	command(0x61);
+	end_command();
+	for (i = 0; i < length; i++)
+	{
+		send(data[i], i == length - 1);
+	}
+	unlisten();
+	close_file(1);
+}
+
+void bus_command(const char *text)
+{
+	send_text(0x6f, text);
+}
+
 unsigned bus_status(char *text, unsigned max)
 {
 	unsigned n = read_all(15, (uint8_t *)text, max - 1);
@@ -375,6 +408,8 @@ void bus_tests(const bus_run_t *how)
 
 	memset(disc_data, 0, sizeof(disc_data));
 	protect = 0;
+	writes_seen = 0;
+	not_accepted = 0;
 	bus_begin(how, &test_disc);
 
 	CHECK(status_is("73,CBM DOS V2.6 1541,00,00"));
@@ -391,10 +426,13 @@ void bus_tests(const bus_run_t *how)
 	command(0x28);
 	command(0x61);
 	end_command();
+	receiving = 1;
 	for (i = 0; i < sizeof(file); i++)
 	{
 		send(file[i], i == sizeof(file) - 1);
 	}
+	receiving = 0;
+	CHECK(writes_seen > 0 && not_accepted == 0);
 	unlisten();
 	close_file(1);
 	CHECK(status_is("00, OK,00,00"));

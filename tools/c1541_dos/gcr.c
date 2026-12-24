@@ -31,6 +31,9 @@ static const uint8_t nibble[32] =
 	0xff, 0x09, 0x0a, 0x0b, 0xff, 0x0d, 0x0e, 0xff,
 };
 
+/* Four bits to five */
+static const uint8_t code[16] = {10, 11, 18, 19, 14, 15, 22, 23, 9, 25, 26, 27, 13, 29, 30, 21};
+
 void gcr_gap(gcr_t *g)
 {
 	g->state = G_NONE;
@@ -198,6 +201,66 @@ void gcr_byte(gcr_t *g, uint8_t byte)
 			data_done(g);
 		}
 	}
+}
+
+void gcr_forget(gcr_t *g, unsigned sector)
+{
+	uint32_t bit = 1u << sector;
+
+	g->good &= ~bit;
+	g->bad_data &= ~bit;
+	gcr_gap(g);
+}
+
+int gcr_after_header(const gcr_t *g, unsigned sector)
+{
+	return g->state == G_NONE && g->count == HEADER_GCR && g->sector == (int)sector;
+}
+
+typedef struct cells cells_t;
+
+struct cells
+{
+	uint16_t *words;
+	uint32_t bits;
+	unsigned n;
+};
+
+static void put_cells(cells_t *c, uint32_t bits, unsigned n)
+{
+	c->bits = c->bits << n | bits;
+	c->n += n;
+	if (c->n >= 16)
+	{
+		c->n -= 16;
+		*c->words++ = (uint16_t)(c->bits >> c->n);
+	}
+}
+
+static void put_byte(cells_t *c, uint8_t byte)
+{
+	put_cells(c, (uint32_t)code[byte >> 4] << 5 | code[byte & 15], 10);
+}
+
+void gcr_make_block(const uint8_t *data, uint16_t *words)
+{
+	cells_t c = {words, 0, 0};
+	uint8_t sum = 0;
+	unsigned i;
+
+	for (i = 0; i < 5; i++)
+	{
+		put_cells(&c, 0xff, 8);
+	}
+	put_byte(&c, ID_DATA);
+	for (i = 0; i < 256; i++)
+	{
+		put_byte(&c, data[i]);
+		sum ^= data[i];
+	}
+	put_byte(&c, sum);
+	put_byte(&c, 0x0f);
+	put_byte(&c, 0x0f);
 }
 
 int gcr_error(const gcr_t *g, unsigned sector)

@@ -32,6 +32,9 @@ struct dos_disc
 	int (*write)(void *ctx, unsigned track, unsigned sector, const uint8_t *buf);
 	uint32_t (*busy)(void *ctx); /* microseconds of disc work since the last call */
 	void *ctx;
+	/* Write new headers with this ID on every track, and sectors holding what
+	 * a 1541 leaves in them. NULL: writing the sectors is enough. */
+	int (*format)(void *ctx, const uint8_t *id);
 };
 
 struct dos_channel
