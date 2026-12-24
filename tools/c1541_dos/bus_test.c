@@ -15,6 +15,7 @@ iec_t bus;
 unsigned c64 = IEC_ATN | IEC_CLK | IEC_DATA;
 int failures;
 volatile int atn_in_disc;
+uint32_t bus_patience = 100000;
 static int timed_out;
 static int waits_lost;
 static int eoi;
@@ -99,7 +100,7 @@ static void send(uint8_t byte, int last)
 
 	set(IEC_DATA, 1);
 	set(IEC_CLK, 1);
-	wait_for(IEC_DATA, 1, 100000);
+	wait_for(IEC_DATA, 1, bus_patience);
 	if (last)
 	{
 		wait_for(IEC_DATA, 0, 2000);
@@ -162,7 +163,7 @@ static void talk(uint8_t sa)
 	set(IEC_DATA, 0);
 	set(IEC_ATN, 1);
 	set(IEC_CLK, 1);
-	wait_for(IEC_CLK, 0, 100000);
+	wait_for(IEC_CLK, 0, bus_patience);
 }
 
 /* -1 when the drive has nothing to say */
@@ -173,7 +174,7 @@ static int receive(void)
 	int i;
 
 	eoi = 0;
-	if (!wait_for(IEC_CLK, 1, 100000))
+	if (!wait_for(IEC_CLK, 1, bus_patience))
 	{
 		return -1;
 	}
@@ -293,6 +294,72 @@ static int status_is(const char *want)
 	return 1;
 }
 
+static uint32_t crc32_add(uint32_t crc, uint8_t byte)
+{
+	int i;
+
+	crc ^= byte;
+	for (i = 0; i < 8; i++)
+	{
+		crc = crc >> 1 ^ (crc & 1 ? 0xedb88320u : 0);
+	}
+	return crc;
+}
+
+uint32_t bus_crc32(uint32_t crc, const uint8_t *data, unsigned length)
+{
+	while (length-- > 0)
+	{
+		crc = crc32_add(crc, *data++);
+	}
+	return crc;
+}
+
+unsigned bus_load(const char *name, uint32_t *crc, uint8_t *keep, unsigned max)
+{
+	unsigned n = 0;
+	int byte;
+
+	*crc = 0xffffffffu;
+	send_text(0xf0, name);
+	talk(0);
+	do
+	{
+		byte = receive();
+		if (byte >= 0)
+		{
+			*crc = crc32_add(*crc, (uint8_t)byte);
+			if (n < max)
+			{
+				keep[n] = (uint8_t)byte;
+			}
+			n++;
+		}
+	}
+	while (byte >= 0 && !eoi && n < 70000);
+	untalk();
+	close_file(0);
+	*crc = ~*crc;
+	return n;
+}
+
+unsigned bus_status(char *text, unsigned max)
+{
+	unsigned n = read_all(15, (uint8_t *)text, max - 1);
+
+	text[n] = 0;
+	return n;
+}
+
+void bus_begin(const bus_run_t *how, const dos_disc_t *disc)
+{
+	timed_out = 0;
+	c64 = IEC_ATN | IEC_CLK | IEC_DATA;
+	dos_init(&dos, disc);
+	iec_init(&bus, &dos_iec_ops, &dos, 8, port_hz());
+	port_begin(how);
+}
+
 /* Everything on the bus. */
 void bus_tests(const bus_run_t *how)
 {
@@ -308,11 +375,7 @@ void bus_tests(const bus_run_t *how)
 
 	memset(disc_data, 0, sizeof(disc_data));
 	protect = 0;
-	timed_out = 0;
-	c64 = IEC_ATN | IEC_CLK | IEC_DATA;
-	dos_init(&dos, &test_disc);
-	iec_init(&bus, &dos_iec_ops, &dos, 8, port_hz());
-	port_begin(how);
+	bus_begin(how, &test_disc);
 
 	CHECK(status_is("73,CBM DOS V2.6 1541,00,00"));
 	CHECK(status_is("00, OK,00,00"));

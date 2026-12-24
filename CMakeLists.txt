@@ -349,30 +349,44 @@ endforeach()
 # <image>-iectest: a test of its own for the 1541 serial bus (iec_boardtest.c)
 # on a Greaseweazle Next with an empty edge connector. It has no Greaseweazle
 # in it, runs from RAM and leaves the flash alone; load it with picotool.
+# <image>-c1541live: the same with a real disc in the floppy drive.
 if(GW_BOARD STREQUAL "gw_next")
     set(C1541_DOS ${GW}/tools/c1541_dos)
-    add_executable(iec_boardtest
-        ${GW}/src/mcu/rp2350/iec_boardtest.c
-        ${GW}/src/mcu/rp2350/iec_rp2350.c
-        ${C1541_DOS}/bus_test.c
-        ${C1541_DOS}/dos.c
-        ${C1541_DOS}/iec.c
-        ${C1541_DOS}/iec_pio.c)
+    set(C1541_L1 ${GW}/tools/c1541_l1)
+    # iec_boardtest: with a disc in RAM; c1541_live: with a real one
+    foreach(target iec_boardtest c1541_live)
+        add_executable(${target}
+            ${GW}/src/mcu/rp2350/iec_boardtest.c
+            ${GW}/src/mcu/rp2350/iec_rp2350.c
+            ${C1541_DOS}/bus_test.c
+            ${C1541_DOS}/dos.c
+            ${C1541_DOS}/iec.c
+            ${C1541_DOS}/iec_pio.c)
+        pico_generate_pio_header(${target} ${C1541_DOS}/iec.pio)
+        pico_generate_pio_header(${target} ${C1541_L1}/l1.pio)
+        target_include_directories(${target} PRIVATE ${GW}/src/mcu/rp2350 ${C1541_DOS})
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Werror)
+        target_link_libraries(${target}
+            pico_stdlib
+            pico_multicore
+            hardware_clocks
+            hardware_pio
+            hardware_timer
+            hardware_watchdog)
+        pico_enable_stdio_usb(${target} 1)
+        pico_enable_stdio_uart(${target} 0)
+        pico_set_binary_type(${target} no_flash)
+        pico_add_extra_outputs(${target})
+    endforeach()
     set_target_properties(iec_boardtest PROPERTIES OUTPUT_NAME ${GW_IMAGE}-iectest)
-    pico_generate_pio_header(iec_boardtest ${C1541_DOS}/iec.pio)
-    pico_generate_pio_header(iec_boardtest ${GW}/tools/c1541_l1/l1.pio)
-    target_include_directories(iec_boardtest PRIVATE ${GW}/src/mcu/rp2350 ${C1541_DOS})
-    target_compile_options(iec_boardtest PRIVATE -Wall -Wextra -Werror)
-    target_link_libraries(iec_boardtest
-        pico_stdlib
-        pico_multicore
-        hardware_clocks
-        hardware_pio
-        hardware_timer
-        hardware_watchdog)
     pico_set_program_name(iec_boardtest "1541 serial bus test (${GW_BOARD})")
-    pico_enable_stdio_usb(iec_boardtest 1)
-    pico_enable_stdio_uart(iec_boardtest 0)
-    pico_set_binary_type(iec_boardtest no_flash)
-    pico_add_extra_outputs(iec_boardtest)
+    set_target_properties(c1541_live PROPERTIES OUTPUT_NAME ${GW_IMAGE}-c1541live)
+    pico_set_program_name(c1541_live "1541 live sectors test (${GW_BOARD})")
+    target_sources(c1541_live PRIVATE
+        ${GW}/src/mcu/rp2350/c1541_drive.c
+        ${C1541_DOS}/gcr.c
+        ${C1541_L1}/l1.c)
+    target_include_directories(c1541_live PRIVATE ${C1541_L1} ${GW}/inc/mcu/rp2)
+    target_compile_definitions(c1541_live PRIVATE C1541_LIVE GW_BOARD_NEXT=1)
+    target_link_libraries(c1541_live hardware_dma)
 endif()
