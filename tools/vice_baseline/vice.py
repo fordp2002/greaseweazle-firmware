@@ -16,6 +16,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import tempfile
 import time
 import zlib
 
@@ -29,7 +30,11 @@ MODES = {
     "true": ["-drive8truedrive", "-drive8type", "1541", "-drive8rpm", "30000",
              "-drive8wobblefrequency", "0", "-drive8wobbleamplitude", "0"],
     "virtual": ["+drive8truedrive", "-trapdevice8"],
+    # our own DOS (tools/c1541_dos), a program of its own that the private
+    # build talks to over a socket in place of drive 8
+    "own": ["+drive8truedrive", "+trapdevice8"],
 }
+OUR_DRIVE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "c1541_dos", "vice_drive")
 
 # C64 addresses
 SCREEN = 0x0400
@@ -159,11 +164,12 @@ class ViceSession:
 
     POLL_WALL = 0.05
 
-    def __init__(self, image, mode, extra=(), log_path=None, readonly=True, trace_path=None, sprites=False):
+    def __init__(self, image, mode, extra=(), log_path=None, readonly=True, trace_path=None, sprites=False, drive_args=()):
         if mode not in MODES:
             raise ValueError("mode must be one of %s" % ", ".join(MODES))
         self.mode = mode
         self.sprites = sprites
+        self.drive_args = drive_args
         self.port = free_port()
         args = [tool("x64sc"), "-default", "-sounddev", "dummy", "-warp",
                 "-binarymonitor", "-binarymonitoraddress", "ip4://127.0.0.1:%d" % self.port,
@@ -172,14 +178,20 @@ class ViceSession:
                 # modes start from the same memory
                 "-raminitrandomchance", "0", "-raminitstartrandom", "0"]
         args += MODES[mode]
-        if readonly:
-            args += ["-attach8ro"]
-        args += ["-8", image]
+        if mode != "own":
+            if readonly:
+                args += ["-attach8ro"]
+            args += ["-8", image]
         args += list(extra)
         env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
         # the private trace build writes the serial bus (T4) here; a stock
         # VICE ignores the variable
         env.pop("VICE_IECTRACE", None)
+        env.pop("VICE_IECDOS", None)
+        self.drive_proc = None
+        self.drive_dir = None
+        if mode == "own":
+            env["VICE_IECDOS"] = self._start_our_drive(image, readonly)
         if trace_path:
             env["VICE_IECTRACE"] = trace_path
         self.log = open(log_path, "wb") if log_path else subprocess.DEVNULL
@@ -198,6 +210,33 @@ class ViceSession:
 
     # --- life cycle ----------------------------------------------------
 
+    def _start_our_drive(self, image, readonly):
+        """Start our DOS on the image; returns the socket VICE connects to."""
+        self.drive_dir = tempfile.mkdtemp(prefix="gwdos-")
+        path = os.path.join(self.drive_dir, "bus")
+        args = [OUR_DRIVE] + ([] if readonly else ["-w"]) + list(self.drive_args) + [path, image]
+        self.drive_proc = subprocess.Popen(args)
+        for _ in range(500):
+            if os.path.exists(path):
+                return path
+            if self.drive_proc.poll() is not None:
+                break
+            time.sleep(0.01)
+        self._stop_our_drive()
+        raise RuntimeError("our drive did not start (build it: make -C tools/c1541_dos)")
+
+    def _stop_our_drive(self):
+        if self.drive_proc is not None:
+            try:
+                self.drive_proc.wait(timeout=5)     # it ends when VICE does
+            except subprocess.TimeoutExpired:
+                self.drive_proc.kill()
+                self.drive_proc.wait()
+            self.drive_proc = None
+        if self.drive_dir is not None:
+            shutil.rmtree(self.drive_dir, ignore_errors=True)
+            self.drive_dir = None
+
     def close(self):
         m = getattr(self, "m", None)
         if m is not None:
@@ -208,6 +247,7 @@ class ViceSession:
         except subprocess.TimeoutExpired:
             self.proc.kill()
             self.proc.wait()
+        self._stop_our_drive()
         if self.log not in (None, subprocess.DEVNULL):
             self.log.close()
 

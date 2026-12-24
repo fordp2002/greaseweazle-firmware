@@ -126,7 +126,7 @@ class Runner:
         log = os.path.join(self.out, "logs", "%s-%s.log" % (tag, mode))
         os.makedirs(os.path.dirname(log), exist_ok=True)
         trace = None
-        if self.traces and mode == "true":
+        if self.traces and mode != "virtual":
             trace = os.path.join(self.out, "traces", "%s-%s.iec" % (tag, mode))
             os.makedirs(os.path.dirname(trace), exist_ok=True)
         s = vice.ViceSession(image, mode, log_path=log, readonly=readonly, trace_path=trace,
@@ -617,7 +617,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("images", nargs="*", help="D64 images (opened read only)")
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
-    ap.add_argument("--modes", default="true,virtual", help="true, virtual or both (default)")
+    ap.add_argument("--modes", default="true,virtual", help="true, virtual (default: both) or own (our DOS, needs the private build as for --traces)")
     ap.add_argument("--save", action="store_true", help="also the SAVE test, on a copy of each image")
     ap.add_argument("--only", action="append", help="load only this file (repeatable)")
     ap.add_argument("--vice-tests", action="store_true", help="also VICE's DOS-level testprogs (format, sa-check, bustakeover)")

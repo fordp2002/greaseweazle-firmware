@@ -53,6 +53,12 @@ From a terminal, in this folder:
 bus. Every read from the drive then hangs, a known C64 limitation
 (`docs/VICE_BUS_TRACES.md` §6.3), so the run does not match the reference.
 
+**Our own DOS** in the drive's place (`docs/VICE_OUR_DOS.md`; the same private build, and
+`make -C ../c1541_dos` first):
+
+    VICE_HOME=~/fordp2002/vice/install-trace python3 baseline.py DISC.d64 --save --modes own
+    python3 check_golden.py --own out/results.json
+
 The offline tests need no VICE: **Run Task… → "Test: VICE 1541 baseline tools (no
 VICE needed)"**, or `python -m pytest tests`.
 

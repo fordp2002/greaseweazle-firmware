@@ -19,22 +19,39 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 VOLATILE = {"screen_after"}
+# With our DOS in the drive's place (--own): speed, and what is read out of
+# VICE's own 1541, are not compared; names of output files hold the mode.
+OWN_SKIP = {"cycles", "seconds", "bytes_per_second", "image", "screenshot", "drive_ram_code", "drive_ram_code_in_load",
+            "drive_led_after_run", "motor_restarted_after_run"}
 
 
-def differences(want, got, path=""):
+def own_differences(want, got):
+    """A run of our DOS against the reference's true 1541. The run may hold
+    only some of the reference's discs, files and tests."""
+    known = {d["image"]: d["modes"]["true"] for d in want["discs"]}
+    for d in got["discs"]:
+        ref = dict(known[d["image"]])
+        ref = {k: v for k, v in ref.items() if k in d["modes"]["own"]}
+        ref["load"] = {k: v for k, v in ref["load"].items() if k in d["modes"]["own"]["load"]}
+        yield from differences(ref, d["modes"]["own"], d["image"], VOLATILE | OWN_SKIP)
+    for name, modes in ((got.get("vice_tests") or {}).get("tests") or {}).items():
+        yield from differences(want["vice_tests"]["tests"][name]["true"], modes["own"], name, VOLATILE | OWN_SKIP)
+
+
+def differences(want, got, path="", skip=VOLATILE):
     if isinstance(want, dict) and isinstance(got, dict):
         for key in sorted(set(want) | set(got)):
-            if key in VOLATILE:
+            if key in skip:
                 continue
             if key not in got:
                 yield "%s/%s: missing from the run" % (path, key)
             elif key not in want:
                 yield "%s/%s: not in the reference" % (path, key)
             else:
-                yield from differences(want[key], got[key], "%s/%s" % (path, key))
+                yield from differences(want[key], got[key], "%s/%s" % (path, key), skip)
     elif isinstance(want, list) and isinstance(got, list) and len(want) == len(got):
         for i, (w, g) in enumerate(zip(want, got)):
-            yield from differences(w, g, "%s[%d]" % (path, i))
+            yield from differences(w, g, "%s[%d]" % (path, i), skip)
     elif isinstance(want, list) and isinstance(got, list):
         yield "%s: %d entries in the reference, %d in the run" % (path, len(want), len(got))
     elif want != got:
@@ -45,12 +62,13 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("run", help="results.json of the run")
     ap.add_argument("--golden", default=os.path.join(HERE, "golden", "results.json"))
+    ap.add_argument("--own", action="store_true", help="the run is of our DOS (--modes own): compare its results, not its speed")
     args = ap.parse_args(argv)
     with open(args.golden) as f:
         want = json.load(f)
     with open(args.run) as f:
         got = json.load(f)
-    diffs = list(differences(want, got))
+    diffs = list(own_differences(want, got) if args.own else differences(want, got))
     for d in diffs:
         print(d)
     if diffs:
