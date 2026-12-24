@@ -295,6 +295,206 @@ static void test_write(void)
 	gwl_close(g);
 }
 
+static gwl *open_rs232(unsigned int baud)
+{
+	gwl *g = NULL;
+	int rc = gwl_open_rs232(&g, FAKE_PATH, baud);
+
+	CHECK(rc == GWL_OK, "open RS232 at %u: %s", baud, gwl_strerror(rc));
+	return g;
+}
+
+/* A short read of R1-R2 at C3, to show the link works. */
+static int read_two(gwl *g)
+{
+	gwl_read req;
+
+	memset(&req, 0, sizeof(req));
+	req.encoding = GWL_MFM;
+	req.flags = GWL_ANY_CYL | GWL_ANY_HEAD;
+	req.first = 1;
+	req.count = 2;
+	req.size_code = 2;
+	if ((gwl_seek(g, 3) != GWL_OK) || (gwl_read_track(g, &req, &track) != GWL_OK))
+	{
+		return 0;
+	}
+	return (track.nr_good == 2) && (track.sector[1].data[0] == (uint8_t)(3 + 0 + 2));
+}
+
+static void test_rs232_open(void)
+{
+	unsigned int i;
+	gwl *g;
+	int usb_reset = 0;
+
+	/* At 9600: a BREAK, no USB-style reset, and no rate change sent. */
+	fake_reset();
+	fake.rs232 = 1;
+	g = open_rs232(9600);
+	if (g == NULL)
+	{
+		return;
+	}
+	CHECK(fake.breaks == 1, "one BREAK: %u", fake.breaks);
+	for (i = 0; i < fake.nr_bauds; i++)
+	{
+		if (fake.bauds[i] == 10000)
+		{
+			usb_reset = 1;
+		}
+	}
+	CHECK(!usb_reset, "no 10000-baud reset over RS232");
+	CHECK(fake.serial_sets == 0, "no SET_PARAMS at 9600");
+	CHECK(gwl_get_baud(g) == 9600, "baud %u", gwl_get_baud(g));
+	CHECK(gwl_get_info(g)->fw_minor == 13, "info read over RS232");
+	CHECK(read_two(g), "a read at 9600");
+	gwl_close(g);
+	CHECK(fake.open_ports == 0, "port left open");
+
+	/* A board left at another rate by the last program: the BREAK brings
+	 * it back. */
+	fake_reset();
+	fake.rs232 = 1;
+	fake.board_baud = 115200;
+	g = open_rs232(9600);
+	if (g != NULL)
+	{
+		CHECK(read_two(g), "a board left at 115200 is found at 9600");
+		gwl_close(g);
+	}
+
+	/* A half-sent command left by the last program (3 bytes of a 12-byte
+	 * Read Track): the BREAK drops it, so GET_INFO isn't taken as its
+	 * tail. */
+	{
+		static const uint8_t half[3] = { 0x40, 0x0c, 0x01 };
+
+		fake_reset();
+		fake.rs232 = 1;
+		fake_half_command(half, sizeof(half));
+		g = open_rs232(9600);
+		if (g != NULL)
+		{
+			CHECK(read_two(g), "a half-sent command is dropped by the BREAK");
+			gwl_close(g);
+		}
+	}
+}
+
+static void test_rs232_rates(void)
+{
+	gwl *g;
+	int rc;
+
+	/* Open at 115200: SET_PARAMS 0x41 with the rate, then reads work. */
+	fake_reset();
+	fake.rs232 = 1;
+	g = open_rs232(115200);
+	if (g == NULL)
+	{
+		return;
+	}
+	CHECK(fake.serial_sets == 1, "one rate change: %u", fake.serial_sets);
+	CHECK((fake.board_baud == 115200) && (fake.pc_baud == 115200), "both at 115200: board %u, client %u", fake.board_baud, fake.pc_baud);
+	CHECK(gwl_get_baud(g) == 115200, "baud %u", gwl_get_baud(g));
+	CHECK(read_two(g), "a read at 115200");
+
+	/* Up beyond the MAX3232's rating (not blocked), and back. */
+	rc = gwl_set_baud(g, 921600);
+	CHECK(rc == GWL_OK, "to 921600: %s", gwl_strerror(rc));
+	CHECK(fake.board_baud == 921600, "board at 921600: %u", fake.board_baud);
+	rc = gwl_set_baud(g, 115200);
+	CHECK((rc == GWL_OK) && (fake.board_baud == 115200), "back to 115200: %s", gwl_strerror(rc));
+	CHECK(read_two(g), "a read after two changes");
+
+	/* Down to the floor, and below it. */
+	rc = gwl_set_baud(g, GWL_BAUD_MIN);
+	CHECK((rc == GWL_OK) && (fake.board_baud == 1200), "to 1200: %s", gwl_strerror(rc));
+	CHECK(gwl_set_baud(g, 600) == GWL_E_ARGS, "600 refused");
+	CHECK(fake.board_baud == 1200, "600 not sent");
+	CHECK(read_two(g), "a read at 1200");
+
+	/* The same rate again sends nothing. */
+	fake.serial_sets = 0;
+	CHECK((gwl_set_baud(g, 1200) == GWL_OK) && (fake.serial_sets == 0), "same rate: nothing sent");
+	gwl_close(g);
+
+	/* A board that acknowledges but keeps its rate: the check fails, a
+	 * BREAK takes both back to 9600. */
+	fake_reset();
+	fake.rs232 = 1;
+	fake.baud_stuck = 1;
+	g = open_rs232(9600);
+	if (g != NULL)
+	{
+		rc = gwl_set_baud(g, 115200);
+		CHECK(rc == GWL_E_BAUD, "a board that keeps its rate: %s", gwl_strerror(rc));
+		CHECK((gwl_get_baud(g) == 9600) && (fake.pc_baud == 9600) && (fake.board_baud == 9600), "both back at 9600");
+		CHECK(fake.breaks == 2, "a second BREAK: %u", fake.breaks);
+		CHECK(read_two(g), "still works at 9600");
+		gwl_close(g);
+	}
+}
+
+static void test_rs232_bytes(void)
+{
+	static const uint8_t want[7] = { 0x04, 0x07, 0x41, 0x00, 0xc2, 0x01, 0x00 };
+	gwl *g;
+	int rc;
+
+	/* Refuse the rate change, so the SET_PARAMS bytes are the last command. */
+	fake_reset();
+	fake.rs232 = 1;
+	g = open_rs232(9600);
+	if (g == NULL)
+	{
+		return;
+	}
+	fake.ack_next = GWL_ACK_BAD_COMMAND;
+	rc = gwl_set_baud(g, 115200);
+	CHECK(rc == GWL_ACK_BAD_COMMAND, "refused: %d", rc);
+	CHECK((fake.last_cmd_len == 7) && (memcmp(fake.last_cmd, want, 7) == 0), "SET_PARAMS 0x41 bytes: 04 07 41 00 c2 01 00");
+	CHECK((gwl_get_baud(g) == 9600) && (fake.pc_baud == 9600), "a refusal leaves the rate alone");
+	CHECK(read_two(g), "still works after a refusal");
+	gwl_close(g);
+
+	/* Firmware without RS232 rates: the open fails, nothing left open. */
+	fake_reset();
+	fake.rs232 = 1;
+	fake.knows_serial = 0;
+	rc = gwl_open_rs232(&g, FAKE_PATH, 115200);
+	CHECK((rc == GWL_ACK_BAD_COMMAND) && (g == NULL), "no 0x41 in the firmware: %d", rc);
+	CHECK(fake.open_ports == 0, "port left open (no 0x41)");
+
+	/* Bad arguments. */
+	CHECK(gwl_open_rs232(&g, FAKE_PATH, 300) == GWL_E_ARGS, "300 baud refused");
+	CHECK(gwl_open_rs232(&g, NULL, 9600) == GWL_E_ARGS, "no port");
+	CHECK(gwl_open_rs232(&g, "/no/such/port", 9600) == GWL_E_PORT, "bad port");
+}
+
+static void test_usb_baud_and_busy(void)
+{
+	gwl *g;
+
+	/* Over USB the rate means nothing: nothing is sent. */
+	fake_reset();
+	g = open_fake();
+	if (g == NULL)
+	{
+		return;
+	}
+	CHECK(gwl_get_baud(g) == 0, "USB: baud 0");
+	CHECK((gwl_set_baud(g, 115200) == GWL_OK) && (fake.serial_sets == 0) && (fake.breaks == 0), "USB: set_baud sends nothing");
+
+	/* Another bus has the board. */
+	fake.ack_next = GWL_ACK_DRIVE_BUSY;
+	CHECK(gwl_select(g, 1) == GWL_ACK_DRIVE_BUSY, "busy is returned");
+	CHECK(strstr(gwl_strerror(GWL_ACK_DRIVE_BUSY), "Another bus") != NULL, "busy described");
+	CHECK(strstr(gwl_strerror(GWL_E_BAUD), "9600") != NULL, "GWL_E_BAUD described");
+	gwl_close(g);
+}
+
 int main(void)
 {
 	test_open();
@@ -302,6 +502,10 @@ int main(void)
 	test_drive_commands();
 	test_read();
 	test_write();
+	test_rs232_open();
+	test_rs232_rates();
+	test_rs232_bytes();
+	test_usb_baud_and_busy();
 	printf("test_gwl_client: %d checks, %d failures\n", checks, failures);
 	return failures ? 1 : 0;
 }

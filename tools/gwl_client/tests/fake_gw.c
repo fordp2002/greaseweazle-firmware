@@ -42,13 +42,34 @@ void fake_reset(void)
 	fake.disc_first = 1;
 	fake.disc_count = 9;
 	fake.disc_n = 2;
+	fake.knows_serial = 1;
+	fake.board_baud = 9600;
+	fake.pc_baud = 9600;
 	out_head = out_tail = 0;
 	in_len = 0;
 	payload_wanted = 0;
 }
 
+/* On RS232, what the board sends at another rate than the client's is
+ * lost. */
+static int rates_differ(void)
+{
+	return fake.rs232 && (fake.board_baud != fake.pc_baud);
+}
+
+void fake_half_command(const uint8_t *c, size_t len)
+{
+	memcpy(in, c, len);
+	in_len = len;
+}
+
 static void send(const void *p, size_t len)
 {
+	if (rates_differ())
+	{
+		fake.lost_bytes += (unsigned int)len;
+		return;
+	}
 	memcpy(out + out_tail, p, len);
 	out_tail += len;
 }
@@ -186,6 +207,28 @@ static void read_track(const uint8_t *a)
 	}
 }
 
+static uint32_t get32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* SET_PARAMS: only index 0x41, the RS232 rate. Its ACK goes at the old
+ * rate; then the board changes. */
+static void set_params(const uint8_t *c, size_t len)
+{
+	if ((len == 7) && (c[2] == 0x41) && fake.knows_serial)
+	{
+		ack(c[0], 0);
+		fake.serial_sets++;
+		if (fake.rs232 && !fake.baud_stuck)
+		{
+			fake.board_baud = get32(&c[3]);
+		}
+		return;
+	}
+	ack(c[0], 1);    /* ACK_BAD_COMMAND */
+}
+
 static void write_track_done(void)
 {
 	uint8_t res[16];
@@ -229,6 +272,11 @@ static void command(const uint8_t *c, size_t len)
 		{
 			fake.head = c[2];
 			ack(cmd, 0);
+		}
+		break;
+		case 4:
+		{
+			set_params(c, len);
 		}
 		break;
 		case 6:
@@ -296,6 +344,7 @@ gwl_port *gwl_port_open(const char *path)
 		return NULL;
 	}
 	fake.open_ports++;
+	fake.pc_baud = 9600;
 	return &the_port;
 }
 
@@ -312,9 +361,24 @@ int gwl_port_set_baud(gwl_port *p, unsigned int baud)
 	{
 		fake.bauds[fake.nr_bauds++] = baud;
 	}
-	if (baud == 10000)
+	fake.pc_baud = baud;
+	if ((baud == 10000) && !fake.rs232)
 	{
-		/* The link reset: drop any half-gathered command. */
+		/* USB's link reset: drop any half-gathered command. */
+		in_len = 0;
+		payload_wanted = 0;
+	}
+	return 0;
+}
+
+int gwl_port_send_break(gwl_port *p)
+{
+	(void)p;
+	fake.breaks++;
+	if (fake.rs232)
+	{
+		/* RS232's link reset: 9600 baud, any half-gathered command dropped. */
+		fake.board_baud = 9600;
 		in_len = 0;
 		payload_wanted = 0;
 	}
@@ -324,6 +388,11 @@ int gwl_port_set_baud(gwl_port *p, unsigned int baud)
 int gwl_port_write(gwl_port *p, const uint8_t *buf, size_t len)
 {
 	(void)p;
+	if (rates_differ())
+	{
+		fake.lost_bytes += (unsigned int)len;
+		return 0;
+	}
 	while (len != 0)
 	{
 		in[in_len++] = *buf++;

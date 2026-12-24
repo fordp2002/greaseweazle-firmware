@@ -30,10 +30,18 @@ gwl_port *gwl_port_open(const char *path);
 
 void gwl_port_close(gwl_port *p);
 
-/* Set the baud rate. Over USB the rate itself is meaningless, but setting
- * 10000 and then 9600 tells the firmware to reset the link (it drops any
- * half-finished command). Returns 0, or -1 if the rate can't be set. */
+/* Set the baud rate, once anything already written has gone. Over USB
+ * the rate itself is meaningless, but setting 10000 and then 9600 tells
+ * the firmware to reset the link (it drops any half-finished command).
+ * Over RS232 it is the line's real rate. Returns 0, or -1 if the rate
+ * can't be set. */
 int gwl_port_set_baud(gwl_port *p, unsigned int baud);
+
+/* RS232 only: send a BREAK, the line held low for at least 25 ms (three
+ * frames at 1200 baud; longer is fine), once anything already written has
+ * gone. The firmware takes it as a link reset: back to 9600 baud, any
+ * half-finished command dropped. Returns 0, or -1. */
+int gwl_port_send_break(gwl_port *p);
 
 /* Write all len bytes. Returns 0, or -1 on an error. */
 int gwl_port_write(gwl_port *p, const uint8_t *buf, size_t len);

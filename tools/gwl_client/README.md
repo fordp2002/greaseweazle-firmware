@@ -11,9 +11,9 @@ The protocol is described in the firmware's `docs/LOGICAL_MODE.md`. This client 
 | File | What |
 |---|---|
 | `gwl_client.h`, `gwl_client.c` | The protocol: open and identify, the drive commands, Read Track (64), Write Track (66) |
-| `gwl_port.h` | The few system-dependent functions: find, open, read with a time limit, write, baud rate, flush, close |
+| `gwl_port.h` | The few system-dependent functions: find, open, read with a time limit, write, baud rate, BREAK, flush, close |
 | `gwl_port_posix.c` | Those functions for Linux |
-| `gwl_tool.c` | A command-line tool: `info`, and `read` of one track |
+| `gwl_tool.c` | A command-line tool: `info`, and `read` of one track, over USB or RS232 |
 | `tests/` | The client against a fake Greaseweazle in memory (`fake_gw.c`): no hardware needed |
 
 Standard C99 with no compiler-specific structure packing: every message is packed byte by byte.
@@ -43,6 +43,26 @@ gwl_close(g);
 - A read's sector data lives in the handle until the next command.
 - A read whose reply says the disc stopped (`GWL_ACK_NO_INDEX`, `GWL_ACK_DISC_CHANGED`) still fills `track` with what was read.
 - `gwl_open_serial()` picks a Greaseweazle by the start of its serial number, for benches with more than one.
+- `GWL_ACK_DRIVE_BUSY` (28): another bus (USB, RS232 or the host computer) has the board. It is free again 10 s after that bus has finished (`docs/BUS_SHARING.md`). The client returns it; retrying is up to the program.
+
+## RS232 (Greaseweazle Next)
+
+The Greaseweazle Next also takes the protocol on its RS232 port, for computers without USB. The rules are in `hardware/greaseweazle-next/RS232_TEST_PLAN.md` §6:
+
+```c
+gwl *g;
+
+if (gwl_open_rs232(&g, "/dev/serial/by-id/usb-FTDI_...", 115200) != GWL_OK)
+    ...
+/* then exactly as over USB */
+```
+
+- **Opening:** the client sends a BREAK, which resets the link: the board goes back to 9600 baud and drops any half-finished command. It then checks the firmware as over USB, and moves to the rate asked for.
+- **Changing rate:** `gwl_set_baud()` sends `SET_PARAMS` index 0x41 with the rate. The board answers at the old rate, then changes; the client follows and proves the new rate with a GET_INFO. If that fails, a BREAK takes both ends back to 9600 and the result is `GWL_E_BAUD`. Over USB the call sends nothing.
+- **Rates:** 1200 up (`GWL_BAUD_MIN`), with no top limit. Above 250,000 the board's MAX3232 is beyond its specification; the bench board passed 921600 on 24 Dec 2026.
+- **Time limits** add the time the bytes take on the line: a 9-sector, 512-byte track is about 5 s at 9600, 0.4 s at 115200.
+- **The J9 link:** if the board sends nothing back, check its J9 link on pins 4–5 first (the board's TX works without it; only RX dies).
+- **Not in the firmware yet:** `SET_PARAMS` 0x41, the BREAK reset and `ACK_DRIVE_BUSY`. Until the firmware has them, `gwl_open_rs232()` times out, and over USB `gwl_set_baud()` does nothing. The RS232 code is tested only against the fake Greaseweazle so far.
 
 ## Build and test
 
@@ -51,9 +71,12 @@ make            # gwl_tool and the tests
 make test       # no hardware
 ./gwl_tool info
 ./gwl_tool -d 1 read 0 0 mfm 1 9 2      # cylinder 0, head 0, MFM, R 1-9, 512 bytes
+./gwl_tool -r /dev/serial/by-id/usb-FTDI_... -B 115200 info   # a board on RS232
 ```
 
 Tested on 19 December 2026: 63 checks against the fake Greaseweazle; `gwl_tool` on a Greaseweazle V4.1 (Greaseweazle Logical 2.13) with a Gotek; Fuse reading a +3 disc through it.
+
+24 December 2026, RS232 added: 110 checks against the fake, which now also models a serial line (its own rate, bytes lost while the rates differ, BREAK, `SET_PARAMS` 0x41). Over USB, `gwl_tool info` and a read of a DFS track on the Greaseweazle Next (2.15, the FDC image) with a Gotek, unchanged. `gwl_tool -r` through an FTDI adapter to the same board times out cleanly, as its firmware has no RS232 yet.
 
 ## Porting to another system
 
@@ -61,7 +84,8 @@ A port is one file with the functions in `gwl_port.h`; nothing else changes. Not
 
 - **`gwl_port_find`:** the Greaseweazle is USB vendor 1209, product 4D69; its serial number starts `GW`. On Windows, a COM port with that hardware ID. Return the lowest-numbered match, so that the choice doesn't depend on enumeration order.
 - **`gwl_port_open`:** raw, 8 data bits, no parity, one stop bit, 9600 baud, no flow control, no character translation.
-- **`gwl_port_set_baud`:** the one unusual point. Over USB the rate means nothing, but **setting 10000 baud and then 9600 resets the link**: the firmware drops any half-finished command. Linux needs `termios2` for 10000 (not a standard speed); Windows' `SetCommState` takes any rate. If the system can't set it, return -1: the client goes on without the reset.
+- **`gwl_port_set_baud`:** over USB the rate means nothing, but **setting 10000 baud and then 9600 resets the link**: the firmware drops any half-finished command. Linux needs `termios2` for 10000 (not a standard speed); Windows' `SetCommState` takes any rate. Over RS232 it is the line's real rate, and it must not change until everything already written has gone (Linux: `TCSETSW2`; Windows: `FlushFileBuffers` first). If the system can't set it, return -1: over USB the client goes on without the reset.
+- **`gwl_port_send_break`:** RS232 only. Hold the line low for at least 25 ms (three frames at 1200 baud), after everything written has gone. Linux: `TCSBRK` with 0 (0.25–0.5 s). Windows: `SetCommBreak`, `Sleep(250)`, `ClearCommBreak`.
 - **`gwl_port_read`:** exactly `len` bytes, with **one** time limit for the whole read (not per byte); return fewer if the time runs out. A read reply can take several seconds (up to 2 s waiting for an index pulse, then up to `max_revs` turns).
 - **`gwl_port_write`:** all the bytes, or -1.
 - **`gwl_port_flush_input`:** throw away anything waiting.
