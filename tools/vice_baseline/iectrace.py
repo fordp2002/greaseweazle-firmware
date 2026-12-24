@@ -22,6 +22,7 @@ least significant first, each valid while CLK is released (DATA released is
 pulled are commands.
 
 Usage: iectrace.py TRACE [--bytes] [--check-dir RESULTS.json]
+       iectrace.py --budget TRACE...
 """
 
 import argparse
@@ -214,6 +215,206 @@ def atn_software(events):
     return out
 
 
+# The steps of the protocol that step_timings() measures. For each: who acts
+# (the side whose speed the step measures), and the published figure
+# (Butterfield's serial-bus timing table, Compute! 1983) in microseconds, as a
+# (min, typical, max) triple with None where none is given. The traces are the
+# authority where they differ.
+STEPS = [
+    ("atn_gate", "listener", "ATN pulled -> DATA pulled by the drive (ATN acknowledge)", (None, None, 1000)),
+    ("rfd", "listener", "talker ready (CLK released) -> listener ready for data (DATA released)", (0, None, None)),
+    ("tne", "talker", "ready for data -> talker starts (CLK pulled), no EOI", (None, 40, 200)),
+    ("eoi_wait", "listener", "ready for data -> listener's EOI ack (DATA pulled)", (200, 250, None)),
+    ("eoi_hold", "listener", "EOI ack held (DATA pulled)", (60, None, None)),
+    ("try", "talker", "EOI ack released -> talker starts (CLK pulled)", (0, 30, 60)),
+    ("ts", "talker", "bit set-up: CLK pulled", (20, 70, None)),
+    ("tv", "talker", "bit valid: CLK released", (20, 20, None)),
+    ("data_lead", "talker", "talker's last DATA change -> CLK released", (None, None, None)),
+    ("tf", "listener", "last bit's CLK pull -> frame ack (DATA pulled)", (0, 20, 1000)),
+    ("tbb", "talker", "frame ack -> talker ready for the next byte", (100, None, None)),
+    ("tr", "c64", "frame ack -> ATN released (last command byte)", (20, None, None)),
+    ("ttk", "drive", "after TALK: C64 releases CLK -> drive pulls CLK (turnaround)", (20, 30, 100)),
+    ("c64_sample", "c64", "drive releases CLK on a bit -> C64's first read that sees it", (None, None, None)),
+    ("c64_slack", "drive", "C64's first read of a bit -> drive pulls CLK again", (None, None, None)),
+    ("c64_sample_low", "c64", "drive pulls CLK after a bit -> C64's first read that sees it", (None, None, None)),
+    ("c64_slack_low", "drive", "C64's first read of CLK pulled -> drive releases CLK (next bit)", (None, None, None)),
+]
+STEP_INFO = {name: (who, text, pub) for name, who, text, pub in STEPS}
+
+
+def step_timings(events):
+    """(step, talker, cycles) for each step of the protocol in a trace.
+
+    talker is 'c64' or 'drive': who was sending the byte. Uses the same
+    reading of the protocol as decode()."""
+    out = []
+    state = "idle"
+    prev = None
+    nbits = 0
+    t_ready = t_rfd = t_eoi = t_pull = t_rel = t_data = t_ack = None
+    talker = None
+    ack_atn = False
+    after_talk = None       # C64 cycle of the ATN release after a TALK, until the turnaround
+    t_c64_clk_rel = None
+    pending = None          # drive's CLK release on a data bit, waiting for the C64's read
+    t_sample = None
+    pending_low = None      # the same for the drive's CLK pull after a bit
+    t_sample_low = None
+    value = 0
+    talk_seen = False       # a TALK in this ATN frame
+    for ev in events:
+        if ev.kind == "R":
+            if pending is not None and ev.clk >= pending and ev.bus[1]:
+                out.append(("c64_sample", "drive", ev.clk - pending))
+                t_sample = ev.clk
+                pending = None
+            if pending_low is not None and ev.clk >= pending_low and not ev.bus[1]:
+                out.append(("c64_sample_low", "drive", ev.clk - pending_low))
+                t_sample_low = ev.clk
+                pending_low = None
+            continue
+        if prev is None:
+            prev = ev.bus
+            continue
+        atn, clk, data = ev.bus
+        patn, pclk, pdata = prev
+        prev = ev.bus
+        if atn != patn:
+            if atn and t_ack is not None and ack_atn:
+                out.append(("tr", "c64", ev.clk - t_ack))
+            if atn and talk_seen:
+                after_talk = ev.clk
+            if not atn:
+                talk_seen = False
+            state = "idle"
+            pending = pending_low = None
+            t_ack = None
+            continue
+        c_rise = clk and not pclk
+        c_fall = pclk and not clk
+        d_rise = data and not pdata
+        d_fall = pdata and not data
+        if after_talk is not None:
+            if ev.kind == "W" and ev.c64[1] == "C":
+                t_c64_clk_rel = ev.clk
+            elif ev.kind == "D" and ev.drv[1] == "c" and t_c64_clk_rel is not None:
+                out.append(("ttk", "drive", ev.clk - t_c64_clk_rel))
+                after_talk = t_c64_clk_rel = None
+        if state == "idle":
+            if c_rise:
+                state = "ready"
+                t_ready = ev.clk
+                talker = "c64" if ev.kind == "W" else "drive"
+                if t_ack is not None:
+                    out.append(("tbb", talker, ev.clk - t_ack))
+        elif state == "ready":
+            if d_rise:
+                state = "rfd"
+                t_rfd = ev.clk
+                t_eoi = None
+                out.append(("rfd", talker, ev.clk - t_ready))
+            elif c_fall:
+                state = "idle"
+        elif state == "rfd":
+            if d_fall and clk:
+                out.append(("eoi_wait", talker, ev.clk - t_rfd))
+                t_eoi = ev.clk
+            elif d_rise and t_eoi is not None:
+                out.append(("eoi_hold", talker, ev.clk - t_eoi))
+                t_eoi = ev.clk
+            elif c_fall:
+                if t_eoi is not None:
+                    out.append(("try", talker, ev.clk - t_eoi))
+                else:
+                    out.append(("tne", talker, ev.clk - t_rfd))
+                state = "bits"
+                nbits = 0
+                value = 0
+                t_pull = ev.clk
+                t_data = None
+        elif state == "bits":
+            if data != pdata and not clk:
+                t_data = ev.clk
+            if c_rise:
+                out.append(("ts", talker, ev.clk - t_pull))
+                if t_sample_low is not None:
+                    out.append(("c64_slack_low", talker, ev.clk - t_sample_low))
+                pending_low = t_sample_low = None
+                if t_data is not None:
+                    out.append(("data_lead", talker, ev.clk - t_data))
+                t_rel = ev.clk
+                if data:
+                    value |= 1 << nbits
+                nbits += 1
+                if talker == "drive":
+                    pending = ev.clk
+                    t_sample = None
+            elif c_fall:
+                out.append(("tv", talker, ev.clk - t_rel))
+                if t_sample is not None:
+                    out.append(("c64_slack", talker, ev.clk - t_sample))
+                pending = t_sample = None
+                if talker == "drive" and nbits < 8:
+                    pending_low = ev.clk
+                    t_sample_low = None
+                t_pull = ev.clk
+                t_data = None
+                if nbits == 8:
+                    state = "ack"
+        elif state == "ack":
+            if d_fall:
+                out.append(("tf", talker, ev.clk - t_pull))
+                t_ack = ev.clk
+                ack_atn = not atn
+                if not atn and 0x40 <= value < 0x5F:
+                    talk_seen = True
+                state = "idle"
+            elif c_rise:
+                state = "idle"
+    return out
+
+
+def budget(paths):
+    """Gather step_timings() over traces: {(step, talker): [cycles]}."""
+    got = {}
+    for path in paths:
+        for step, talker, cyc in step_timings(read_trace(path)):
+            got.setdefault((step, talker), []).append(cyc)
+        for cyc in atn_responses(read_trace(path)):
+            got.setdefault(("atn_gate", "c64"), []).append(cyc)
+    return got
+
+
+def us(cycles):
+    return cycles * 1e6 / PAL_HZ
+
+
+def budget_report(got):
+    def pub_text(pub):
+        lo, typ, hi = pub
+        parts = []
+        if lo is not None:
+            parts.append(">= %g" % lo)
+        if typ is not None:
+            parts.append("typ %g" % typ)
+        if hi is not None:
+            parts.append("<= %g" % hi)
+        return ", ".join(parts) or "-"
+    lines = ["| Step | Talker | Who acts | n | min | median | max | Published |",
+             "|---|---|---|---:|---:|---:|---:|---|"]
+    for name, who, text, pub in STEPS:
+        for talker in ("c64", "drive"):
+            vals = sorted(got.get((name, talker), []))
+            if not vals:
+                continue
+            acts = who if who in ("c64", "drive") else (talker if who == "talker" else ("drive" if talker == "c64" else "c64"))
+            lines.append("| %s: %s | %s | %s | %d | %.0f | %.0f | %.0f | %s |" % (
+                name, text, talker, acts, len(vals), us(vals[0]), us(vals[len(vals) // 2]), us(vals[-1]), pub_text(pub)))
+    lines.append("")
+    lines.append("Times in microseconds (C64 cycles x 1.015). Talker: who sent the byte.")
+    return "\n".join(lines)
+
+
 def summary(events, byts):
     lines = []
     lines.append("%d events (%d C64 writes, %d drive writes, %d read runs)" % (
@@ -241,11 +442,17 @@ def summary(events, byts):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("trace")
+    ap.add_argument("trace", nargs="+")
     ap.add_argument("--bytes", action="store_true", help="list every byte")
+    ap.add_argument("--budget", action="store_true", help="the timing of each protocol step over all the traces given (R2)")
     ap.add_argument("--check-dir", metavar="RESULTS", help="check the directory data against a baseline results.json (first disc)")
     args = ap.parse_args(argv)
-    events = read_trace(args.trace)
+    if args.budget:
+        print(budget_report(budget(args.trace)))
+        return 0
+    if len(args.trace) != 1:
+        ap.error("one trace at a time, except with --budget")
+    events = read_trace(args.trace[0])
     byts = decode(events)
     print(summary(events, byts))
     if args.bytes:

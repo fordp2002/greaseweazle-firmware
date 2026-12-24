@@ -90,11 +90,70 @@ what R2 needs.
 
 `--traces` writes one gzipped trace per true-drive test to `out/traces/`.
 
-## 6. Next
+## 6. R2: the timing budget
 
-- **R2, the timing budget:** from the read runs, for every place the C64 samples
-  a line once (not in a polling loop), the time since the drive last changed it.
-  That shortest time is how slow our board may be.
+`iectrace.py --budget TRACE...` labels every step of the protocol in the
+traces and measures it. It records who has to act, how long the real 1541 or the
+C64 took, and the published figure for the step. It also measures how soon the
+C64 reads each bit the drive sends. The full table for the reference run (34
+traces, 1.6 million bits) is in `tools/vice_baseline/golden/budget.md`. It leaves
+out VICE's `bustakeover` test, which takes the bus over on purpose and so gives
+steps no ordinary transfer has.
+
+Times are in microseconds. The published figures are from Jim Butterfield's
+serial-bus timing table (Compute!, 1983). Where they and the traces differ, the
+traces win.
+
+### 6.1 When our board listens (the C64 sends)
+
+| What our board must do | The 1541 | The C64 | Budget |
+|---|---|---|---|
+| Pull DATA when ATN falls | same cycle (gate) | | at once, in PIO; published limit 1000 |
+| **Read each bit while CLK is released** | | **holds each bit 26** (CLK pulled 69 between bits) | **sample within 26 of CLK rising**: the tightest limit on our side |
+| Accept the byte (pull DATA) after the 8th bit | 49–89 | | published limit 1000 |
+| Be ready for data (release DATA) | 36 to 76 s (format) | waits for ever | none |
+| See EOI (no CLK pull 200 after our ready) and answer with a DATA pulse | answers after 438–621, holds 70–76 | non-EOI starts 33–97 after our ready | pulse >= 60 |
+
+### 6.2 When our board talks (the C64 listens)
+
+| What our board must do | The 1541 | The C64 | Budget |
+|---|---|---|---|
+| **Start each byte (pull CLK) after the C64's ready for data** | 47–95 | takes a gap of 539 as EOI | **within 200 (published)**, or the C64 sees an EOI that was not sent |
+| **Hold each bit (CLK released)** | 71–79 | first read of it up to **51** later | **at least 51; keep 71 like the 1541** (published: 60 when talking to a C64) |
+| **Hold CLK pulled between bits** | 110–219 | first read of it up to 51 later | at least 51; keep 110 |
+| Set DATA before releasing CLK | 21 or more | reads DATA in the same read as CLK | keep 20 |
+| After the C64's EOI answer, start the byte | 37–78 | | published 60 (the 1541 is slower, and works) |
+| After TALK, take CLK (turnaround) | 7–58 | | published 100 |
+| Between bytes | up to 1.46 s | waits for ever | none |
+| Wait for the C64 to accept a byte | | 35–97 | wait at least 1 ms, like the 1541 |
+
+**What this means for our board.** Only three timings are tight, and all are
+easy in PIO:
+1. pull DATA when ATN falls;
+2. sample each incoming bit within 26 µs;
+3. send each outgoing bit with the 1541's timing: CLK pulled about 110 µs and released about 71 µs, with each byte started within 200 µs.
+
+The rest has a margin of a millisecond or more, or none is needed: the C64 waits
+for ever. So the DOS itself can run in ordinary Thumb-2 code, with the bit
+timing in PIO.
+
+**Why the C64 is slow to read: badlines.** The C64's slow reads (41–51 µs) come
+from the VIC chip stopping the CPU. Two thirds of them fall on the badline rows
+(raster line 3 mod 8, visible area). This is why the 1541 holds each bit much
+longer than the 20 µs in the published table. The traces had the screen on and no
+sprites. Sprites stop the CPU too, so the worst case with sprites on the screen
+will be longer. A run with sprites is the next check before taking 51 µs as final.
+
+**Not covered:**
+- **Fast loaders:** these budgets are for the KERNAL's standard protocol only. Each fast loader has its own timing, which needs its own traces.
+- **The C64's exact EOI threshold:** the traces show only that a gap of 95 µs is not EOI and a gap of 539 is. The published figure is 200. R3 can find the threshold by delaying our DOS's bytes in emulation.
+
+## 7. Next
+
+- **The worst case with sprites:** a baseline run with all eight sprites on the
+  screen during LOAD, to see how much later the C64's reads come.
+- **R3:** our DOS behind VICE's drive 8. Its traces must fit this budget, and
+  delaying it in steps finds the C64's real limits.
 - **T2:** the 1541's VIA pins, for the stretch phase.
 - **More software through the same probe,** once the owner has some (study §7,
   question 5). Fast loaders that keep the standard protocol come first.

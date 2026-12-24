@@ -45,6 +45,9 @@ From a terminal, in this folder:
 
     VICE_HOME=~/fordp2002/vice/install-trace python3 baseline.py DISC.d64 --traces
     python3 iectrace.py out/traces/<test>-true.iec.gz [--bytes]
+    python3 iectrace.py --budget out/traces/*.iec.gz    # R2: the timing of each protocol step
+
+`golden/budget.md` is the budget from the reference run.
 
 The offline tests need no VICE: **Run Task… → "Test: VICE 1541 baseline tools (no
 VICE needed)"**, or `python -m pytest tests`.

@@ -276,6 +276,13 @@ class Bus:
         self.c64 = {"A": True, "C": True, "D": True}
         self.drv = {"C": True, "D": True}
         self.lines = ["# synthetic"]
+        self.reads = False                      # C64 reads 5 cycles after the drive's CLK changes
+
+    def _bus(self):
+        word = "A" if self.c64["A"] else "a"
+        word += "C" if self.c64["C"] and self.drv["C"] else "c"
+        word += "D" if self.c64["D"] and self.drv["D"] else "d"
+        return word
 
     def _emit(self, kind):
         bus = {k: self.c64[k] and self.drv.get(k, True) for k in "CD"}
@@ -288,6 +295,9 @@ class Bus:
     def set(self, who, line, level):
         (self.c64 if who == "c64" else self.drv)[line] = level
         self._emit("W" if who == "c64" else "D")
+        if self.reads and who == "drive" and line == "C":
+            t = self.t - 15
+            self.lines.append("R %d %d 1 %s" % (t, t, self._bus()))
 
     def byte(self, talker, value, eoi=False):
         listener = "drive" if talker == "c64" else "c64"
@@ -354,3 +364,44 @@ def test_command_names():
 
 def test_lines_state():
     assert iectrace.lines_state("AcD") == (True, False, True)
+
+
+def test_step_timings_synthetic_bus():
+    import tempfile
+    bus = Bus()
+    bus.set("c64", "C", False)
+    bus.set("c64", "A", False)
+    bus.byte("c64", 0x48)                       # TALK 8
+    bus.byte("c64", 0x60)                       # SECOND 0
+    bus.set("c64", "A", True)
+    bus.set("c64", "D", False)                  # turnaround
+    bus.set("c64", "C", True)
+    bus.set("drive", "C", False)
+    bus.set("drive", "D", True)
+    bus.set("c64", "D", True)
+    bus.reads = True
+    for i, v in enumerate(b"AB"):
+        bus.byte("drive", v, eoi=(i == 1))
+    with tempfile.NamedTemporaryFile("w", suffix=".iec", delete=False) as f:
+        f.write("\n".join(bus.lines) + "\n")
+        path = f.name
+    try:
+        got = {}
+        for step, talker, cyc in iectrace.step_timings(iectrace.read_trace(path)):
+            got.setdefault((step, talker), []).append(cyc)
+    finally:
+        os.remove(path)
+    # Every edge of the synthetic bus is 20 cycles after the one before.
+    assert got[("ttk", "drive")] == [20]
+    assert got[("tr", "c64")] == [20]
+    assert got[("tne", "c64")] == [20, 20]
+    assert got[("tne", "drive")] == [20]
+    assert got[("eoi_wait", "drive")] == [20] and got[("eoi_hold", "drive")] == [20]
+    assert got[("try", "drive")] == [20]
+    assert set(got[("tv", "drive")]) == {20} and len(got[("tv", "drive")]) == 16
+    assert set(got[("ts", "drive")]) == {40}
+    assert set(got[("tf", "drive")]) == {40}
+    assert set(got[("c64_sample", "drive")]) == {5} and len(got[("c64_sample", "drive")]) == 16
+    assert set(got[("c64_slack", "drive")]) == {15}
+    assert set(got[("c64_sample_low", "drive")]) == {5} and len(got[("c64_sample_low", "drive")]) == 14
+    assert set(got[("c64_slack_low", "drive")]) == {35}
