@@ -47,6 +47,16 @@ MAX_PROBLEMS_SHOWN = 30
 
 
 def open_greaseweazle(args):
+    rs232 = getattr(args, "rs232", None)
+    baud = getattr(args, "baud", None)
+    if baud is not None and baud < gl.BAUD_RS232_MIN:
+        raise UsageError(f"--baud must be at least {gl.BAUD_RS232_MIN}")
+    if rs232:
+        if args.device or args.serial:
+            raise UsageError("--rs232 names the port itself: leave out --device and --serial")
+        return gl.Greaseweazle.open_rs232(rs232, baud)
+    if baud is not None:
+        raise UsageError("--baud is for --rs232 only")
     return gl.Greaseweazle.open(args.device, args.serial)
 
 
@@ -140,6 +150,8 @@ def cmd_info(args, opener):
         print(f"Cache:      {lg.cache_sectors} sectors")
         print(f"Presets:    {lg.nr_presets or 'none (no preset commands)'}")
         print(f"FDC engine: {'yes' if fw.fork_features & gl.GW_FEAT_FDC else 'no'}")
+        if getattr(gw, "rs232", False):
+            print(f"Link:       RS232 at {gw.baud} baud")
     finally:
         gw.close()
     return 0
@@ -378,6 +390,12 @@ def build_parser():
         p.add_argument("--device", help="serial port (default: find the Greaseweazle)")
         p.add_argument("--serial", help="choose the Greaseweazle whose USB serial number "
                        "starts with this (e.g. GW00002350)")
+        p.add_argument("--rs232", metavar="PORT",
+                       help="a Greaseweazle Next on this serial port, through its RS232 jack "
+                       "(e.g. /dev/ttyUSB0), instead of USB")
+        p.add_argument("--baud", type=int,
+                       help="with --rs232: the rate to switch to (default 9600; from 1200 up; "
+                       "above 250000 is beyond the board's RS232 driver's specification)")
 
     p = sub.add_parser("formats", help="list the formats")
     p.set_defaults(run=cmd_formats)

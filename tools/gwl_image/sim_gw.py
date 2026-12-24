@@ -75,7 +75,7 @@ class FakeDisc:
 class FakeSerial:
     def __init__(self, disc, logical=True, presets=True, fdc=False, buf_bytes=256 * 1024,
                  api_version=2, rev_s=0.0, drive=True, drive_unit=1, gotek=True,
-                 fork_minor=10, wrprot=False):
+                 fork_minor=10, wrprot=False, rs232=False):
         """rev_s: seconds a read takes (one revolution), to look like a drive.
         drive False: no drive answers (a seek finds no track 0). disc None:
         a drive with no disc in it (reads end with no index).
@@ -88,7 +88,14 @@ class FakeSerial:
 
         Writes: wrprot makes every write ACK_WRPROT. write_faults maps
         (physical cylinder, head) to an ACK the write of that track ends
-        with; corrupt holds tracks whose written data reads back wrong."""
+        with; corrupt holds tracks whose written data reads back wrong.
+
+        rs232 True: a serial line to a Greaseweazle Next's RS232 jack. The
+        board's rate (line_baud) is its own: bytes sent or read at another
+        rate are lost. A BREAK puts it back to 9600 and drops a half-sent
+        write; SET_PARAMS 0x41 changes it once the ACK has gone. A rate in
+        bad_bauds garbles the line. busy holds commands answered
+        ACK_DRIVE_BUSY, as when another bus has the board."""
         self.disc = disc
         self.drive = drive
         self.drive_unit = drive_unit
@@ -107,7 +114,15 @@ class FakeSerial:
         self.inbuf = bytearray()
         self.api_version = api_version
         self.timeout = None
-        self.baudrate = 9600
+        self.bauds = []        # every rate the host set
+        self._baudrate = 9600
+        self.rs232 = rs232
+        self.line_baud = 9600
+        self.next_baud = None
+        self.bad_bauds = set()
+        self.busy = set()
+        self.breaks = 0
+        self.flushes = 0
         self.out = bytearray()
         self.log = []          # (cmd, args) of every command
         self.seeks = []        # physical cylinders sought
@@ -118,6 +133,31 @@ class FakeSerial:
         self.closed = False
 
     # --- pyserial's interface --------------------------------------------
+
+    @property
+    def baudrate(self):
+        return self._baudrate
+
+    @baudrate.setter
+    def baudrate(self, baud):
+        self.bauds.append(baud)
+        self._baudrate = baud
+
+    def _line_ok(self):
+        return not self.rs232 or self._baudrate == self.line_baud
+
+    def send_break(self, duration=0.25):
+        self.breaks += 1
+        if self.rs232:
+            assert duration >= 0.025, "a BREAK must last 25 ms, to work at 1200 baud"
+            self.line_baud = 9600
+            self.next_baud = None
+            self.inbuf.clear()
+            self.pending = None
+            self.out.clear()
+
+    def flush(self):
+        self.flushes += 1
 
     def reset_input_buffer(self):
         self.out.clear()
@@ -132,11 +172,20 @@ class FakeSerial:
         self.closed = False
 
     def read(self, nr):
+        if not self._line_ok():
+            self.out.clear()
+            return b""
         data = bytes(self.out[:nr])
         del self.out[:nr]
+        if not self.out and self.next_baud is not None:
+            # The board changes rate once its ACK has gone.
+            self.line_baud = -1 if self.next_baud in self.bad_bauds else self.next_baud
+            self.next_baud = None
         return data
 
     def write(self, packet):
+        if not self._line_ok():
+            return len(packet)      # garbage at the board's end
         if self.pending is not None:
             # A write command's data block, after its ACK.
             need, finish = self.pending
@@ -168,6 +217,18 @@ class FakeSerial:
         return enc in RATES and self.encodings & (1 << enc)
 
     def handle(self, cmd, args):
+        if cmd in self.busy:
+            return gl.ACK_DRIVE_BUSY, b""
+        if self.rs232 and cmd == gl.CMD_SET_PARAMS and args[:1] == bytes([gl.PARAMS_SERIAL]):
+            if len(args) != 5:
+                return gl.ACK_BAD_COMMAND, b""
+            baud = struct.unpack_from("<I", args, 1)[0]
+            if baud < gl.BAUD_RS232_MIN:
+                return gl.ACK_BAD_COMMAND, b""
+            self.next_baud = baud
+            return gl.ACK_OKAY, b""
+        if self.rs232 and cmd == gl.CMD_GET_PARAMS and args[:1] == bytes([gl.PARAMS_SERIAL]):
+            return gl.ACK_OKAY, struct.pack("<I", self.line_baud)
         if cmd == gl.CMD_GET_INFO:
             return self.get_info(args[0])
         if cmd == gl.CMD_SET_BUS_TYPE:

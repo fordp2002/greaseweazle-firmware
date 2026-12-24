@@ -57,7 +57,10 @@ The first start sets up a Python venv in `.venv`, which takes a minute or two be
 tools/gwl_image/run.sh                 # a window of its own
 tools/gwl_image/run.sh --simulate      # also offer a simulated Greaseweazle
 tools/gwl_image/run.sh --browser       # the same page in your web browser
+tools/gwl_image/run.sh --rs232 /dev/ttyUSB0 --baud 115200   # also a Greaseweazle Next on RS232
 ```
+
+- **`--rs232 PORT`** adds a Greaseweazle Next on that serial port, through its RS232 jack, to the list (its J9 4–5 link must be fitted). **`--baud`** is the rate to switch to once connected: 9600 by default, from 1200 up. Above 250000 is beyond the specification of the board's RS232 driver (MAX3232), though it is not refused.
 
 - **The window** uses pywebview, which brings in Qt on Linux.
 - **`--browser`** needs only pyserial. It serves the page from 127.0.0.1, with a random token in the address so other web pages can't drive your Greaseweazle.
@@ -89,6 +92,7 @@ $PY gwl_image.py probe --drive 1 --report drive.json --make-model "TEAC FD-235HG
 ```
 
 - **Which Greaseweazle:** it finds the Greaseweazle by its USB IDs. If more than one is plugged in, choose with `--serial` (the start of its USB serial number) or `--device /dev/ttyACM1`.
+- **RS232 (the Greaseweazle Next):** `--rs232 /dev/ttyUSB0` talks to the board through its RS232 jack instead of USB, and `--baud 115200` switches the link's rate (9600 by default, from 1200 up), e.g. `$PY gwl_image.py read acorn.dfs.ss80 disc.ssd --rs232 /dev/ttyUSB0 --baud 115200`. The link is reset with a BREAK, which also puts it back to 9600, so each run starts afresh. The board has one drive interface shared by USB and RS232: a bus that has just used it keeps it until it has been idle for 10 s, and the other bus gets *Another bus has the board* (`ACK_DRIVE_BUSY`, 28) meanwhile (`docs/BUS_SHARING.md`).
 - **`--drive`:** as for `gw`: `A`/`B` on the IBM PC bus, `0`–`3` on the Shugart bus.
 - **`--command`:**
   - `track` (default) asks for a whole track at once;
@@ -231,6 +235,13 @@ These runs used the same Greaseweazle Next, on Greaseweazle Logical 2.10 (FDC im
 - **Write Sectors (75) and Write Track (66)** both wrote every format so that it read back the same. FlashFloppy keeps only the sectors' data, not the gaps, so comparing the two layouts needs a real disc or a flux capture.
 - **The command line** wrote slot 437 in 49 s (`write --yes`), and `read --compare` found it the same as the file.
 
+### RS232 (24 December 2026)
+
+On the Greaseweazle Next with the RS232 firmware (`gw-next` `1641996`), through an FTDI adapter and the 3.5 mm lead. Gotek slot 0 (Carnival, `acorn.dfs.ss80`), checked with `check_stick.py` first:
+- `info` answered at 9600;
+- `read` at 115200: 800 of 800 sectors in 40 s; the image's 42 tracks match the stick's file byte for byte (sha256 `aaa7820d…`), the rest reads blank;
+- the window's back end listed the board on RS232 beside the two USB Greaseweazles, and connected at 921600.
+
 ### ZX Spectrum (17 December 2026)
 
 Every common Spectrum format, with the same Greaseweazle Next on 2.10 and FlashFloppy 3.44-d7s. They were written to scratch slot 482, an HFE: it keeps the track itself, so it takes any double-density format. Each disc held different random data, was checked as it was written, then read whole with Read Track (64) and Read Sectors (74) and compared with the file. The slot was put back afterwards.
@@ -274,5 +285,7 @@ NODE_PATH=~/fordp2002/VintageMatrix/frontend/node_modules \
 ```
 
 In VS Code: menu **Terminal → Run Task…**, then **Test: gwl_image on the PC (simulated Greaseweazle)** or **Test: gwl_image page in headless Chromium**. The page test needs Playwright with Chromium; it borrows VintageMatrix's.
+
+`tests/test_rs232.py` covers RS232: the BREAK, the rate switch and its fallback to 9600, writes drained before the reply's time limit starts, the busy answer, the options and the window's list. The simulated Greaseweazle then models a serial line, with the board's rate its own, so bytes at the wrong rate are lost.
 
 The simulated Greaseweazle answers the stock and logical commands as the firmware does, including its argument checks and buffer limit. It has no sector cache, and its disc never varies, so hardware runs on the Gotek are still needed.

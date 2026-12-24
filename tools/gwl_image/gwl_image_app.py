@@ -118,11 +118,16 @@ def hexdump(data):
     return rows
 
 
+RS232_PREFIX = "rs232:"   # a device id: the Greaseweazle on --rs232's port
+
+
 class Session:
     """The back end of one window."""
 
-    def __init__(self, simulate=None, sim_rev_s=0.2):
+    def __init__(self, simulate=None, sim_rev_s=0.2, rs232=None, baud=None):
         self._lock = threading.Lock()
+        self._rs232 = rs232            # a serial port to a Greaseweazle Next's RS232 jack
+        self._baud = baud              # the rate to switch it to (None: 9600)
         self._gw = None
         self._device = None
         self._simulate = simulate      # format name for the simulated disc, or None
@@ -182,7 +187,8 @@ class Session:
         info = {"device": self._device, "firmware": f"{fw.major}.{fw.minor}",
                 "about": describe_firmware(fw, lg),
                 "model": f"{fw.model_name} ({fw.hw_model:#x}.{fw.hw_submodel})", "bootloader": not fw.is_main_firmware,
-                "logical": None}
+                "logical": None,
+                "link": f"RS232 at {gw.baud} baud" if getattr(gw, "rs232", False) else "USB"}
         if lg is not None:
             info["logical"] = {
                 "version": lg.version, "api_version": lg.api_version,
@@ -234,6 +240,20 @@ class Session:
                 entry.update({"name": "Greaseweazle", "logical": False,
                               "firmware": "not answering (in use by another program?)"})
             found.append(entry)
+        if self._rs232:
+            port = self._rs232
+            entry = {"id": RS232_PREFIX + port, "serial": "",
+                     "port": f"{port} (RS232, {self._baud or gl.BAUD_RS232_RESET} baud)"}
+            try:
+                if entry["id"] == self._device and self._gw is not None:
+                    gw = self._gw
+                else:
+                    gw = gl.Greaseweazle.probe(port, rs232=True)
+                entry.update(describe_firmware(gw.firmware, gw.logical))
+            except (gl.GwError, OSError):
+                entry.update({"name": "Greaseweazle on RS232", "logical": False,
+                              "firmware": "not answering (lead, J9 link, or another program?)"})
+            found.append(entry)
         if self._simulate:
             for sim, what in SIM_KINDS.items():
                 found.append({"id": sim, "port": "", "serial": "", "logical": True,
@@ -257,6 +277,10 @@ class Session:
                                     drive=not device.endswith("nodrive"),
                                     fork_minor=14 if fmt.gcr else 10)
             gw = gl.Greaseweazle(ser, trace=self._on_trace)
+        elif device.startswith(RS232_PREFIX):
+            if device != RS232_PREFIX + (self._rs232 or ""):
+                raise UsageError("Start with --rs232 PORT to use a Greaseweazle on RS232")
+            gw = gl.Greaseweazle.open_rs232(self._rs232, self._baud, trace=self._on_trace)
         else:
             gw = gl.Greaseweazle.open(device, trace=self._on_trace)
         if not new_enough(gw.firmware, gw.logical):
@@ -911,8 +935,18 @@ def main(argv=None):
                         "(default acorn.dfs.ss80)")
     parser.add_argument("--sim-speed", type=float, default=0.2,
                         help="seconds a simulated read takes (default 0.2: one revolution)")
+    parser.add_argument("--rs232", metavar="PORT",
+                        help="also offer a Greaseweazle Next on this serial port, through its "
+                        "RS232 jack (e.g. /dev/ttyUSB0)")
+    parser.add_argument("--baud", type=int,
+                        help="with --rs232: the rate to switch to (default 9600; from 1200 up; "
+                        "above 250000 is beyond the board's RS232 driver's specification)")
     args = parser.parse_args(argv)
-    session = Session(args.simulate, args.sim_speed)
+    if args.baud is not None and not args.rs232:
+        parser.error("--baud is for --rs232 only")
+    if args.baud is not None and args.baud < gl.BAUD_RS232_MIN:
+        parser.error(f"--baud must be at least {gl.BAUD_RS232_MIN}")
+    session = Session(args.simulate, args.sim_speed, args.rs232, args.baud)
 
     if args.browser:
         server, _ = serve(session, args.port, not args.no_open)

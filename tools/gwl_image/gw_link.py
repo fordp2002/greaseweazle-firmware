@@ -31,6 +31,9 @@ CMD_SELECT = 12
 CMD_DESELECT = 13
 CMD_SET_BUS_TYPE = 14
 CMD_RESET = 16
+CMD_SET_PARAMS = 4
+CMD_GET_PARAMS = 5
+PARAMS_SERIAL = 0x41    # the RS232 link's baud rate (Greaseweazle Next with RS232)
 CMD_PROBE_DRIVE = 78    # fork, 2.10 and up
 CMD_DETECT_GOTEK = 80   # fork, 2.06 and up
 
@@ -93,6 +96,7 @@ ACK_NO_TRK0 = 3
 ACK_WRPROT = 6
 ACK_TRACK_TOO_LONG = 18
 ACK_NOT_SUPPORTED = 25
+ACK_DRIVE_BUSY = 28    # another bus (USB, RS232 or the host computer) has the board
 
 # Hardware model and submodel, as `gw info` names them; 0x23 is the RP2350
 # port (a placeholder number until one is agreed upstream).
@@ -134,6 +138,7 @@ ACK_NAMES = {
     25: "Not supported in this form (ACK_NOT_SUPPORTED)",
     26: "Verify failed (ACK_VERIFY_FAIL)",
     27: "The disc was changed or taken out (ACK_DISC_CHANGED)",
+    28: "Another bus has the board: try again once it has finished (ACK_DRIVE_BUSY)",
 }
 
 LSEC_OK = 0
@@ -164,6 +169,8 @@ CMD_NAMES = {
     CMD_DESELECT: "Deselect",
     CMD_SET_BUS_TYPE: "Set Bus Type",
     CMD_RESET: "Reset",
+    CMD_SET_PARAMS: "Set Params",
+    CMD_GET_PARAMS: "Get Params",
     CMD_PROBE_DRIVE: "Probe Drive",
     CMD_DETECT_GOTEK: "Detect Gotek",
     CMD_READ_TRACK: "Read Track",
@@ -182,6 +189,12 @@ USB_VID = 0x1209
 USB_PID = 0x4D69
 BAUD_NORMAL = 9600
 BAUD_CLEAR_COMMS = 10000
+# RS232 (the Greaseweazle Next): a BREAK resets the link to 9600 baud; the
+# rate can then be set from 1200 up. Above 250 kbit/s is beyond the
+# MAX3232's specification, though the board doesn't refuse it.
+BAUD_RS232_RESET = 9600
+BAUD_RS232_MIN = 1200
+BREAK_SECONDS = 0.05      # at least 25 ms, so that it is a BREAK even at 1200
 
 _FIRMWARE = struct.Struct("<4BI4B3H2x2s2BI")  # 28 bytes of a 32-byte reply
 _LOGICAL_INFO = struct.Struct("<8B4IH")      # 26 bytes of a 32-byte reply
@@ -353,16 +366,23 @@ def list_greaseweazles():
                   key=lambda p: p.device)
 
 
-def _open_port(device, timeout):
+def _open_port(device, timeout, baud=BAUD_NORMAL):
     """Open the port for this program alone: opening it resets the link, which
     would spoil a command another copy of gwl_image is in the middle of.
     (Programs that don't ask for the port alone, as `gw`, aren't kept out.)"""
     import serial
 
     try:
-        return serial.Serial(device, timeout=timeout, exclusive=True)
+        return serial.Serial(device, baudrate=baud, timeout=timeout, exclusive=True)
     except serial.SerialException as exc:
         raise GwError(f"Can't open {device}: is another program using it? ({exc})") from None
+
+
+def check_baud(baud):
+    """A rate the RS232 link can be set to: from 1200 baud up. There is no top
+    limit in the firmware; above 250 kbit/s is beyond the MAX3232's spec."""
+    if baud is not None and baud < BAUD_RS232_MIN:
+        raise GwError(f"The baud rate must be at least {BAUD_RS232_MIN}")
 
 
 def find_port(serial_number=None):
@@ -386,18 +406,23 @@ def find_port(serial_number=None):
 class Greaseweazle:
     """One Greaseweazle on a pyserial-like port (write, read, timeout, baudrate)."""
 
-    def __init__(self, ser, trace=None, timeout=_STOCK_TIMEOUT):
+    def __init__(self, ser, trace=None, timeout=_STOCK_TIMEOUT, rs232=False, baud=None):
         """trace, if given, is called with a dict for every command sent:
         its bytes, the ACK and, for the logical reads, the reply's header
         and sector entries (see describe_request). timeout: seconds to
-        wait for the answer to a stock command."""
+        wait for the answer to a stock command. rs232: the port is a
+        serial line to a Greaseweazle Next's RS232 jack, not USB; baud is
+        then the rate to switch to (default: stay at 9600)."""
         self.ser = ser
         self.trace = trace
         self.stock_timeout = timeout
+        self.rs232 = rs232
         self._pending = None
         self.reset_comms()
         self.firmware = self.get_firmware_info()
         self.logical = self.get_logical_info()
+        if rs232 and baud and baud != BAUD_RS232_RESET:
+            self.set_baud(baud)
 
     @classmethod
     def open(cls, device=None, serial_number=None, trace=None):
@@ -406,9 +431,18 @@ class Greaseweazle:
         return cls(_open_port(device, _STOCK_TIMEOUT), trace)
 
     @classmethod
-    def probe(cls, device, timeout=1.0):
+    def open_rs232(cls, device, baud=None, trace=None):
+        """The Greaseweazle on the serial port `device` (an RS232 adapter
+        wired to a Greaseweazle Next's jack), switched to `baud`."""
+        check_baud(baud)
+        return cls(_open_port(device, _STOCK_TIMEOUT, BAUD_RS232_RESET), trace,
+                   rs232=True, baud=baud)
+
+    @classmethod
+    def probe(cls, device, timeout=1.0, rs232=False):
         """Ask the Greaseweazle on `device` what it is, quickly, and let it go."""
-        gw = cls(_open_port(device, timeout), timeout=timeout)
+        baud = BAUD_RS232_RESET if rs232 else BAUD_NORMAL
+        gw = cls(_open_port(device, timeout, baud), timeout=timeout, rs232=rs232)
         gw.close()
         return gw
 
@@ -419,13 +453,45 @@ class Greaseweazle:
 
     def reset_comms(self):
         """Clear any half-finished command, as the stock host software does:
-        a baud rate of 10000 on the control channel resets the link."""
+        a baud rate of 10000 on the control channel resets the link. Over
+        RS232 the reset is a BREAK, which also puts the line back to 9600."""
+        if self.rs232:
+            self.ser.reset_output_buffer()
+            self.ser.baudrate = BAUD_RS232_RESET
+            self.ser.send_break(BREAK_SECONDS)
+            time.sleep(0.01)        # the board flushes once the line is idle
+            self.ser.reset_input_buffer()
+            return
         self.ser.reset_output_buffer()
         self.ser.baudrate = BAUD_CLEAR_COMMS
         self.ser.baudrate = BAUD_NORMAL
         self.ser.reset_input_buffer()
         self.ser.close()
         self.ser.open()
+
+    @property
+    def baud(self):
+        """The serial line's rate, or None on USB."""
+        return self.ser.baudrate if self.rs232 else None
+
+    def set_baud(self, baud):
+        """Switch the RS232 link's rate (SET_PARAMS 0x41). The board answers
+        at the old rate, then changes; GET_INFO at the new rate proves it.
+        If that fails, a BREAK puts both ends back at 9600."""
+        if not self.rs232:
+            raise GwError("The baud rate is for RS232 only")
+        check_baud(baud)
+        self.command(CMD_SET_PARAMS, struct.pack("<BI", PARAMS_SERIAL, baud))
+        self.ser.flush()
+        time.sleep(0.01)            # the board changes once its ACK has gone
+        self.ser.baudrate = baud
+        self.ser.reset_input_buffer()
+        try:
+            self.get_firmware_info()
+        except GwError:
+            self.reset_comms()
+            raise GwError(f"The board didn't answer at {baud} baud: back at "
+                          f"{BAUD_RS232_RESET}") from None
 
     def _read_exact(self, nr):
         data = b""
@@ -566,6 +632,10 @@ class Greaseweazle:
         if self._pending is not None:
             self._pending["sent_bytes"] = len(data)
         self.ser.write(bytes(data))
+        if self.rs232:
+            # The reply's time limit starts once the data is on its way:
+            # at 9600 baud a track's worth takes seconds to send.
+            self.ser.flush()
 
     def _read_reply(self, nr, sector_size):
         """A 20-byte result and nr sector entries, each followed (after
@@ -674,6 +744,9 @@ def size_code(sector_size):
 def describe_request(cmd, args):
     """A command's arguments, field by field: [(name, value), ...]."""
     try:
+        if cmd == CMD_SET_PARAMS and len(args) == 5 and args[0] == PARAMS_SERIAL:
+            return [("index", "0x41 (RS232 baud rate)"),
+                    ("baud", str(struct.unpack_from("<I", args, 1)[0]))]
         if cmd in (CMD_READ_TRACK, CMD_READ_SECTOR):
             enc, flags, rate, c, h, first, nr, n, revs = _LOGICAL_REQ.unpack(args)
             return [("encoding", f"{enc} ({LENC_NAMES.get(enc, '?')})"),
