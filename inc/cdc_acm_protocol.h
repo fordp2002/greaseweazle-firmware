@@ -188,6 +188,11 @@
 #define ACK_DISC_CHANGED     27 /* the disc stopped turning during a read or
                                  * write (taken out, perhaps changed): the
                                  * command stopped at once. From 2.11 */
+#define ACK_DRIVE_BUSY       28 /* another bus (USB, RS232 or the host
+                                 * computer's) has the board: free again
+                                 * 10 s after it has finished
+                                 * (docs/BUS_SHARING.md). Greaseweazle Next
+                                 * images with RS232 only */
 
 
 /*
@@ -354,6 +359,16 @@ struct packed gw_params_logical {
     uint8_t mfm_precomp_ns;
     uint8_t write_settle_ms;
 };
+
+/* CMD_{GET,SET}_PARAMS, index 0x41 (Greaseweazle Next images with RS232):
+ * the RS232 link's rate in baud, 32 bits. SET_PARAMS is answered at the old
+ * rate; the board changes once the answer has gone. 1200 up, no top limit
+ * (above 250 kbit/s the MAX3232 is beyond its specification). Over USB it
+ * is accepted and changes nothing. A BREAK on RS232 puts the rate back to
+ * 9600 and drops any half-finished command. */
+#define PARAMS_SERIAL 0x41
+#define SERIAL_BAUD_MIN   1200
+#define SERIAL_BAUD_RESET 9600
 
 /* CMD_{GET,SET}_PARAMS, index 0 */
 #define PARAMS_DELAYS 0

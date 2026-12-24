@@ -11,6 +11,12 @@
 
 #define m(bitnr) (1u<<(bitnr))
 
+#ifdef GW_RS232
+/* Greaseweazle Next: commands come from USB or RS232 (hostlink.c). */
+#define HOSTLINK_REDIRECT
+#include "hostlink.h"
+#endif
+
 #define get_index()   gpio_read_pin(gpio_index, pin_index)
 #define get_trk0()    gpio_read_pin(gpio_trk0, pin_trk0)
 #define get_wrprot()  gpio_read_pin(gpio_wrprot, pin_wrprot)
@@ -790,6 +796,9 @@ static void floppy_end_command(void *ack, unsigned int ack_len)
         ASSERT(floppy_state == ST_command_wait);
         floppy_state = ST_zlp;
     }
+#ifdef GW_RS232
+    hostlink_end_command();
+#endif
 }
 
 /*
@@ -1751,6 +1760,17 @@ static void process_command(void)
     }
     case CMD_SET_PARAMS: {
         uint8_t idx = u_buf[2];
+#ifdef GW_RS232
+        if ((len == 7) && (idx == PARAMS_SERIAL)) {
+            uint32_t baud = u_buf[3] | (u_buf[4] << 8) | (u_buf[5] << 16)
+                | ((uint32_t)u_buf[6] << 24);
+            if ((baud < SERIAL_BAUD_MIN) || (baud > hostlink_max_baud()))
+                goto bad_command;
+            /* Over RS232, once this ACK has gone. */
+            hostlink_set_baud(baud);
+            break;
+        }
+#endif
         if ((len >= 4) && (len <= (3 + sizeof(logical_params)))
             && (idx == PARAMS_LOGICAL)) {
             struct gw_params_logical lp = logical_params;
@@ -1777,6 +1797,14 @@ static void process_command(void)
     case CMD_GET_PARAMS: {
         uint8_t idx = u_buf[2];
         uint8_t nr = u_buf[3];
+#ifdef GW_RS232
+        if ((len == 4) && (idx == PARAMS_SERIAL) && (nr <= 4)) {
+            uint32_t baud = hostlink_get_baud();
+            memcpy(&u_buf[2], &baud, nr);
+            resp_sz += nr;
+            break;
+        }
+#endif
         if ((len == 4) && (idx == PARAMS_LOGICAL)
             && (nr <= sizeof(logical_params))) {
             memcpy(&u_buf[2], &logical_params, nr);
@@ -2120,10 +2148,52 @@ void floppy_process(void)
     }
 }
 
+#ifdef GW_RS232
+/* For hostlink.c. */
+bool_t floppy_at_boundary(void)
+{
+    return (floppy_state == ST_command_wait) && (u_prod == 0);
+}
+
+bool_t floppy_in_command(void)
+{
+    /* Past ST_zlp: a command is running (flux, logical, probe...). */
+    return floppy_state > ST_zlp;
+}
+
+bool_t floppy_drives_off(void)
+{
+    int i;
+    if (unit_nr != -1)
+        return FALSE;
+    for (i = 0; i < ARRAY_SIZE(unit); i++)
+        if (unit[i].motor)
+            return FALSE;
+    return TRUE;
+}
+
+void floppy_usb_reset(void)
+{
+    floppy_reset();
+}
+
+void floppy_usb_configure(void)
+{
+    floppy_configure();
+}
+
+/* A USB reset or link reset touches the engine only while USB has the
+ * board. */
+const struct usb_class_ops usb_cdc_acm_ops = {
+    .reset = hostlink_usb_reset,
+    .configure = hostlink_usb_configure
+};
+#else
 const struct usb_class_ops usb_cdc_acm_ops = {
     .reset = floppy_reset,
     .configure = floppy_configure
 };
+#endif
 
 /*
  * INTERRUPT HANDLERS

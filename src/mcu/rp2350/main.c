@@ -14,6 +14,10 @@
 /* FDC image only (greaseweazle-rp2350[-next]-fdc): see fdc_core1.c. */
 void fdc_core1_start(void);
 #endif
+#ifdef GW_RS232
+/* Greaseweazle Next: commands from USB or RS232. */
+#include "hostlink.h"
+#endif
 #ifdef GW_ECHO_CORE1
 /* RS232 echo test image only (greaseweazle-rp2350-next-echo): see
  * echo_core1.c. */
@@ -28,6 +32,9 @@ int main(void)
 
     floppy_init();
     usb_init();
+#ifdef GW_RS232
+    hostlink_init();
+#endif
 
 #ifdef GW_FDC
     /* Core 1: the FDC engine, for the preset commands' FDC forms. */
@@ -40,6 +47,9 @@ int main(void)
 
     for (;;) {
         usb_process();
+#ifdef GW_RS232
+        hostlink_process();
+#endif
         floppy_process();
     }
 

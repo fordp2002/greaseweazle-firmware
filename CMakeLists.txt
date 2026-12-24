@@ -25,10 +25,14 @@ if(GW_BOARD STREQUAL "gw_next")
     set(PICO_BOARD gw_next)
     set(GW_BOARD_DEFS GW_BOARD_NEXT=1)
     set(GW_IMAGE greaseweazle-rp2350-next)
+    # The ordinary images take commands over RS232 too (hostlink.c,
+    # rs232.c); the test variants that use UART0 for themselves don't.
+    set(GW_RS232 ON)
 elseif(GW_BOARD STREQUAL "pico2")
     set(PICO_BOARD pico2 CACHE STRING "Board type")
     set(GW_BOARD_DEFS)
     set(GW_IMAGE greaseweazle-rp2350)
+    set(GW_RS232 OFF)
 else()
     message(FATAL_ERROR "GW_BOARD must be pico2 or gw_next")
 endif()
@@ -98,10 +102,22 @@ function(gw_core_settings tgt)
 endfunction()
 gw_core_settings(gw_core)
 
+if(GW_RS232)
+    set(RS232_MAIN_SRCS ${GW}/src/hostlink.c)
+    set(RS232_EXE_SRCS ${GW}/src/mcu/rp2350/rs232.c)
+    set(RS232_DEFS GW_RS232=1)
+else()
+    set(RS232_MAIN_SRCS "")
+    set(RS232_EXE_SRCS "")
+    set(RS232_DEFS "")
+endif()
+
 add_library(gw_main OBJECT
     ${GW}/src/mcu/rp2350/main.c
-    ${GW}/src/floppy.c)
+    ${GW}/src/floppy.c
+    ${RS232_MAIN_SRCS})
 gw_core_settings(gw_main)
+target_compile_definitions(gw_main PRIVATE ${RS232_DEFS})
 # The USB stack also force-includes its private definitions.
 set_source_files_properties(
     ${GW}/src/usb/config.c ${GW}/src/usb/core.c ${GW}/src/usb/cdc_acm.c
@@ -112,6 +128,7 @@ set_source_files_properties(
 add_executable(greaseweazle
     ${GW}/src/mcu/rp2350/hal.c
     ${GW}/src/usb/hw_rp2350.c
+    ${RS232_EXE_SRCS}
     $<TARGET_OBJECTS:gw_core>
     $<TARGET_OBJECTS:gw_main>
 )
@@ -122,6 +139,7 @@ pico_generate_pio_header(greaseweazle ${GW}/src/mcu/rp2350/flux.pio)
 # shadow the C library headers used by the SDK sources in this target.
 set_source_files_properties(
     ${GW}/src/mcu/rp2350/hal.c ${GW}/src/usb/hw_rp2350.c
+    ${GW}/src/mcu/rp2350/rs232.c
     PROPERTIES COMPILE_OPTIONS "-iquote;${GW}/inc;-iquote;${GW}/src/usb")
 target_compile_definitions(greaseweazle PRIVATE
     MCU=0x23 RP2350=0x23 NDEBUG
@@ -133,6 +151,7 @@ target_compile_definitions(greaseweazle PRIVATE
 target_compile_options(greaseweazle PRIVATE -Wall -Werror)
 target_link_libraries(greaseweazle
     pico_stdlib
+    hardware_uart
     pico_unique_id
     pico_bootrom
     hardware_clocks
@@ -249,14 +268,21 @@ foreach(variant fdc fdc-c1541 fdc-txtest fdc-echo)
         set(extra_name " + RS232 echo test")
         set(extra_incs ${GW}/src/mcu/rp2350)
     else()
-        set(extra_defs "")
-        set(extra_srcs "")
+        # The ordinary FDC image: RS232 too.
+        set(extra_defs ${RS232_DEFS})
+        set(extra_srcs ${RS232_EXE_SRCS})
         set(extra_name "")
         set(extra_incs "")
     endif()
+    if(variant STREQUAL "fdc")
+        set(extra_main_srcs ${RS232_MAIN_SRCS})
+    else()
+        set(extra_main_srcs "")
+    endif()
     add_library(gw_main_${v} OBJECT
         ${GW}/src/mcu/rp2350/main.c
-        ${GW}/src/floppy.c)
+        ${GW}/src/floppy.c
+        ${extra_main_srcs})
     gw_core_settings(gw_main_${v})
     target_compile_definitions(gw_main_${v} PRIVATE GW_FDC=1 ${extra_defs})
     target_compile_options(gw_main_${v} PRIVATE "SHELL:-iquote ${FDC_ENGINE}/src")
