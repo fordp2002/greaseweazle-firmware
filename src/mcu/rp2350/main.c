@@ -14,6 +14,11 @@
 /* FDC image only (greaseweazle-rp2350[-next]-fdc): see fdc_core1.c. */
 void fdc_core1_start(void);
 #endif
+#ifdef GW_ECHO_CORE1
+/* RS232 echo test image only (greaseweazle-rp2350-next-echo): see
+ * echo_core1.c. */
+void echo_core1_start(void);
+#endif
 
 int main(void)
 {
@@ -27,6 +32,10 @@ int main(void)
 #ifdef GW_FDC
     /* Core 1: the FDC engine, for the preset commands' FDC forms. */
     fdc_core1_start();
+#endif
+#ifdef GW_ECHO_CORE1
+    /* Core 1: the RS232 echo test. */
+    echo_core1_start();
 #endif
 
     for (;;) {

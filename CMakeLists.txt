@@ -150,6 +150,62 @@ pico_enable_stdio_usb(greaseweazle 0)
 pico_enable_stdio_uart(greaseweazle 0)
 pico_add_extra_outputs(greaseweazle)
 
+# <image>-echo: the stock image with the RS232 echo test alone on core 1
+# (echo_core1.c, echo_test.c), so the UART can be tested while core 0 runs
+# Greaseweazle exactly as stock (RS232_TEST_PLAN.md in the test-code branch).
+add_library(gw_main_echo OBJECT
+    ${GW}/src/mcu/rp2350/main.c
+    ${GW}/src/floppy.c)
+gw_core_settings(gw_main_echo)
+target_compile_definitions(gw_main_echo PRIVATE GW_ECHO_CORE1=1)
+add_executable(greaseweazle_echo
+    ${GW}/src/mcu/rp2350/hal.c
+    ${GW}/src/usb/hw_rp2350.c
+    ${GW}/src/mcu/rp2350/echo_core1.c
+    ${GW}/src/mcu/rp2350/echo_test.c
+    $<TARGET_OBJECTS:gw_core>
+    $<TARGET_OBJECTS:gw_main_echo>
+)
+set_target_properties(greaseweazle_echo PROPERTIES OUTPUT_NAME ${GW_IMAGE}-echo)
+pico_generate_pio_header(greaseweazle_echo ${GW}/src/mcu/rp2350/flux.pio)
+set_source_files_properties(
+    ${GW}/src/mcu/rp2350/hal.c ${GW}/src/usb/hw_rp2350.c
+    TARGET_DIRECTORY greaseweazle_echo
+    PROPERTIES COMPILE_OPTIONS "-iquote;${GW}/inc;-iquote;${GW}/src/usb")
+set_source_files_properties(
+    ${GW}/src/mcu/rp2350/echo_core1.c ${GW}/src/mcu/rp2350/echo_test.c
+    TARGET_DIRECTORY greaseweazle_echo
+    PROPERTIES COMPILE_OPTIONS "-Wextra")
+target_compile_definitions(greaseweazle_echo PRIVATE
+    MCU=0x23 RP2350=0x23 NDEBUG
+    RP2_SYSCLK_MHZ=${RP2_SYSCLK_MHZ}
+    PICO_TIME_DEFAULT_ALARM_POOL_DISABLED=1
+    PICO_STACK_SIZE=0x2000
+    PICO_CORE1_STACK_SIZE=0x1000
+    ${GW_BOARD_DEFS}
+)
+target_compile_options(greaseweazle_echo PRIVATE -Wall -Werror)
+target_link_libraries(greaseweazle_echo
+    pico_stdlib
+    pico_unique_id
+    pico_bootrom
+    pico_multicore
+    hardware_clocks
+    hardware_dma
+    hardware_irq
+    hardware_pio
+    hardware_resets
+    hardware_timer
+    hardware_vreg
+    hardware_watchdog
+    hardware_uart
+)
+pico_set_program_name(greaseweazle_echo "Greaseweazle Logical (${GW_BOARD}) + RS232 echo test")
+pico_set_program_version(greaseweazle_echo "${FW_MAJOR}.${FW_MINOR}")
+pico_enable_stdio_usb(greaseweazle_echo 0)
+pico_enable_stdio_uart(greaseweazle_echo 0)
+pico_add_extra_outputs(greaseweazle_echo)
+
 # A versioned copy of the UF2 for release (after the UF2 is made).
 add_custom_command(TARGET greaseweazle POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy ${GW_IMAGE}.uf2
@@ -171,13 +227,27 @@ set(FDC_ENGINE ${GW}/hardware/next-fdc/fdc_engine)
 # sending what it decodes out of the debug UART (docs/VICE_1541_STUDY.md
 # §15 in the test-code branch). The listener only listens; it is kept out
 # of the ordinary image because the debug UART also feeds the RS232 jack.
-foreach(variant fdc fdc-c1541)
+# A third, <image>-fdc-txtest, sends text lines out of the debug UART at
+# 9600 baud for 60 s after boot (tx_test.c), to test the RS232 jack's TX.
+# A fourth, <image>-fdc-echo, echoes what the debug UART receives at 9600
+# baud (echo_test.c), to test the RS232 jack's RX and the J9 4-5 link.
+foreach(variant fdc fdc-c1541 fdc-txtest fdc-echo)
     string(REPLACE "-" "_" v ${variant})
     if(variant STREQUAL "fdc-c1541")
         set(extra_defs GW_C1541_LISTEN=1)
         set(extra_srcs ${GW}/src/mcu/rp2350/c1541_listen.c ${GW}/tools/c1541_l1/l1.c)
         set(extra_name " + 1541 listener")
         set(extra_incs ${GW}/tools/c1541_l1 ${GW}/src/mcu/rp2350)
+    elseif(variant STREQUAL "fdc-txtest")
+        set(extra_defs GW_TX_TEST=1)
+        set(extra_srcs ${GW}/src/mcu/rp2350/tx_test.c)
+        set(extra_name " + RS232 TX test")
+        set(extra_incs ${GW}/src/mcu/rp2350)
+    elseif(variant STREQUAL "fdc-echo")
+        set(extra_defs GW_ECHO_TEST=1)
+        set(extra_srcs ${GW}/src/mcu/rp2350/echo_test.c)
+        set(extra_name " + RS232 echo test")
+        set(extra_incs ${GW}/src/mcu/rp2350)
     else()
         set(extra_defs "")
         set(extra_srcs "")
@@ -212,6 +282,7 @@ foreach(variant fdc fdc-c1541)
     endif()
     set_source_files_properties(
         ${GW}/src/mcu/rp2350/fdc_core1.c ${GW}/src/mcu/rp2350/c1541_listen.c
+        ${GW}/src/mcu/rp2350/tx_test.c ${GW}/src/mcu/rp2350/echo_test.c
         TARGET_DIRECTORY greaseweazle_${v}
         PROPERTIES COMPILE_OPTIONS "-iquote;${GW}/inc;-Wextra")
     target_include_directories(greaseweazle_${v} PRIVATE ${FDC_ENGINE}/src ${extra_incs})
