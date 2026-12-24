@@ -66,6 +66,13 @@ int gcr_after_header(const gcr_t *g, unsigned sector);
 #define GCR_BLOCK_WORDS (GCR_BLOCK_CELLS / 16)
 void gcr_make_block(const uint8_t *data, uint16_t *words);
 
+/* A whole formatted track: n words, one revolution, for a write that begins
+ * at the index. Every sector holds data, and the headers this ID. The gaps
+ * between sectors share what room there is. Returns the bytes in each gap
+ * (at least GCR_GAP_MIN), or 0: the revolution is too short. */
+#define GCR_GAP_MIN 4
+unsigned gcr_make_track(unsigned track, unsigned sectors, const uint8_t *id, const uint8_t *data, uint16_t *words, unsigned n);
+
 /* Why this sector is not there: a DOS error number, 20 to 27. */
 int gcr_error(const gcr_t *g, unsigned sector);
 

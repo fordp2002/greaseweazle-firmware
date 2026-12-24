@@ -233,6 +233,13 @@
             "problemMatcher": []
         },
         {
+            "label": "Our 1541 DOS: live FORMAT test on the Greaseweazle Next (FORMATS the Gotek's image: slot 941 only, edge connector empty, about 3 minutes)",
+            "type": "shell",
+            "command": "scripts/rp2350/build.sh --board next && ~/.local/share/pipx/venvs/greaseweazle/bin/python scripts/rp2350/iec_boardtest.py ${input:nextSerial} --format",
+            "options": { "cwd": "${workspaceFolder}/../gw-next" },
+            "problemMatcher": []
+        },
+        {
             "label": "FDC monitor: capture (Debug Probe UART)",
             "type": "shell",
             "command": "python3 ${workspaceFolder}/hardware/next-fdc/fdc_engine/tools/capture.py ${input:monPort} --format ${input:monFormat} --compare ${input:monImage} --out ${workspaceFolder}/build-rp2350/fdcmon-got.img",

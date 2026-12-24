@@ -22,6 +22,12 @@ enum
 #define HEADER_GCR  10
 #define DATA_GCR    325
 
+/* What we write besides them, in bytes of eight cells */
+#define SYNC_BYTES  5
+#define HEADER_GAP  9
+#define LEAD_IN     10  /* from the index to the first header */
+#define GAP         0x55
+
 /* Five bits to four; 0xff: not a GCR code */
 static const uint8_t nibble[32] =
 {
@@ -242,25 +248,75 @@ static void put_byte(cells_t *c, uint8_t byte)
 	put_cells(c, (uint32_t)code[byte >> 4] << 5 | code[byte & 15], 10);
 }
 
-void gcr_make_block(const uint8_t *data, uint16_t *words)
+static void put_raw(cells_t *c, uint8_t byte, unsigned n)
 {
-	cells_t c = {words, 0, 0};
+	while (n-- > 0)
+	{
+		put_cells(c, byte, 8);
+	}
+}
+
+/* A SYNC and a data block: 330 bytes' worth of cells */
+static void put_data(cells_t *c, const uint8_t *data)
+{
 	uint8_t sum = 0;
 	unsigned i;
 
-	for (i = 0; i < 5; i++)
-	{
-		put_cells(&c, 0xff, 8);
-	}
-	put_byte(&c, ID_DATA);
+	put_raw(c, 0xff, SYNC_BYTES);
+	put_byte(c, ID_DATA);
 	for (i = 0; i < 256; i++)
 	{
-		put_byte(&c, data[i]);
+		put_byte(c, data[i]);
 		sum ^= data[i];
 	}
-	put_byte(&c, sum);
-	put_byte(&c, 0x0f);
-	put_byte(&c, 0x0f);
+	put_byte(c, sum);
+	put_byte(c, 0x0f);
+	put_byte(c, 0x0f);
+}
+
+static void put_header(cells_t *c, unsigned track, unsigned sector, const uint8_t *id)
+{
+	put_raw(c, 0xff, SYNC_BYTES);
+	put_byte(c, ID_HEADER);
+	put_byte(c, (uint8_t)(sector ^ track ^ id[0] ^ id[1]));
+	put_byte(c, (uint8_t)sector);
+	put_byte(c, (uint8_t)track);
+	put_byte(c, id[1]);
+	put_byte(c, id[0]);
+	put_byte(c, 0x0f);
+	put_byte(c, 0x0f);
+}
+
+void gcr_make_block(const uint8_t *data, uint16_t *words)
+{
+	cells_t c = {words, 0, 0};
+
+	put_data(&c, data);
+}
+
+unsigned gcr_make_track(unsigned track, unsigned sectors, const uint8_t *id, const uint8_t *data, uint16_t *words, unsigned n)
+{
+	/* bytes in a sector with no gap behind it */
+	unsigned sector_bytes = SYNC_BYTES + HEADER_GCR + HEADER_GAP + SYNC_BYTES + DATA_GCR;
+	unsigned used = LEAD_IN + sectors * sector_bytes;
+	unsigned gap = 2 * n > used ? (2 * n - used) / sectors : 0;
+	cells_t c = {words, 0, 0};
+	unsigned s;
+
+	if (gap < GCR_GAP_MIN)
+	{
+		return 0;
+	}
+	put_raw(&c, GAP, LEAD_IN);
+	for (s = 0; s < sectors; s++)
+	{
+		put_header(&c, track, s, id);
+		put_raw(&c, GAP, HEADER_GAP);
+		put_data(&c, data);
+		put_raw(&c, GAP, gap);
+	}
+	put_raw(&c, GAP, 2 * n - used - sectors * gap);
+	return gap;
 }
 
 int gcr_error(const gcr_t *g, unsigned sector)

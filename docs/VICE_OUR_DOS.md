@@ -247,7 +247,7 @@ own header, then read back and compared (error 25 if it differs).
   by, or is more than 8 cells late, it writes nothing and waits for the next turn.
 - **When:** at least 750 ms after the motor starts and 100 ms after a head step.
 - **Write protect** gives error 26, before anything is written.
-- **`N0:NAME,ID`** needs new headers and is refused for now (26). `N0:NAME` works.
+- **`N0:NAME,ID`** needs new headers: §9. `N0:NAME` only writes sectors.
 
 ### 8.1 The test
 
@@ -276,9 +276,44 @@ is now accepted first, and the bus tests check it (the old code fails them).
 
 **Not tested yet:** real discs.
 
-## 9. Next
+## 9. Formatting
 
-1. **Formatting:** `N0:NAME,ID` with whole tracks and new headers.
+`N0:NAME,ID` writes every track afresh, with the new ID in its headers.
+
+- The head finds track 1 by the drive's track 0 signal, so the disc may hold anything.
+- For each track the revolution is timed first, and the gaps between sectors share what
+  room there is, much as a 1541 does it. Less than 4 bytes a gap (a drive over 2 % fast
+  in zone 1) is refused with error 24, before that track is written.
+- The track is written in one go from the index, one revolution long. A 1541 has no index
+  sensor and starts anywhere; a real drive's index lets us do without its erase pass.
+- Every track is read back: all headers with the new ID, and all the data.
+- Empty sectors hold what a 1541 leaves in them (`4B`, then `01`s; `00` first on track 1).
+
+### 9.1 The test
+
+    scripts/rp2350/iec_boardtest.py GW00002350... --format     (in gw-next)
+
+**It formats the disc in the drive.** The C64 sends `N0:FORMAT TEST,F1` and saves a file.
+Then the stock host software decodes raw flux of the whole disc, and the PC checks every
+sector and each track's disk ID.
+
+### 9.2 Results (24 December 2026, Gotek slot 941)
+
+| | Result |
+|---|---|
+| All 35 tracks, by stock flux | Right, with ID `F1` on every one |
+| Time to format | 37 s |
+| Gaps between sectors | 11 to 21 bytes |
+| A file saved and loaded afterwards | Right |
+
+**Not tested yet:** real discs; a write-protected disc on the board; and whether a real
+1541 reads our discs. An 80-track drive's narrow head may leave old data beside its
+tracks, so a disc for a real 1541 should be bulk-erased first
+(`GCR_LOGICAL_MODE.md`).
+
+## 10. Next
+
+1. **Real discs**, on the owner's word, once the TEAC FD-55FR is repaired.
 2. **The C64 core:** ask its developer whether it can put ATN, CLK and DATA out as plain
    levels (mode 5).
 3. **The disc's real speed** in VICE: `vice_drive -s` adds a fixed time to each sector.
