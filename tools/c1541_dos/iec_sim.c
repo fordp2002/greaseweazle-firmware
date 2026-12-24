@@ -166,6 +166,10 @@ void iec_sim_init(iec_hw_t *hw, iec_t *dev, int wired, uint32_t latency, int fix
 	}
 	p->sm[IEC_SM_ATN].jmp_base = PIN_ATN;
 	p->sm[IEC_SM_ATN].status_irq = 0;
+	p->sm[IEC_SM_ATN].side_base = PIN_CLK_OUT;
+	p->sm[IEC_SM_ATN].side_count = 2;
+	p->sm[IEC_SM_ATN].side_opt = true;
+	p->sm[IEC_SM_ATN].side_pindirs = true;
 
 	sm = &p->sm[IEC_SM_RX];
 	sm->jmp_base = PIN_CLK;
@@ -248,6 +252,25 @@ uint64_t iec_sim_next(const iec_hw_t *hw)
 
 /* The hardware, for iec_pio.c */
 
+/* On the board the state machines go on between two reads of the CPU's.
+ * With races set, one now and then takes a step just after a read. */
+static void race(iec_hw_t *hw)
+{
+	int n;
+
+	if (!hw->races)
+	{
+		return;
+	}
+	hw->random = hw->random * 1664525u + 1013904223u;
+	n = hw->random >> 8 & 1 ? IEC_SM_RX : IEC_SM_TX;
+	if ((hw->random >> 9 & 3) == 0 && hw->pio.running[n])
+	{
+		set_inputs(&hw->pio, hw->wired);
+		pio_sim_step(&hw->pio.sm[n]);
+	}
+}
+
 unsigned iec_hw_lines(iec_hw_t *hw)
 {
 	return pio_lines(&hw->pio, hw->wired);
@@ -289,17 +312,26 @@ void iec_hw_put(iec_hw_t *hw, int n, uint32_t word)
 
 int iec_hw_get(iec_hw_t *hw, int n, uint32_t *word)
 {
-	return pio_fifo_get(&hw->pio.sm[n].rx, word);
+	int got = pio_fifo_get(&hw->pio.sm[n].rx, word);
+
+	race(hw);
+	return got;
 }
 
 unsigned iec_hw_pc(iec_hw_t *hw, int n)
 {
-	return (unsigned)hw->pio.sm[n].pc;
+	unsigned pc = (unsigned)hw->pio.sm[n].pc;
+
+	race(hw);
+	return pc;
 }
 
 int iec_hw_taken(iec_hw_t *hw, int n)
 {
-	return hw->pio.sm[n].tx.count == 0;
+	int taken = hw->pio.sm[n].tx.count == 0;
+
+	race(hw);
+	return taken;
 }
 
 int iec_hw_flag(iec_hw_t *hw)
@@ -310,4 +342,5 @@ int iec_hw_flag(iec_hw_t *hw)
 void iec_hw_clear_flag(iec_hw_t *hw)
 {
 	hw->pio.block.irq &= 0xfe;
+	run_atn(&hw->pio, hw->wired);
 }

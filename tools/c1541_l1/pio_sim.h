@@ -52,7 +52,8 @@ struct pio_sim
 	int set_base;
 	int set_count;
 	int side_base;
-	int side_count;         /* side-set bits, without an enable bit */
+	int side_count;         /* side-set bits, without the enable bit */
+	bool side_opt;          /* .side_set opt: there is an enable bit */
 	bool side_pindirs;
 	int status_irq;         /* MOV STATUS: this IRQ flag; -1: TX FIFO empty */
 	const uint16_t *prog;

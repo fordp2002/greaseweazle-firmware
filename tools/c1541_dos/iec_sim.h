@@ -32,6 +32,7 @@ struct iec_hw
 	int wired;              /* the inputs see our own pulls too (a real bus) */
 	uint32_t latency;       /* the CPU acts up to this many cycles late */
 	int fixed;              /* always that late, not at random */
+	int races;              /* the state machines step between register reads */
 	uint32_t random;
 	uint64_t cpu_at;        /* when the CPU next looks; UINT64_MAX: nothing to do */
 	unsigned seen;          /* what the CPU was last called for */

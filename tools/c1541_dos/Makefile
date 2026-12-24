@@ -19,8 +19,8 @@ iec.pio.h: iec.pio
 vice_drive: vice_drive.c $(SOURCES) $(HEADERS)
 	$(CC) $(CFLAGS) -o $@ vice_drive.c $(SOURCES)
 
-test_dos: test_dos.c $(SOURCES) $(HEADERS)
-	$(CC) $(CFLAGS) -fsanitize=address,undefined -o $@ test_dos.c $(SOURCES)
+test_dos: test_dos.c bus_test.c bus_test.h $(SOURCES) $(HEADERS)
+	$(CC) $(CFLAGS) -fsanitize=address,undefined -o $@ test_dos.c bus_test.c $(SOURCES)
 
 test: test_dos
 	@seq 0 8 | xargs -P 9 -n 1 ./test_dos

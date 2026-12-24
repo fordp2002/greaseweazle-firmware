@@ -73,13 +73,16 @@ static void tx_start(void *ctx, uint8_t byte, int last)
 static int tx(void *ctx)
 {
 	iec_pio_t *pio = ctx;
+	/* In this order: it takes its word as it leaves its first instruction,
+	 * so the other way round a byte just begun could look done. */
+	int taken = iec_hw_taken(pio->hw, IEC_SM_TX);
 	unsigned pc = iec_hw_pc(pio->hw, IEC_SM_TX);
 
 	if (pc == TX_PC_SENT)
 	{
 		return IEC_TX_SENT;
 	}
-	if (pc != 0 || !iec_hw_taken(pio->hw, IEC_SM_TX))
+	if (pc != 0 || !taken)
 	{
 		return IEC_TX_SENDING;
 	}

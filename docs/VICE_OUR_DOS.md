@@ -23,8 +23,8 @@ in every test we have. The same C code is meant for the board next.
   act. VICE waits for each answer, so both run in emulated time.
 - **ATN** is answered in the same cycle, through a model of the 1541's gate and its
   acknowledge bit. On the board this is hardware (§6).
-- **Size:** 8.3 KB of Thumb-2 with the PIO layer (`-Os`, Cortex-M33), and about 4.4 KB
-  of RAM. Compiled for the board, not run on it.
+- **Size:** 9.4 KB of Thumb-2 with the PIO layer (`-Os`, Cortex-M33), and about 4.4 KB
+  of RAM.
 - **Licence:** written from published descriptions and checked against a 1541's
   *answers*. It holds no Commodore code and no VICE code. The VICE change stays in
   the private build (`VICE_IECDOS=<socket>`); without the variable, the full
@@ -94,8 +94,9 @@ In VS Code: Terminal → Run Task…, the tasks that begin "Our 1541 DOS".
 
 ## 6. The bus's bit timing in PIO
 
-**Status:** proved in our PIO simulator, against the C64 KERNAL in VICE. It has **not
-been run on a board**.
+**Status (24 December 2026):** works in our PIO simulator, against the C64 KERNAL in
+VICE, and **on the Greaseweazle Next itself**, against our model of the C64 (§6.5). It
+has not met a real C64 or a C64 core yet.
 
 ### 6.1 What PIO does, and what the CPU does
 
@@ -103,7 +104,7 @@ been run on a board**.
 
 | Program | Instructions | What it does |
 |---|---|---|
-| `iec_atn` | 6 | The 1541's gate: when ATN falls, pulls DATA and lets CLK go, and keeps doing so until the CPU has taken over |
+| `iec_atn` | 5 | The 1541's gate: when ATN falls, pulls DATA and lets CLK go, and keeps doing so until the CPU has taken over |
 | `iec_rx` | 4 | Takes the eight bits of a byte from the C64 |
 | `iec_tx` | 12 | Sends a byte: ready, wait for the C64, the EOI wait, eight bits with the 1541's timing, then waits for the C64 to accept it |
 
@@ -111,17 +112,17 @@ Everything else stays in `iec.c`: commands under ATN, saying we are ready, seein
 EOI, accepting a byte, and the turnaround. `iec_pio.c` joins the two. Without PIO,
 `iec.c` still does it all itself, as in R3.
 
-- **Where it goes:** 22 instructions and three state machines. All three drive DATA,
-  so they must share a PIO block. They fit exactly beside `l1_shift` (10
-  instructions) in PIO1. `l1_sep` keeps PIO2, and **PIO0 stays free for
-  Greaseweazle's own flux programs, unchanged.** PIO1 is then full.
+- **Where it goes:** 21 instructions and three state machines. All three drive DATA,
+  so they must share a PIO block. They fit beside `l1_shift` (10
+  instructions, so one is spare) in PIO1. `l1_sep` keeps PIO2, and **PIO0 stays free for
+  Greaseweazle's own flux programs, unchanged.** PIO1's four state machines are then all used.
 - **Pins:** mode 5 of the Greaseweazle Next (`hardware/greaseweazle-next/STUDY.md`):
   ATN, CLK and DATA from the computer on GPIO8–10, held as plain levels; our CLK and
   DATA on GPIO16 and 17, open drain. This differs from `VICE_1541_STUDY.md` §14.2,
   where PIO2 answers the C64 core's register reads. Levels are simpler, and also suit
   a lead to a real C64.
 - **RP2350 only:** it uses two PIO features the RP2040 lacks.
-- **Size:** 8.3 KB of Thumb-2 for `dos.c`, `iec.c` and `iec_pio.c` together.
+- **Size:** 9.4 KB of Thumb-2 for `dos.c`, `iec.c`, `iec_pio.c` and `iec_rp2350.c`.
 
 ### 6.2 How late the CPU may be
 
@@ -135,8 +136,8 @@ count: the C64 waits for that as long as it takes.
   for unsent, and sent it again at the next `TALK`. So `iec_tx` now sees the
   acceptance itself.
 - **A limit on a shared bus** (a lead to a real C64, not mode 5): if the C64 abandons a
-  byte halfway and our CPU is late, our own answer to ATN looks like an acceptance,
-  and that byte is lost. The KERNAL never abandons a byte halfway.
+  byte halfway, our own answer to ATN can look like an acceptance before the CPU has
+  stopped `iec_tx`, and that byte is lost. The KERNAL never abandons a byte halfway.
 
 ### 6.4 Results
 
@@ -151,21 +152,49 @@ count: the C64 waits for that as long as it takes.
   after the C64 is ready. The 1541: 110–219, 71–79 and 47–95.
 - **Bits from the C64** are sampled 2–4 µs after CLK rises; the C64 holds them for 26.
 - **A late CPU costs speed, not correctness:** about 0.3 ms more between bytes.
-- **Planted faults:** 20 of 21 are caught. The other, not reading the lines again after
-  disc work, turned out to do no harm.
+- **Planted faults:** all 22 are caught.
 - **`iec.c` alone** (no PIO) still matches the whole baseline.
 
 `vice_drive -p` uses the simulated PIO, and `-l us` makes the CPU late. For the
 baseline and `test_vice.py`, set `OUR_DRIVE_ARGS="-p -l 400"`.
 
-**What only a board can show:** the pin settings, the open-drain outputs, how late the
-CPU really is with the disc side running, and the bus's real edges.
+### 6.5 On the board
+
+`greaseweazle-rp2350-next-iectest` (in `gw-next`) tests the bus on one Greaseweazle Next
+with **nothing plugged into its edge connector**. One core is the drive: the DOS, with a
+disc in RAM and the real PIO. The other is the C64, running the PC's own tests
+(`bus_test.c`) through GPIO8–10, 16 and 17.
+
+    scripts/rp2350/iec_boardtest.py GW00002350...     (in gw-next)
+
+It runs from RAM, writes no flash, touches no floppy pin, and refuses to start if
+anything drives the edge pins. The board goes back to its own firmware by itself.
+
+| | Result (24 December 2026) |
+|---|---|
+| All bus tests: CPU prompt, and 300 and 400 µs late (always, and at random) | Pass |
+| ATN pulled to DATA pulled | 0.15–0.22 µs |
+| Bit to the C64: CLK pulled | 120.8–121.0 µs (261,120 bits) |
+| Bit to the C64: CLK released | 71.0–71.2 µs. 72 less the rise time of the pads' weak pull-ups |
+| `l1_shift` loaded in the same PIO block | Fits |
+
+**Two faults that only the board showed,** both fixed:
+- **Bytes lost with a prompt CPU.** The CPU read `iec_tx`'s program counter, then its
+  FIFO. If the word was taken between the two, a byte just begun looked sent. The FIFO
+  is now read first, and the simulator can step between register reads, so it catches
+  this too.
+- **20 ns pulls on CLK during ATN,** from `iec_tx` before a late CPU had stopped it.
+  `iec_atn` now writes the lines in every clock, by side-set, from the highest-numbered
+  state machine, which wins when two write at once.
+
+**Still to be shown:** a real C64's edges and cable or a C64 core, and how late the CPU
+is with the disc side running.
 
 ## 7. Next
 
-1. **On the board** (in `gw-next`): the few functions of `iec_pio.h` on the Pico SDK, and
-   a second board or Pico playing the C64's side.
-2. **Live sectors** from the GCR decoder in place of the `.d64`.
+1. **Live sectors** from the GCR decoder in place of the disc in RAM, reading the Gotek.
+2. **The C64 core:** ask its developer whether it can put ATN, CLK and DATA out as plain
+   levels (mode 5).
 3. **The disc's real speed** in VICE: `vice_drive -s` adds a fixed time to each sector.
    A proper model needs rotation, head steps and a track buffer, as the board will have.
 4. **The C64's EOI limit:** start each byte later and later (published limit 200 µs).

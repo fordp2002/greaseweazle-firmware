@@ -12,7 +12,7 @@
 ; mode 5: GPIO8 to 10), high = released. Our CLK and DATA, on two GPIOs in
 ; a row (GPIO16 and 17), are open drain: the output is always 0, and the
 ; direction pulls the line. All three programs drive DATA, so they must be
-; in one block. 22 instructions: they fit beside l1_shift (10).
+; in one block. 21 instructions: they fit beside l1_shift (10).
 ;
 ; RP2350 only: WAIT JMPPIN, and MOV STATUS from an IRQ flag.
 
@@ -20,17 +20,21 @@
 
 ; iec_atn, the 1541's ATN gate: when ATN falls, pull DATA and let CLK go,
 ; at once, and keep doing so whatever the other state machines do, until
-; the CPU has taken over and clears the flag. At the full clock.
+; the CPU has taken over and clears the flag. At the full clock. The
+; side-set writes the pins in every cycle, and it must be the highest
+; numbered of the three state machines, which wins when two write at once:
+; then iec_tx, not stopped yet, cannot disturb the lines even briefly.
+; STATUS must be set up as IRQ flag 0 (not with .mov_status: pioasm 2.1.1
+; then writes a name that its SDK does not have).
 
 .program iec_atn
-.mov_status irq set 0
+.side_set 2 opt pindirs
 .wrap_target
     wait 0 jmppin           ; ATN pulled
-    irq set 0               ; tell the CPU
+    irq set 0       side 2  ; DATA pulled, CLK released; tell the CPU
 hold:
-    set pindirs, 2          ; DATA pulled, CLK released
-    mov x, status           ; all ones while the flag is set
-    jmp x-- hold
+    mov x, status   side 2  ; all ones while the flag is set
+    jmp x-- hold    side 2
     wait 1 jmppin
 .wrap
 

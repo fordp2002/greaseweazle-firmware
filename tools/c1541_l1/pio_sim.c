@@ -516,9 +516,12 @@ static bool execute(pio_sim_t *sm, uint16_t insn, bool *jumped)
  * SET or OUT of the same pin. */
 static void side_set(pio_sim_t *sm, uint16_t insn)
 {
-	if (sm->block != NULL && sm->side_count > 0)
+	uint32_t field = (insn >> 8) & 31;
+
+	/* the enable bit, if there is one, is the top one */
+	if (sm->block != NULL && sm->side_count > 0 && (!sm->side_opt || (field & 16)))
 	{
-		uint32_t v = ((insn >> 8) & 31) >> (5 - sm->side_count);
+		uint32_t v = field >> (5 - sm->side_count - sm->side_opt);
 
 		write_pins(sm->side_pindirs ? &sm->block->dir : &sm->block->out, sm->side_base, sm->side_count, v);
 	}
@@ -552,7 +555,7 @@ bool pio_sim_step(pio_sim_t *sm)
 		sm->stalls++;
 		return false;
 	}
-	sm->delay = ((insn >> 8) & 31) & ((1 << (5 - sm->side_count)) - 1);
+	sm->delay = ((insn >> 8) & 31) & ((1 << (5 - sm->side_count - sm->side_opt)) - 1);
 	if (!jumped)
 	{
 		sm->pc = (sm->pc == sm->wrap) ? sm->wrap_target : sm->pc + 1;

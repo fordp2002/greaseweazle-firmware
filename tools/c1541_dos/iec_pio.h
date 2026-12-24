@@ -16,9 +16,9 @@
 
 enum
 {
-	IEC_SM_ATN,
 	IEC_SM_RX,
 	IEC_SM_TX,
+	IEC_SM_ATN,     /* the highest number: see iec.pio */
 	IEC_SMS,
 };
 
@@ -58,7 +58,8 @@ int iec_hw_get(iec_hw_t *hw, int sm, uint32_t *word);
 unsigned iec_hw_pc(iec_hw_t *hw, int sm);
 /* Has it taken the word it was given? */
 int iec_hw_taken(iec_hw_t *hw, int sm);
-/* iec_atn's IRQ flag */
+/* iec_atn's IRQ flag. Clearing it returns once iec_atn has stopped writing
+ * the lines (a few clocks), or it could undo what the CPU sets next. */
 int iec_hw_flag(iec_hw_t *hw);
 void iec_hw_clear_flag(iec_hw_t *hw);
 
