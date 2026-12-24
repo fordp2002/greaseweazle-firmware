@@ -97,3 +97,16 @@ So a bus without the board can still:
 4. **Define Format (79), when built.** User formats live in RAM shared by all buses. The draft refuses it, so one bus can't change or delete a format another is using. Reading formats (Get Preset, Find Preset) stays answered.
 5. **The host computer's bus** has no commands in this sense. While another bus has the board, its drive looks empty. When it has the board itself, the controller's own state counts as "in progress": a command running, the WD1770's motor-on time, the 8271's head loaded. The full rules for it belong with the Master rig and the Next personalities.
 6. **The boot loader** is a separate program, with no buses but USB, so none of this applies to it.
+
+## 6. The first build (24 Dec 2026, in `gw-next`, `1641996`)
+
+USB and RS232 only; the host computer's bus comes with the Master rig and the Next personalities.
+
+- **Where:** `src/hostlink.c` sits between the command engine (`floppy.c`) and the two buses. `src/mcu/rp2350/rs232.c` is the UART (RX by DMA into a 4 KB ring, a 2 KB TX ring, BREAK detection). `floppy.c` changes only under `GW_RS232`: its USB calls go through `hostlink`, and it gains `SET_PARAMS`/`GET_PARAMS` 0x41. `GW_RS232` is set for the Next's stock and FDC images only; the test variants that use UART0 for themselves don't have it.
+- **The open points above, as built:** 1: GET_FLUX_STATUS from a bus without the board gets `ACK_OKAY` (it had no flux command). 2: answered with the real state. 3: refused. 4: refused (`CMD_DEFINE_FORMAT` is not built yet, so for now it is answered `ACK_BAD_COMMAND`, which comes before busy).
+- **SET_PARAMS 0x41 from USB** is acknowledged but changes nothing: each bus sets only its own link's rate.
+- **Host test:** `tests/hostlink` in `gw-next` (119 checks): ownership, busy, the 10 s and 10 minute rules, polling, foreign commands, BREAK, USB resets and link resets, zero-length packets kept on USB and never sent on RS232. A mutation check showed it catches the rules being broken.
+- **On the board (Next, FDC image, Gotek slot 0, Carnival):** RS232 GET_INFO at 9600; RS232 refused (28) right after USB use; after 10 s idle RS232 took the board and read track 0, 10 of 10; USB was then refused the read but answered GET_INFO. Reads passed at 1200, 115200, 230400 and 921600 baud, set by `SET_PARAMS` 0x41, and each BREAK brought the link back to 9600.
+- **Found while building:** a command still arriving byte by byte must not count as "in progress", or polling at a slow rate would hold the board (rule 4). The quiet timer counts only a running command or a drive on.
+- **Known limit:** over RS232 the engine reads what is in the ring, so a host that sends its next command before the reply to the last can lose it. Clients wait for each reply (gwl_client does); a later change can stop the engine reading past one command.
+- **Known limit:** a command answered for a bus without the board re-arms the engine's 10 s watchdog, so polling from the other bus delays the drives being turned off after the owner goes quiet.
