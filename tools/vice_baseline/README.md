@@ -50,7 +50,7 @@ From a terminal, in this folder:
 `golden/budget.md` is the budget from the reference run.
 
 `--sprites` runs the tests with all eight sprites on, the C64's slowest case on the
-bus. Every read from the drive then hangs, as the 1541's bits are too short
+bus. Every read from the drive then hangs, a known C64 limitation
 (`docs/VICE_BUS_TRACES.md` §6.3), so the run does not match the reference.
 
 The offline tests need no VICE: **Run Task… → "Test: VICE 1541 baseline tools (no

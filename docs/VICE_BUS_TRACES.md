@@ -119,7 +119,7 @@ traces win.
 | What our board must do | The 1541 | The C64 | Budget |
 |---|---|---|---|
 | **Start each byte (pull CLK) after the C64's ready for data** | 47–95 | takes a gap of 539 as EOI | **within 200 (published)**, or the C64 sees an EOI that was not sent |
-| **Hold each bit (CLK released)** | 71–79 | first read of it up to **51** later | **71 like the 1541** (published: 60 when talking to a C64). Not enough with eight sprites on: §6.3 |
+| **Hold each bit (CLK released)** | 71–79 | first read of it up to **51** later | **71 like the 1541** (published: 60 when talking to a C64). Sprites: §6.3 |
 | **Hold CLK pulled between bits** | 110–219 | first read of it up to 51 later | at least 51; keep 110 |
 | Set DATA before releasing CLK | 21 or more | reads DATA in the same read as CLK | keep 20 |
 | After the C64's EOI answer, start the byte | 37–78 | | published 60 (the 1541 is slower, and works) |
@@ -143,7 +143,10 @@ from the VIC chip stopping the CPU. Two thirds of them fall on the badline rows
 longer than the 20 µs in the published table. These traces had the screen on and
 no sprites. Sprites stop the CPU too: see §6.3.
 
-### 6.3 With all eight sprites on: the 1541 itself fails
+### 6.3 With all eight sprites on: a known C64 limitation
+
+**Decision (owner, 24 Dec 2026): our board keeps the 1541's timing.** Sprites
+during KERNAL disc access are a known C64 problem, which software already avoids.
 
 `baseline.py --sprites` switches on all eight sprites, double height, on the same
 42 raster lines (100–141). This is a deliberate worst case. The run used the true
@@ -169,13 +172,24 @@ has no recovery from this.
 **SAVE works** because the C64 is the talker: when the VIC stops it, it only holds
 its bits longer.
 
+**It is a known problem:**
+- **Commodore dealt with it in the C128.** Its KERNAL's serial routines save the
+  sprite-enable register ($D015), switch all sprites off, wait if any were on, and
+  restore them afterwards ($E573 and $E59F in VICE's C128 ROMs). The C64's KERNAL
+  never writes $D015, so there it is left to the programmer.
+- **Loader authors plan for it.** Cadaver's article on disc loaders
+  (<https://cadaver.github.io/rants/irqload.html>) says sprites must not be displayed
+  during 2-bit transfers, because they steal CPU cycles.
+
+**How often it matters (judgement, not measured):** rarely. Sprites are off at
+power-on, so `LOAD` and `SAVE` from BASIC are safe. A program that hung on a real
+1541 would have been fixed before release. Programs that load with sprites showing
+normally use their own loaders, which this budget does not cover.
+
 **What it means for our board:**
-- With exactly the 1541's timing, our board would hang here too. That is the same
-  as a real 1541, so it is not a compatibility fault.
-- **Our board could do better,** by holding each bit longer. The C64 waits for ever
-  on each edge, so a longer hold is safe with the KERNAL. From the 92-cycle gap plus
-  a full pair of reads, about 110 µs should be enough, at a cost of roughly 10–15%
-  in speed. This is an estimate: R3 can test it.
+- **Keep the 1541's bit timing.** Our board then behaves as a real 1541 does.
+- Holding each bit longer (about 110 µs, an untested estimate) might avoid the hang,
+  but would slow every load by roughly 10–15%, so it is not planned.
 - Receiving needs no change.
 
 **Limits of this result.** It is VICE's emulation, not yet seen on a real C64. It is
@@ -188,11 +202,9 @@ time from the CPU and were not tried.
 
 ## 7. Next
 
-- **Sprites:** how many sprites it takes to break a load, and whether a real C64
-  does the same (§6.3).
 - **R3:** our DOS behind VICE's drive 8. Its traces must fit this budget, and
-  delaying it in steps finds the C64's real limits. Holding each bit for about
-  110 µs should make loads work with all eight sprites on (§6.3).
+  delaying it in steps finds the C64's real limits.
 - **T2:** the 1541's VIA pins, for the stretch phase.
 - **More software through the same probe,** once the owner has some (study §7,
   question 5). Fast loaders that keep the standard protocol come first.
+  Fast loaders are where real software depends on the drive's exact timing.
