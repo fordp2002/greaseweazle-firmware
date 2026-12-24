@@ -103,7 +103,18 @@ SEL      = A7 * /A6 * /A5 * /A4 * /CNPGFC               ; &FC80–&FC8F (A3 goes
 The owner makes a cable from the Master's **RS423** port (the 5-pin DIN) to a **USB serial adapter** on the PC. The hardware tests then use the Master as they use the Gotek: unattended.
 
 - **Levels:** RS423 swings about ±5 V, which RS232 adapters read correctly, and the Master reads RS232's levels too. An RS232 adapter (not a TTL one) is the usual choice.
-- **Leads:** data in, data out, 0 V, and the handshake pair, RTS and CTS. The Master won't send until CTS is asserted, so either wire the adapter's RTS to it or link it on the Master side and run without handshake at a modest rate. ⚠ Check the DIN's pin numbers against the Master Reference Manual before making the cable.
+- **The lead** (the owner makes it; 23 Dec 2026): a DB9 female, for the FTDI adapter's port 1 (`/dev/ttyUSB0`, serial FTANIUTP), to a 5-pin domino DIN plug. A null-modem crossing with the full handshake. The pinout is from the Master's service manual drawing of SK10 (8-Bit Software's *Inside the Master 128*) and agrees with Sprow's BBC-to-PC lead drawing:
+
+  | Master DIN | Signal (the Master's view) | DB9 (PC) |
+  |---|---|---|
+  | A | Data in | 3, TXD |
+  | B | Data out | 2, RXD |
+  | C | 0 V | 5, GND, and the screen |
+  | D | CTS (in: the Master sends while it is on) | 7, RTS |
+  | E | RTS (out: on while the Master can take more) | 8, CTS |
+  | — | — | 4, DTR: **not in the lead**, kept for the reset (§3.6). Pins 1, 6 and 9 not connected |
+
+  Looking into the Master's socket from the rear (which is also the plug seen from its solder side), notch to the left: E top left, A top right, C in the centre, D bottom left, B bottom right. The PC side runs with hardware handshake (`rtscts`), so nothing is lost while the Master is busy with the disc.
 - **On the Master:** `*CONFIGURE BAUD 7` (9600), then `*FX2,1` (input from RS423) and `*FX3,5` (output to RS423 and the screen), so the screen still shows what is happening. To make it start that way after every Break, one line in a `!BOOT` on a disc is not enough, because the disc may be the thing under test: a small command in the second One ROM's test ROM (§8) sets it up at Break, with a key held to skip it.
 - **On the PC:** a pytest fixture beside the Gotek's, finding the adapter by its USB serial number like the Greaseweazles. It sends a line, waits for the `>` prompt, and returns what the Master printed, with a timeout. Files and whole discs are compared by reading the Gotek's slot with the kit once the drive switch (§5.3) has handed the drive to the PC.
 - **Break and ROM changes:** `*UNPLUG`/`*INSERT` are typed like any command. The Break that makes them take effect comes from the reset line (§3.6). So does recovery when the Master hangs, which a typed command can't give.
