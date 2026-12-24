@@ -203,7 +203,7 @@ This is what the port is for: the Greaseweazle protocol for hosts without USB (`
 - **Decided (owner, 24 Dec 2026): the busy rule's details.**
   - **A bus without the board is still answered.** Commands that don't touch what the owner is using (GET_INFO, for one) get their normal reply, so a host can see the board and why it is refused. Only the commands that would be refused get `ACK_DRIVE_BUSY` (28).
   - **The 10 s start when nothing is in progress** that another bus's commands would have to be refused for: a command still running (a flux read, say), a selected drive, a motor still on. A command already running always finishes.
-- ⚠ **Still open:** flow control (none, or XON/XOFF, because the jack has no handshake lines); exactly which commands are refused and which are answered (a list for the spec); and the stock rule: over USB, stock flux stays exactly stock while RS232 and the host bus are never used, but a busy reply to a stock command is new behaviour, as in the Master rig.
+- ⚠ **Still open:** flow control (none, or XON/XOFF, because the jack has no handshake lines); exactly which commands are refused and which are answered (draft: `docs/BUS_SHARING.md`, 24 Dec 2026, for the owner to check); and the stock rule: over USB, stock flux stays exactly stock while RS232 and the host bus are never used, but a busy reply to a stock command is new behaviour, as in the Master rig.
 
 ## 7. Results
 
