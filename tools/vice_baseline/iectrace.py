@@ -241,6 +241,8 @@ STEPS = [
     ("missed", "drive", "**bit the C64 could not accept** (how long the drive held it)", (None, None, None)),
     ("missed_low", "drive", "**CLK pulled between bits that the C64 never read** (how long)", (None, None, None)),
 ]
+# Cycles between the two reads of a pair, without and with a badline.
+PAIR_GAPS = (4, 44, 45, 46, 47)
 STEP_INFO = {name: (who, text, pub) for name, who, text, pub in STEPS}
 
 
@@ -366,8 +368,9 @@ def step_timings(events):
                 out.append(("tv", talker, ev.clk - t_rel))
                 # The C64 reads in pairs, 4 cycles apart, that must agree. Three
                 # reads always hold a pair; two may be the end of one pair and
-                # the start of the next.
-                if talker == "drive" and (reads_n < 2 or (reads_n == 2 and reads_last - reads_first != 4)):
+                # the start of the next. A badline between the two reads of a
+                # pair adds the 40 to 43 cycles for which it stops the CPU.
+                if talker == "drive" and (reads_n < 2 or (reads_n == 2 and reads_last - reads_first not in PAIR_GAPS)):
                     out.append(("missed", talker, ev.clk - t_rel))
                 if t_sample is not None:
                     out.append(("c64_slack", talker, ev.clk - t_sample))

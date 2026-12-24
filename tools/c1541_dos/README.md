@@ -9,10 +9,17 @@ the results and the differences from a 1541 are in `docs/VICE_OUR_DOS.md`.
 | File | What |
 |---|---|
 | `iec.c`, `iec.h` | The serial bus, from the drive's side |
+| `iec.pio` | Its bit timing in PIO, for the board: 22 instructions |
+| `iec_pio.c`, `iec_pio.h` | `iec.c` on those programs; the same code for the board and the simulator |
+| `iec_sim.c`, `iec_sim.h` | The board on the PC: `iec.pio` in the simulator of `../c1541_l1`, and a CPU that is late |
 | `dos.c`, `dos.h` | Channels, directory, files, error channel, commands |
 | `vice_drive.c` | Runs them on the PC on a `.d64`, in place of VICE's drive 8 |
 | `test_dos.c` | A test with a model C64; needs no VICE: `make test` |
 | `test_vice.py` | The same BASIC on VICE's 1541 and on ours, compared |
 
 `vice_drive [-w] [-s us] socket disc.d64` is normally started by
-`tools/vice_baseline` (`--modes own`). `-w` lets it write to the image file.
+`tools/vice_baseline` (`--modes own`). `-w` lets it write to the image file. `-p` puts the bit timing in the simulated PIO, and `-l us`
+makes the CPU up to that much late; both can be given to the baseline and to
+`test_vice.py` in `OUR_DRIVE_ARGS`.
+
+`make` needs `pioasm` (from the Pico SDK tools in `~/.pico-sdk`, or on the path).

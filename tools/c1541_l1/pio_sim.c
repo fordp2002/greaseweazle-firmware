@@ -57,6 +57,7 @@ void pio_sim_init(pio_sim_t *sm, const uint16_t *prog, int wrap_target, int wrap
 	sm->rx.depth = 4;
 	sm->tx.depth = 4;
 	sm->jmp_pin = true;
+	sm->status_irq = -1;
 }
 
 void pio_sim_shift(pio_sim_t *sm, bool in_right, bool autopush, int push_thresh, bool out_right, bool autopull, int pull_thresh)
@@ -91,6 +92,27 @@ static uint32_t reverse32(uint32_t v)
 	return r;
 }
 
+static uint32_t rotate_right(uint32_t v, int n)
+{
+	return n == 0 ? v : (v >> n) | (v << (32 - n));
+}
+
+/* Write count pins from base; what is written is levels or directions. */
+static void write_pins(uint32_t *reg, int base, int count, uint32_t v)
+{
+	for (int i = 0; i < count; i++)
+	{
+		uint32_t bit = 1u << ((base + i) & 31);
+
+		*reg = (v >> i) & 1 ? *reg | bit : *reg & ~bit;
+	}
+}
+
+static bool jmp_pin_level(const pio_sim_t *sm, int index)
+{
+	return sm->block != NULL ? (sm->block->in >> ((sm->jmp_base + index) & 31)) & 1 : sm->jmp_pin;
+}
+
 static uint32_t source(pio_sim_t *sm, int src, bool for_mov)
 {
 	switch (src)
@@ -112,8 +134,12 @@ static uint32_t source(pio_sim_t *sm, int src, bool for_mov)
 		break;
 		case 5:
 		{
-			/* MOV's STATUS; IN has nothing here. All-ones if TX is below
-			 * level 1 (the reset STATUS_SEL), as a stand-in. */
+			/* MOV's STATUS; IN has nothing here. All-ones if the chosen IRQ
+			 * flag is set, or if TX is below level 1 (the reset STATUS_SEL). */
+			if (for_mov && sm->block != NULL && sm->status_irq >= 0)
+			{
+				return (sm->block->irq >> sm->status_irq) & 1 ? 0xffffffffu : 0;
+			}
 			return for_mov ? (sm->tx.count < 1 ? 0xffffffffu : 0) : 0;
 		}
 		break;
@@ -129,7 +155,7 @@ static uint32_t source(pio_sim_t *sm, int src, bool for_mov)
 		break;
 		default:
 		{
-			return 0;   /* PINS: no input pins in these programs */
+			return sm->block != NULL ? rotate_right(sm->block->in, sm->in_base) : 0;
 		}
 		break;
 	}
@@ -186,7 +212,7 @@ static bool execute(pio_sim_t *sm, uint16_t insn, bool *jumped)
 				break;
 				case 6:
 				{
-					take = sm->jmp_pin;
+					take = jmp_pin_level(sm, 0);
 				}
 				break;
 				default:
@@ -199,6 +225,48 @@ static bool execute(pio_sim_t *sm, uint16_t insn, bool *jumped)
 			{
 				sm->pc = b;
 				*jumped = true;
+			}
+		}
+		break;
+		case OP_WAIT:
+		{
+			bool want = (insn >> 7) & 1;
+			bool level;
+
+			if (sm->block == NULL)
+			{
+				break;
+			}
+			switch (a & 3)
+			{
+				case 0:
+				{
+					level = (sm->block->in >> b) & 1;
+				}
+				break;
+				case 1:
+				{
+					level = (sm->block->in >> ((sm->in_base + b) & 31)) & 1;
+				}
+				break;
+				case 2:
+				{
+					level = (sm->block->irq >> (b & 7)) & 1;
+					if (level && want)
+					{
+						sm->block->irq &= (uint8_t)~(1u << (b & 7));
+					}
+				}
+				break;
+				default:
+				{
+					level = jmp_pin_level(sm, b & 3);
+				}
+				break;
+			}
+			if (level != want)
+			{
+				return false;
 			}
 		}
 		break;
@@ -260,6 +328,15 @@ static bool execute(pio_sim_t *sm, uint16_t insn, bool *jumped)
 			}
 			switch (a)
 			{
+				case 0:
+				case 4:
+				{
+					if (sm->block != NULL)
+					{
+						write_pins(a == 4 ? &sm->block->dir : &sm->block->out, sm->out_base, sm->out_count, v);
+					}
+				}
+				break;
 				case 1:
 				{
 					sm->x = v;
@@ -350,6 +427,15 @@ static bool execute(pio_sim_t *sm, uint16_t insn, bool *jumped)
 			}
 			switch (a)
 			{
+				case 0:
+				case 3:
+				{
+					if (sm->block != NULL)
+					{
+						write_pins(a == 3 ? &sm->block->dir : &sm->block->out, sm->out_base, sm->out_count, v);
+					}
+				}
+				break;
 				case 1:
 				{
 					sm->x = v;
@@ -395,15 +481,47 @@ static bool execute(pio_sim_t *sm, uint16_t insn, bool *jumped)
 			{
 				sm->y = b;
 			}
+			else if (sm->block != NULL && (a == 0 || a == 4))
+			{
+				write_pins(a == 4 ? &sm->block->dir : &sm->block->out, sm->set_base, sm->set_count, b);
+			}
+		}
+		break;
+		case OP_IRQ:
+		{
+			uint8_t flag = (uint8_t)(1u << (b & 7));
+
+			if (sm->block != NULL)
+			{
+				if ((insn >> 6) & 1)
+				{
+					sm->block->irq &= (uint8_t)~flag;
+				}
+				else
+				{
+					sm->block->irq |= flag;
+				}
+			}
 		}
 		break;
 		default:
 		{
-			/* WAIT and IRQ are not used by these programs. */
 		}
 		break;
 	}
 	return true;
+}
+
+/* The side-set happens even when the instruction stalls, and wins over a
+ * SET or OUT of the same pin. */
+static void side_set(pio_sim_t *sm, uint16_t insn)
+{
+	if (sm->block != NULL && sm->side_count > 0)
+	{
+		uint32_t v = ((insn >> 8) & 31) >> (5 - sm->side_count);
+
+		write_pins(sm->side_pindirs ? &sm->block->dir : &sm->block->out, sm->side_base, sm->side_count, v);
+	}
 }
 
 void pio_sim_exec(pio_sim_t *sm, uint16_t insn)
@@ -411,12 +529,14 @@ void pio_sim_exec(pio_sim_t *sm, uint16_t insn)
 	bool jumped;
 
 	execute(sm, insn, &jumped);
+	side_set(sm, insn);
 }
 
 bool pio_sim_step(pio_sim_t *sm)
 {
 	uint16_t insn;
 	bool jumped;
+	bool done;
 
 	sm->cycles++;
 	if (sm->delay > 0)
@@ -425,12 +545,14 @@ bool pio_sim_step(pio_sim_t *sm)
 		return true;
 	}
 	insn = sm->prog[sm->pc];
-	if (!execute(sm, insn, &jumped))
+	done = execute(sm, insn, &jumped);
+	side_set(sm, insn);
+	if (!done)
 	{
 		sm->stalls++;
 		return false;
 	}
-	sm->delay = (insn >> 8) & 31;
+	sm->delay = ((insn >> 8) & 31) & ((1 << (5 - sm->side_count)) - 1);
 	if (!jumped)
 	{
 		sm->pc = (sm->pc == sm->wrap) ? sm->wrap_target : sm->pc + 1;

@@ -47,6 +47,7 @@ enum
 	S_TX_RELEASE,
 	S_TX_HOLD,
 	S_TX_LAST,    /* let DATA go after the last bit */
+	S_TX_SENDING, /* the hardware sends the byte */
 	S_TX_ACK,     /* wait for the C64 to accept the byte */
 };
 
@@ -203,6 +204,15 @@ static void command(iec_t *dev, uint8_t byte)
 /* ATN has been released: do what the commands asked, and take our role. */
 static void end_atn(iec_t *dev, uint32_t now)
 {
+	if (dev->phy != 0)
+	{
+		dev->phy->stop(dev->phy_ctx);
+		if (!dev->atna)
+		{
+			/* a short ATN: we never got as far as taking over */
+			dev->phy->let_go(dev->phy_ctx);
+		}
+	}
 	dev->in_atn = 0;
 	dev->atna = 0;
 	if (dev->do_unlisten)
@@ -249,24 +259,45 @@ static void received(iec_t *dev, uint32_t now)
 	}
 }
 
+/* The C64 has accepted the byte we sent. */
+static void accepted(iec_t *dev, uint32_t now)
+{
+	dev->ops->take(dev->ctx, dev->sa);
+	note_busy(dev, now);
+	go(dev, S_TX_NEXT);
+	wait_us(dev, now, T_NEXT);
+}
+
 int iec_step(iec_t *dev, uint32_t now, unsigned lines)
 {
 	int atn = (lines & IEC_ATN) != 0;
 	int clk = (lines & IEC_CLK) != 0;
 	int data = (lines & IEC_DATA) != 0;
 
-	if (!atn && !dev->in_atn)
+	/* The hardware remembers an ATN that has come and gone. */
+	int held = dev->phy != 0 && dev->phy->held(dev->phy_ctx);
+
+	if ((!atn || held) && !dev->in_atn)
 	{
+		if (dev->state == S_TX_SENDING && dev->phy->tx(dev->phy_ctx) == IEC_TX_ACCEPTED)
+		{
+			/* accepted just before ATN, and we had not looked yet */
+			accepted(dev, now);
+		}
 		/* ATN stops whatever we were doing; a byte not accepted is kept. */
 		dev->in_atn = 1;
 		dev->have_sa = 0;
 		dev->open = 0;
 		dev->pull_clk = 0;
+		if (dev->phy != 0)
+		{
+			dev->phy->stop(dev->phy_ctx);
+		}
 		go(dev, S_ATN);
 		wait_us(dev, now, T_ATN);
 		return 1;
 	}
-	if (atn && dev->in_atn)
+	if (dev->in_atn && (atn || (held && dev->atna)))
 	{
 		end_atn(dev, now);
 		return 1;
@@ -285,6 +316,10 @@ int iec_step(iec_t *dev, uint32_t now, unsigned lines)
 			{
 				dev->pull_data = 1;
 				dev->atna = 1;
+				if (dev->phy != 0)
+				{
+					dev->phy->let_go(dev->phy_ctx);
+				}
 				go(dev, S_RX_READY);
 				return 1;
 			}
@@ -304,6 +339,10 @@ int iec_step(iec_t *dev, uint32_t now, unsigned lines)
 		{
 			if (due(dev, now))
 			{
+				if (dev->phy != 0)
+				{
+					dev->phy->rx_start(dev->phy_ctx);
+				}
 				dev->pull_data = 0;
 				dev->last = 0;
 				go(dev, S_RX_START);
@@ -317,7 +356,23 @@ int iec_step(iec_t *dev, uint32_t now, unsigned lines)
 		break;
 		case S_RX_START:
 		{
-			if (!clk)
+			if (dev->phy != 0)
+			{
+				int got = dev->phy->rx(dev->phy_ctx, &dev->shift);
+
+				if (got == IEC_RX_BYTE)
+				{
+					/* taken in the middle of the last bit */
+					dev->bits = 8;
+					go(dev, S_RX_HIGH);
+					return 1;
+				}
+				if (got == IEC_RX_BEGUN)
+				{
+					dev->timed = 0;
+				}
+			}
+			else if (!clk)
 			{
 				dev->bits = 0;
 				go(dev, S_RX_LOW);
@@ -418,6 +473,12 @@ int iec_step(iec_t *dev, uint32_t now, unsigned lines)
 					return 1;
 				}
 				dev->last = (got & IEC_LAST) != 0;
+				if (dev->phy != 0)
+				{
+					dev->phy->tx_start(dev->phy_ctx, dev->shift, dev->last);
+					go(dev, S_TX_SENDING);
+					return 1;
+				}
 				dev->pull_clk = 0;
 				go(dev, S_TX_READY);
 				return 1;
@@ -518,14 +579,34 @@ int iec_step(iec_t *dev, uint32_t now, unsigned lines)
 			}
 		}
 		break;
+		case S_TX_SENDING:
+		{
+			/* The hardware leaves CLK pulled and DATA not, as we have them. */
+			int got = dev->phy->tx(dev->phy_ctx);
+
+			if (got == IEC_TX_ACCEPTED)
+			{
+				accepted(dev, now);
+				return 1;
+			}
+			if (got == IEC_TX_SENT && !dev->timed)
+			{
+				wait_us(dev, now, T_ACK_MAX);
+			}
+			if (due(dev, now))
+			{
+				dev->phy->stop(dev->phy_ctx);
+				dev->talking = 0;
+				go_idle(dev);
+				return 1;
+			}
+		}
+		break;
 		case S_TX_ACK:
 		{
 			if (!data)
 			{
-				dev->ops->take(dev->ctx, dev->sa);
-				note_busy(dev, now);
-				go(dev, S_TX_NEXT);
-				wait_us(dev, now, T_NEXT);
+				accepted(dev, now);
 				return 1;
 			}
 			if (due(dev, now))

@@ -158,7 +158,8 @@ during KERNAL disc access are a known C64 problem, which software already avoids
 | Everything that reads from the drive: status, directory, all 26 loads, and loading VICE's three tests | **all 33 hung**, within the first 55 bytes or so |
 
 **Why.** While the drive sends, the C64 reads the port in pairs, 4 cycles apart,
-and accepts a line state only when both reads agree. A bit gets through only if
+and accepts a line state only when both reads agree. (A badline between the two
+puts them 44–47 cycles apart; the checker has allowed for that since the PIO runs.) A bit gets through only if
 such a pair falls inside the time the drive holds it.
 - In the reference run, every one of the 1.6 million bits got at least three reads.
 - With the sprites on, a badline and the sprites together kept the C64 from reading

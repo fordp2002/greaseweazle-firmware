@@ -45,8 +45,36 @@ struct iec_ops
 	uint32_t (*busy)(void *ctx);
 };
 
+/* iec_phy_t.rx() results */
+#define IEC_RX_NOTHING 0
+#define IEC_RX_BEGUN   1  /* the first bit is on its way: no EOI */
+#define IEC_RX_BYTE    2
+
+/* iec_phy_t.tx() results */
+#define IEC_TX_SENDING  0
+#define IEC_TX_SENT     1  /* all eight bits are out */
+#define IEC_TX_ACCEPTED 2  /* and the C64 has said it has them */
+
+typedef struct iec_phy iec_phy_t;
+
+/* The steps hardware can do for iec_step() (iec_pio.c). Without it,
+ * iec_step() does them itself, and must then be called on time. */
+struct iec_phy
+{
+	/* ATN has fallen, and the hardware answers it until let_go(). */
+	int (*held)(void *ctx);
+	void (*let_go)(void *ctx);
+	void (*stop)(void *ctx);              /* give up on any byte */
+	void (*rx_start)(void *ctx);          /* before we say we are ready */
+	int (*rx)(void *ctx, uint8_t *byte);
+	void (*tx_start)(void *ctx, uint8_t byte, int last);
+	int (*tx)(void *ctx);                 /* CLK is pulled at the end */
+};
+
 struct iec
 {
+	const iec_phy_t *phy; /* NULL: none */
+	void *phy_ctx;
 	const iec_ops_t *ops;
 	void *ctx;
 	unsigned device;      /* 8 */

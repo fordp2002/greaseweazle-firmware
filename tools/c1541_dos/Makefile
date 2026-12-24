@@ -5,18 +5,27 @@
 CFLAGS ?= -O2 -g
 CFLAGS += -std=gnu11 -Wall -Wextra -Werror
 
+PIOASM ?= $(firstword $(wildcard $(HOME)/.pico-sdk/tools/*/pioasm/pioasm) pioasm)
+
+L1 = ../c1541_l1
+SOURCES = dos.c iec.c iec_pio.c iec_sim.c $(L1)/pio_sim.c
+HEADERS = dos.h iec.h iec_pio.h iec_sim.h iec.pio.h $(L1)/pio_sim.h
+
 all: vice_drive
 
-vice_drive: vice_drive.c dos.c iec.c dos.h iec.h
-	$(CC) $(CFLAGS) -o $@ vice_drive.c dos.c iec.c
+iec.pio.h: iec.pio
+	$(PIOASM) -o c-sdk $< $@
 
-test_dos: test_dos.c dos.c iec.c dos.h iec.h
-	$(CC) $(CFLAGS) -fsanitize=address,undefined -o $@ test_dos.c dos.c iec.c
+vice_drive: vice_drive.c $(SOURCES) $(HEADERS)
+	$(CC) $(CFLAGS) -o $@ vice_drive.c $(SOURCES)
+
+test_dos: test_dos.c $(SOURCES) $(HEADERS)
+	$(CC) $(CFLAGS) -fsanitize=address,undefined -o $@ test_dos.c $(SOURCES)
 
 test: test_dos
-	./test_dos
+	@seq 0 8 | xargs -P 9 -n 1 ./test_dos
 
 clean:
-	rm -f vice_drive test_dos
+	rm -f vice_drive test_dos iec.pio.h
 
 .PHONY: all test clean

@@ -350,6 +350,8 @@ Read from Commodore's 1540/1541 service manual (the 1998 HTML transcription on z
 
 ### 14.2 Resources: three PIO blocks, three jobs (owner, 19 December 2026)
 
+> **24 December 2026:** the serial-bus programs (`tools/c1541_dos/iec.pio`) assume the board's mode 5: ATN, CLK and DATA as plain levels, not register accesses. They sit beside `l1_shift` in PIO1, and `l1_sep` keeps PIO2, so PIO0's flux programs can stay loaded. See `VICE_OUR_DOS.md` §6. The bus responder below is the alternative, if the core can only send register accesses.
+
 PIO also answers the bus, and in production flux and GCR are never needed at the same time (flux is useful in development and testing).
 
 | Block | Production (Commodore personality) | Development and testing |

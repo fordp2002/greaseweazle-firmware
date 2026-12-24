@@ -12,9 +12,11 @@ Two drive modes (docs/VICE_OPTIONS_STUDY.md, R4):
 """
 
 import os
+import random
 import shutil
 import socket
 import struct
+import shlex
 import subprocess
 import tempfile
 import time
@@ -86,9 +88,17 @@ def tool(name):
 
 
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A free TCP port. Picked at random, below the ports the system hands
+    out: runs started side by side were given the same one, and one then
+    talked to the other's VICE."""
+    while True:
+        port = random.randrange(10000, 32000)
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                pass
 
 
 def screen_code_to_text(code):
@@ -211,10 +221,12 @@ class ViceSession:
     # --- life cycle ----------------------------------------------------
 
     def _start_our_drive(self, image, readonly):
-        """Start our DOS on the image; returns the socket VICE connects to."""
+        """Start our DOS on the image; returns the socket VICE connects to.
+
+        OUR_DRIVE_ARGS adds options to vice_drive, such as "-p" (PIO)."""
         self.drive_dir = tempfile.mkdtemp(prefix="gwdos-")
         path = os.path.join(self.drive_dir, "bus")
-        args = [OUR_DRIVE] + ([] if readonly else ["-w"]) + list(self.drive_args) + [path, image]
+        args = [OUR_DRIVE] + ([] if readonly else ["-w"]) + list(self.drive_args) + shlex.split(os.environ.get("OUR_DRIVE_ARGS", "")) + [path, image]
         self.drive_proc = subprocess.Popen(args)
         for _ in range(500):
             if os.path.exists(path):

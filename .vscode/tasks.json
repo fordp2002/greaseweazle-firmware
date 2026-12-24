@@ -205,6 +205,13 @@
             "problemMatcher": []
         },
         {
+            "label": "Our 1541 DOS: the whole baseline, bit timing in simulated PIO",
+            "type": "shell",
+            "command": "make -C ../c1541_dos && OUR_DRIVE_ARGS=\"-p -l 400\" VICE_HOME=~/fordp2002/vice/install-trace python3 baseline.py ~/fordp2002/gotek-tests/images/c64/galway-test.d64 ~/fordp2002/gotek-tests/images/scratch/c1541-blank.d64 --save --vice-tests --modes own --out out-pio && python3 check_golden.py --own out-pio/results.json",
+            "options": { "cwd": "${workspaceFolder}/tools/vice_baseline" },
+            "problemMatcher": []
+        },
+        {
             "label": "FDC monitor: capture (Debug Probe UART)",
             "type": "shell",
             "command": "python3 ${workspaceFolder}/hardware/next-fdc/fdc_engine/tools/capture.py ${input:monPort} --format ${input:monFormat} --compare ${input:monImage} --out ${workspaceFolder}/build-rp2350/fdcmon-got.img",

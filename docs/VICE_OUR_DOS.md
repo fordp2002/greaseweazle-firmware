@@ -14,7 +14,7 @@ in every test we have. The same C code is meant for the board next.
 
 | Part | What it does | On the board |
 |---|---|---|
-| `tools/c1541_dos/iec.c` | The drive's side of the serial bus: three lines and a clock in, two lines out | The bit timing moves to PIO |
+| `tools/c1541_dos/iec.c` | The drive's side of the serial bus: three lines and a clock in, two lines out | The bit timing is in PIO (§6) |
 | `tools/c1541_dos/dos.c` | Channels, directory, files, block map, error channel, commands | Unchanged |
 | `tools/c1541_dos/vice_drive.c` | The PC program: a `.d64` and the socket | Not used |
 
@@ -22,9 +22,9 @@ in every test we have. The same C code is meant for the board next.
   changes a line. We answer with our lines and the cycle at which we next want to
   act. VICE waits for each answer, so both run in emulated time.
 - **ATN** is answered in the same cycle, through a model of the 1541's gate and its
-  acknowledge bit. On the board this must be hardware.
-- **Size:** `dos.c` and `iec.c` are 7.8 KB of Thumb-2 (`-Os`, Cortex-M33), and the DOS
-  needs about 4.4 KB of RAM. They have been compiled for the board, not run on it.
+  acknowledge bit. On the board this is hardware (§6).
+- **Size:** 8.3 KB of Thumb-2 with the PIO layer (`-Os`, Cortex-M33), and about 4.4 KB
+  of RAM. Compiled for the board, not run on it.
 - **Licence:** written from published descriptions and checked against a 1541's
   *answers*. It holds no Commodore code and no VICE code. The VICE change stays in
   the private build (`VICE_IECDOS=<socket>`); without the variable, the full
@@ -92,10 +92,80 @@ look for it.
 
 In VS Code: Terminal → Run Task…, the tasks that begin "Our 1541 DOS".
 
-## 6. Next
+## 6. The bus's bit timing in PIO
 
-1. **The disc's real speed:** `vice_drive -s` adds a fixed time to each sector. A proper
-   model needs rotation, head steps and a track buffer, as the board will have.
-2. **The C64's EOI limit:** start each byte later and later (published limit 200 µs).
-3. **The board** (§13.4 step 4): `iec.c`'s bit timing in PIO, and live sectors from the
-   GCR decoder.
+**Status:** proved in our PIO simulator, against the C64 KERNAL in VICE. It has **not
+been run on a board**.
+
+### 6.1 What PIO does, and what the CPU does
+
+`iec.pio` holds three small programs. They do only the steps that cannot wait:
+
+| Program | Instructions | What it does |
+|---|---|---|
+| `iec_atn` | 6 | The 1541's gate: when ATN falls, pulls DATA and lets CLK go, and keeps doing so until the CPU has taken over |
+| `iec_rx` | 4 | Takes the eight bits of a byte from the C64 |
+| `iec_tx` | 12 | Sends a byte: ready, wait for the C64, the EOI wait, eight bits with the 1541's timing, then waits for the C64 to accept it |
+
+Everything else stays in `iec.c`: commands under ATN, saying we are ready, seeing an
+EOI, accepting a byte, and the turnaround. `iec_pio.c` joins the two. Without PIO,
+`iec.c` still does it all itself, as in R3.
+
+- **Where it goes:** 22 instructions and three state machines. All three drive DATA,
+  so they must share a PIO block. They fit exactly beside `l1_shift` (10
+  instructions) in PIO1. `l1_sep` keeps PIO2, and **PIO0 stays free for
+  Greaseweazle's own flux programs, unchanged.** PIO1 is then full.
+- **Pins:** mode 5 of the Greaseweazle Next (`hardware/greaseweazle-next/STUDY.md`):
+  ATN, CLK and DATA from the computer on GPIO8–10, held as plain levels; our CLK and
+  DATA on GPIO16 and 17, open drain. This differs from `VICE_1541_STUDY.md` §14.2,
+  where PIO2 answers the C64 core's register reads. Levels are simpler, and also suit
+  a lead to a real C64.
+- **RP2350 only:** it uses two PIO features the RP2040 lacks.
+- **Size:** 8.3 KB of Thumb-2 for `dos.c`, `iec.c` and `iec_pio.c` together.
+
+### 6.2 How late the CPU may be
+
+**Up to 400 µs, every time it looks.** 450 µs starts to fail. The limit is the
+published 1 ms for accepting a byte, which takes the CPU two looks. Disc work doesn't
+count: the C64 waits for that as long as it takes.
+
+### 6.3 What the simulation showed
+
+- **The C64 can pull ATN 60 µs after accepting a byte.** A late CPU then took the byte
+  for unsent, and sent it again at the next `TALK`. So `iec_tx` now sees the
+  acceptance itself.
+- **A limit on a shared bus** (a lead to a real C64, not mode 5): if the C64 abandons a
+  byte halfway and our CPU is late, our own answer to ATN looks like an acceptance,
+  and that byte is lost. The KERNAL never abandons a byte halfway.
+
+### 6.4 Results
+
+| Check (24 December 2026) | Prompt CPU | CPU up to 400 µs late |
+|---|---|---|
+| Baseline: status, directory, 26 loads, SAVEs, VICE's `format`, `sa-check`, `bustakeover` | The same as the 1541 | The same |
+| `test_vice.py`: 27 harder cases | Not run | All the same |
+| Bus timing (`iectrace.py --budget`) | Every step inside the budget, no bit lost | The same for all bit timing. Answers that may wait come later: up to 849 µs to accept a byte (limit 1000) |
+| `make test`: the C64 model, both kinds of bus | Pass | Pass |
+
+- **Bits to the C64:** CLK pulled 122 µs and released 73 µs, each byte started 86–91 µs
+  after the C64 is ready. The 1541: 110–219, 71–79 and 47–95.
+- **Bits from the C64** are sampled 2–4 µs after CLK rises; the C64 holds them for 26.
+- **A late CPU costs speed, not correctness:** about 0.3 ms more between bytes.
+- **Planted faults:** 20 of 21 are caught. The other, not reading the lines again after
+  disc work, turned out to do no harm.
+- **`iec.c` alone** (no PIO) still matches the whole baseline.
+
+`vice_drive -p` uses the simulated PIO, and `-l us` makes the CPU late. For the
+baseline and `test_vice.py`, set `OUR_DRIVE_ARGS="-p -l 400"`.
+
+**What only a board can show:** the pin settings, the open-drain outputs, how late the
+CPU really is with the disc side running, and the bus's real edges.
+
+## 7. Next
+
+1. **On the board** (in `gw-next`): the few functions of `iec_pio.h` on the Pico SDK, and
+   a second board or Pico playing the C64's side.
+2. **Live sectors** from the GCR decoder in place of the `.d64`.
+3. **The disc's real speed** in VICE: `vice_drive -s` adds a fixed time to each sector.
+   A proper model needs rotation, head steps and a track buffer, as the board will have.
+4. **The C64's EOI limit:** start each byte later and later (published limit 200 µs).
