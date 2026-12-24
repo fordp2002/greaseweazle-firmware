@@ -159,7 +159,7 @@ class ViceSession:
 
     POLL_WALL = 0.05
 
-    def __init__(self, image, mode, extra=(), log_path=None, readonly=True):
+    def __init__(self, image, mode, extra=(), log_path=None, readonly=True, trace_path=None):
         if mode not in MODES:
             raise ValueError("mode must be one of %s" % ", ".join(MODES))
         self.mode = mode
@@ -176,6 +176,11 @@ class ViceSession:
         args += ["-8", image]
         args += list(extra)
         env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+        # the private trace build writes the serial bus (T4) here; a stock
+        # VICE ignores the variable
+        env.pop("VICE_IECTRACE", None)
+        if trace_path:
+            env["VICE_IECTRACE"] = trace_path
         self.log = open(log_path, "wb") if log_path else subprocess.DEVNULL
         self.proc = subprocess.Popen(args, env=env, stdout=self.log, stderr=subprocess.STDOUT)
         try:

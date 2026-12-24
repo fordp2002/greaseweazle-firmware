@@ -41,6 +41,11 @@ From a terminal, in this folder:
 - Output goes to `out/` (git-ignored): `report.md`, `results.json`, screenshots and
   VICE's logs.
 
+**Serial-bus traces** need the private trace build (`docs/VICE_BUS_TRACES.md`):
+
+    VICE_HOME=~/fordp2002/vice/install-trace python3 baseline.py DISC.d64 --traces
+    python3 iectrace.py out/traces/<test>-true.iec.gz [--bytes]
+
 The offline tests need no VICE: **Run Task… → "Test: VICE 1541 baseline tools (no
 VICE needed)"**, or `python -m pytest tests`.
 
@@ -53,6 +58,7 @@ VICE needed)"**, or `python -m pytest tests`.
 | `bmon.py` | Client for VICE's binary monitor (API 2), from the protocol in VICE's manual |
 | `d64.py` | Reads D64 images: directory (names as raw PETSCII) and files |
 | `check_golden.py` | Compares a run with `golden/results.json` |
+| `iectrace.py` | Reads and decodes a serial-bus trace (T4) from the private build: commands, data, EOI, timing |
 | `golden/` | The reference run of 24 December 2026, with VICE's three tests: `results.json`, `report.md`, and `blank-after-save.d64`, the blank disc after the real DOS saved the test program |
 | `tests/` | Offline tests |
 

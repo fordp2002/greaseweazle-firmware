@@ -112,15 +112,20 @@ def status_line(screen, tag):
 
 
 class Runner:
-    def __init__(self, out, modes):
+    def __init__(self, out, modes, traces=False):
         self.out = out
         self.modes = modes
+        self.traces = traces
         os.makedirs(out, exist_ok=True)
 
     def session(self, image, mode, tag, readonly=True):
         log = os.path.join(self.out, "logs", "%s-%s.log" % (tag, mode))
         os.makedirs(os.path.dirname(log), exist_ok=True)
-        s = vice.ViceSession(image, mode, log_path=log, readonly=readonly)
+        trace = None
+        if self.traces and mode == "true":
+            trace = os.path.join(self.out, "traces", "%s-%s.iec" % (tag, mode))
+            os.makedirs(os.path.dirname(trace), exist_ok=True)
+        s = vice.ViceSession(image, mode, log_path=log, readonly=readonly, trace_path=trace)
         try:
             s.boot()
         except Exception:
@@ -564,6 +569,19 @@ def write_report(path, results, started, vice_tests=None):
         f.write("\n".join(L) + "\n")
 
 
+def compress_traces(folder):
+    """gzip each trace (they shrink to about a quarter); iectrace.py reads .gz."""
+    import gzip
+    if not os.path.isdir(folder):
+        return
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".iec"):
+            path = os.path.join(folder, name)
+            with open(path, "rb") as src, gzip.open(path + ".gz", "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            os.remove(path)
+
+
 def strip_private(obj):
     if isinstance(obj, dict):
         return {k: strip_private(v) for k, v in obj.items() if not k.startswith("_")}
@@ -583,12 +601,14 @@ def main(argv=None):
     ap.add_argument("--only", action="append", help="load only this file (repeatable)")
     ap.add_argument("--vice-tests", action="store_true", help="also VICE's DOS-level testprogs (format, sa-check, bustakeover)")
     ap.add_argument("--testprogs", default=DEFAULT_TESTPROGS, help="where VICE's testprogs are (default %(default)s)")
+    ap.add_argument("--traces", action="store_true",
+                    help="write a serial-bus trace (T4) of each true-drive test to OUT/traces (needs the private trace build: VICE_HOME=~/fordp2002/vice/install-trace)")
     args = ap.parse_args(argv)
     if not args.images and not args.vice_tests:
         ap.error("give disc images, --vice-tests, or both")
 
     started = datetime.datetime.now().strftime("%d %B %Y, %H:%M")
-    runner = Runner(args.out, [m.strip() for m in args.modes.split(",")])
+    runner = Runner(args.out, [m.strip() for m in args.modes.split(",")], traces=args.traces)
     results = []
     for image in args.images:
         tag = re.sub(r"[^A-Za-z0-9]+", "-", os.path.splitext(os.path.basename(image))[0]).strip("-").lower()
@@ -602,6 +622,8 @@ def main(argv=None):
     with open(os.path.join(args.out, "results.json"), "w") as f:
         json.dump(strip_private({"discs": results, "vice_tests": vice_tests}), f, indent=1)
     write_report(os.path.join(args.out, "report.md"), results, started, vice_tests)
+    if args.traces:
+        compress_traces(os.path.join(args.out, "traces"))
     print("Report: %s" % os.path.join(args.out, "report.md"))
     return 0
 

@@ -261,3 +261,96 @@ def test_vice_tests_list():
     assert names == ["format", "sa-check", "bustakeover"]
     for name, folder, disc, prg, timeout in baseline.VICE_TESTS:
         assert disc.endswith(".d64") and prg == prg.upper() and timeout > 0
+
+
+# --- serial-bus traces (T4) ------------------------------------------------------
+
+import iectrace  # noqa: E402
+
+
+class Bus:
+    """Writes a trace of an ideal serial bus, by the published protocol."""
+
+    def __init__(self):
+        self.t = 1000
+        self.c64 = {"A": True, "C": True, "D": True}
+        self.drv = {"C": True, "D": True}
+        self.lines = ["# synthetic"]
+
+    def _emit(self, kind):
+        bus = {k: self.c64[k] and self.drv.get(k, True) for k in "CD"}
+        word = lambda a, c, d: (("A" if a else "a") if a is not None else "-") + ("C" if c else "c") + ("D" if d else "d")
+        rec = "%s %d %s %s %s" % (kind, self.t, word(self.c64["A"], self.c64["C"], self.c64["D"]),
+                                  word(None, self.drv["C"], self.drv["D"]), word(self.c64["A"], bus["C"], bus["D"]))
+        self.lines.append(rec + (" %d" % self.t if kind == "D" else ""))
+        self.t += 20
+
+    def set(self, who, line, level):
+        (self.c64 if who == "c64" else self.drv)[line] = level
+        self._emit("W" if who == "c64" else "D")
+
+    def byte(self, talker, value, eoi=False):
+        listener = "drive" if talker == "c64" else "c64"
+        self.set(listener, "D", False)          # listener holds DATA
+        self.set(talker, "C", True)             # ready to send
+        self.set(listener, "D", True)           # ready for data
+        if eoi:
+            self.set(listener, "D", False)      # EOI acknowledgement
+            self.set(listener, "D", True)
+        self.set(talker, "C", False)
+        for i in range(8):
+            self.set(talker, "D", bool(value >> i & 1))
+            self.set(talker, "C", True)
+            self.set(talker, "C", False)
+        self.set(talker, "D", True)
+        self.set(listener, "D", False)          # byte accepted
+
+
+def test_decode_synthetic_bus(tmp_path=None):
+    import tempfile
+    bus = Bus()
+    bus.set("c64", "C", False)
+    bus.set("c64", "A", False)                  # ATN
+    bus.byte("c64", 0x28)                       # LISTEN 8
+    bus.byte("c64", 0xF0)                       # OPEN 0
+    bus.set("c64", "A", True)
+    bus.byte("c64", 0x24, eoi=True)             # "$"
+    bus.set("c64", "A", False)
+    bus.byte("c64", 0x3F)                       # UNLISTEN
+    bus.set("c64", "A", True)
+    # turnaround, as after TALK: the C64 holds DATA and lets CLK go; the
+    # drive takes CLK and lets DATA go
+    bus.set("c64", "D", False)
+    bus.set("c64", "C", True)
+    bus.set("drive", "C", False)
+    bus.set("drive", "D", True)
+    bus.set("c64", "D", True)
+    for i, v in enumerate(b"\x01\x08HELLO"):
+        bus.byte("drive", v, eoi=(i == 6))
+    with tempfile.NamedTemporaryFile("w", suffix=".iec", delete=False) as f:
+        f.write("\n".join(bus.lines) + "\n")
+        path = f.name
+    try:
+        byts = iectrace.decode(iectrace.read_trace(path))
+    finally:
+        os.remove(path)
+    cmds = [iectrace.command_name(b.value) for b in byts if b.atn]
+    assert cmds == ["LISTEN 8", "OPEN 0", "UNLISTEN"]
+    groups = [g for k, g in iectrace.transactions(byts) if k == "data"]
+    assert [bytes(b.value for b in g) for g in groups] == [b"$", b"\x01\x08HELLO"]
+    assert groups[0][0].eoi and groups[0][0].talker == "c64"
+    assert groups[1][-1].eoi and not groups[1][0].eoi and groups[1][0].talker == "drive"
+
+
+def test_command_names():
+    assert iectrace.command_name(0x28) == "LISTEN 8"
+    assert iectrace.command_name(0x48) == "TALK 8"
+    assert iectrace.command_name(0x60) == "SECOND 0"
+    assert iectrace.command_name(0xE2) == "CLOSE 2"
+    assert iectrace.command_name(0xF1) == "OPEN 1"
+    assert iectrace.command_name(0x3F) == "UNLISTEN"
+    assert iectrace.command_name(0x5F) == "UNTALK"
+
+
+def test_lines_state():
+    assert iectrace.lines_state("AcD") == (True, False, True)
