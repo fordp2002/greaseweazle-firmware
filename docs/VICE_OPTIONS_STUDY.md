@@ -125,8 +125,8 @@ When the 6502 and VIAs come to the board for fast loaders, T2 (the VIA pins) and
 
 ## 5. Suggested order (real hardware first)
 
-1. **Set up VICE on this machine** with the owner's ROMs (kept outside every repo) and the binary monitor; a first scripted run on one disc image.
-2. **R4's baseline** (VICE's 1541 against its virtual drive, on the owner's software) and **R1's traces** of the KERNAL's `LOAD` and directory. This sets what the first stage must do.
+1. **Set up VICE on this machine** with the owner's ROMs (kept outside every repo) and the binary monitor; a first scripted run on one disc image. **Done (24 Dec 2026):** VICE 3.10 in `~/fordp2002/vice`, with VICE's own ROMs for now.
+2. **R4's baseline** (VICE's 1541 against its virtual drive, on the owner's software) and **R1's traces** of the KERNAL's `LOAD` and directory. This sets what the first stage must do. **R4's baseline started (24 Dec 2026):** `tools/vice_baseline/`, results in `VICE_BASELINE.md`, on the two discs we have; R1 not started.
 3. **Our DOS on the PC with R3,** until R4's third column matches its second.
 4. **Our DOS on the board** with its IEC code in PIO.
 5. **The DIN-6 adapter and a real C64: the first-class milestone.** Electrical check first (§1). Then the directory, `LOAD`, `SAVE` and the error channel, from a real disc in the repaired TEAC FD-55FR, judged by R6's test disc on the real C64. VICE's traces and a logic analyser on the bus help find faults. R5 (the replayer) is built only if the real C64 can't show what is wrong.
