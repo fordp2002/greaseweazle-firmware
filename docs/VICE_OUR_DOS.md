@@ -174,8 +174,8 @@ anything drives the edge pins. The board goes back to its own firmware by itself
 |---|---|
 | All bus tests: CPU prompt, and 300 and 400 µs late (always, and at random) | Pass |
 | ATN pulled to DATA pulled | 0.15–0.22 µs |
-| Bit to the C64: CLK pulled | 120.8–121.0 µs (261,120 bits) |
-| Bit to the C64: CLK released | 71.0–71.2 µs. 72 less the rise time of the pads' weak pull-ups |
+| Bit to the C64: CLK pulled | 119.9–121.0 µs over two runs of 261,120 bits |
+| Bit to the C64: CLK released | 71.0–72.1 µs over the same runs. The design is 120 and 72. The first run was about 1 µs off both ways, as a slow rise on the pads' weak pull-ups would give; the second was not, and why is not known |
 | `l1_shift` loaded in the same PIO block | Fits |
 
 **Two faults that only the board showed,** both fixed:
@@ -187,12 +187,56 @@ anything drives the edge pins. The board goes back to its own firmware by itself
   `iec_atn` now writes the lines in every clock, by side-set, from the highest-numbered
   state machine, which wins when two write at once.
 
-**Still to be shown:** a real C64's edges and cable or a C64 core, and how late the CPU
-is with the disc side running.
+**Still to be shown:** a real C64's edges and cable, or a C64 core.
 
-## 7. Next
+## 7. Live sectors: a 1541 track straight from the drive
 
-1. **Live sectors** from the GCR decoder in place of the disc in RAM, reading the Gotek.
+The disc in RAM is replaced by a real one. The path, all on the board:
+
+    RDATA -> l1_sep (PIO2) -> DMA -> l1_shift (PIO1) -> DMA -> ring -> gcr.c -> dos.c -> serial bus
+
+- **`gcr.c`** (portable C) turns the bytes and SYNCs into sectors, checks both checksums,
+  and gives the 1541's error numbers 20–23 and 27. It keeps every good sector of the
+  track, so later reads of the same track cost nothing.
+- **`c1541_drive.c`** (`gw-next`) does the motor, the head and the DMA. The ring holds a
+  whole revolution, so the disc is still being read while the CPU serves the bus. The
+  motor stops after 5 s without a read. Sectors are forgotten if the disc goes away.
+- **Read only.** A write gets error 26, write protect on.
+
+### 7.1 The test
+
+`greaseweazle-rp2350-next-c1541live` reads all 35 tracks, then plays the C64 on the other
+core: directory, files, then the directory again after the motor has stopped. The PC
+compares every track and file with the `.d64`. About a minute.
+
+    scripts/rp2350/iec_boardtest.py GW00002350... --live disc.d64     (in gw-next)
+
+The drive must be on select 1 (pin 12) with that disc in it. As in §6.5, the edge
+connector must be empty, and the test runs from RAM and writes no flash.
+
+### 7.2 Results (24 December 2026)
+
+The Gotek, slot 400 (`galway-test`, HFE v3), one run:
+
+| | Result |
+|---|---|
+| All 35 tracks (683 sectors) | The same as the `.d64` |
+| Time for a track, head step included | 227–235 ms: about one revolution |
+| Directory; again after the motor stopped | Read both times, the same |
+| Files over the serial bus | 2 of 26 loaded in the time given, both the same as the `.d64` |
+| LOAD speed | 522 bytes/s. Our C64 model wastes less time than the KERNAL, so this is not a comparison with the 1541's 305–378 |
+| Most words waiting in the ring | 12 of 8192 |
+| Longest the disc side keeps the CPU from the bus | 4 µs, against the 400 µs allowed. (While the DOS waits for a sector it is much longer; the PIO answers ATN, as in §6.5) |
+
+**A fault found on the way:** an endless DMA transfer still needs a count that is not 0.
+With 0 nothing moved, and every sector gave error 21, no SYNC.
+
+**Not tested yet:** real discs, a damaged disc on the board (`test_gcr.c` covers the
+errors on the PC), and a disc taken out during a read.
+
+## 8. Next
+
+1. **Writing** to the disc: GCR out, in the right place behind a sector's header.
 2. **The C64 core:** ask its developer whether it can put ATN, CLK and DATA out as plain
    levels (mode 5).
 3. **The disc's real speed** in VICE: `vice_drive -s` adds a fixed time to each sector.

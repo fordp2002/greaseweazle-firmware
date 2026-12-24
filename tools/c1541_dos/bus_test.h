@@ -32,11 +32,23 @@ extern int failures;
 extern volatile int atn_in_disc; /* pull ATN in the middle of the next disc read */
 extern unsigned c64;             /* the lines the C64 lets go */
 extern int protect;
+/* How long the C64 waits, in microseconds, where a real one waits for ever:
+ * a real disc needs more than one in RAM. */
+extern uint32_t bus_patience;
 extern uint8_t disc_data[DOS_TRACKS + 1][21][256];
 extern const dos_disc_t test_disc;
 
 void check(int ok, const char *what, int line);
 void bus_tests(const bus_run_t *how);
+
+/* Switch the drive on with this disc; port_end() switches it off. */
+void bus_begin(const bus_run_t *how, const dos_disc_t *disc);
+/* As LOAD does it: returns the length, and keeps the first max bytes. */
+unsigned bus_load(const char *name, uint32_t *crc, uint8_t *keep, unsigned max);
+/* Start with 0xffffffff; the CRC is the result inverted. */
+uint32_t bus_crc32(uint32_t crc, const uint8_t *data, unsigned length);
+/* The error channel's text */
+unsigned bus_status(char *text, unsigned max);
 
 /* dos and bus are ready: start the drive, and stop it. */
 void port_begin(const bus_run_t *how);
