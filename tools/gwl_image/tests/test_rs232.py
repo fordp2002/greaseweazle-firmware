@@ -205,3 +205,71 @@ def test_window_reports_a_silent_rs232_port(monkeypatch):
     monkeypatch.setattr(gl, "_open_port", fake_open)
     entry = app.Session(rs232="/dev/ttyUSB0").devices()["devices"][0]
     assert not entry["logical"] and "not answering" in entry["firmware"]
+
+
+class PortInfo:
+    def __init__(self, device, vid=None, pid=None, description="n/a", serial_number=None):
+        self.device, self.vid, self.pid = device, vid, pid
+        self.description, self.serial_number = description, serial_number
+
+
+def test_window_lists_serial_ports_without_opening_them(monkeypatch):
+    from serial.tools import list_ports
+
+    monkeypatch.setattr(list_ports, "comports", lambda: [
+        PortInfo("/dev/ttyACM0", gl.USB_VID, gl.USB_PID, "Greaseweazle", "GW00002350"),
+        PortInfo("/dev/ttyUSB1", 0x0403, 0x6001, "USB FAST SERIAL ADAPTER", "FTANIUU3"),
+        PortInfo("/dev/ttyUSB0", 0x0403, 0x6001, "USB FAST SERIAL ADAPTER", "FTANIUTP"),
+        PortInfo("/dev/ttyS0")])
+
+    def no_open(*args, **kwargs):
+        raise AssertionError("a port was opened")
+
+    monkeypatch.setattr(gl, "_open_port", no_open)
+    result = app.Session().serial_ports()
+    assert [p["port"] for p in result["ports"]] == ["/dev/ttyS0", "/dev/ttyUSB0", "/dev/ttyUSB1"]
+    assert result["ports"][1]["about"] == "USB FAST SERIAL ADAPTER · FTANIUTP"
+    assert result["ports"][0]["about"] == ""
+    assert result["chosen"] is None and result["baud"] == 9600
+    assert 115200 in result["bauds"] and result["spec_limit"] == 250000
+
+
+def test_window_serial_ports_keep_the_start_option(monkeypatch):
+    from serial.tools import list_ports
+
+    monkeypatch.setattr(list_ports, "comports", lambda: [])
+    result = app.Session(rs232="/dev/serial/by-id/x", baud=57600).serial_ports()
+    assert result["ports"] == [{"port": "/dev/serial/by-id/x", "about": "given with --rs232"}]
+    assert result["chosen"] == "/dev/serial/by-id/x" and result["baud"] == 57600
+
+
+def test_window_use_rs232_adds_the_board_then_connects(monkeypatch):
+    opened = []
+
+    def fake_open(device, timeout, baud=gl.BAUD_NORMAL):
+        opened.append(device)
+        return FakeSerial(FakeDisc(), rs232=True, fork_minor=15)
+
+    monkeypatch.setattr(gl, "_open_port", fake_open)
+    session = app.Session()
+    assert session.devices()["devices"] == [] and opened == []
+    result = session.use_rs232("/dev/ttyUSB0", "230400")
+    assert opened == ["/dev/ttyUSB0"]       # probed, at 9600 after a BREAK
+    assert result["rs232_id"] == "rs232:/dev/ttyUSB0"
+    entry = result["devices"][0]
+    assert entry["logical"] and entry["port"] == "/dev/ttyUSB0 (RS232, 230400 baud)"
+    info = session.connect(entry["id"])
+    assert info["link"] == "RS232 at 230400 baud"
+    # While connected on RS232, it can't be changed under the connection.
+    assert "Disconnect" in session.use_rs232("/dev/ttyUSB1", 9600)["error"]
+    assert "error" not in session.use_rs232("/dev/ttyUSB0", 230400)
+    session.disconnect()
+    assert "error" not in session.use_rs232("/dev/ttyUSB1", 9600)
+
+
+@pytest.mark.parametrize("port, baud, message", [
+    ("/dev/ttyUSB0", 300, "at least 1200"),
+    ("", 9600, "Choose a serial port"),
+])
+def test_window_use_rs232_errors(port, baud, message):
+    assert message in app.Session().use_rs232(port, baud)["error"]

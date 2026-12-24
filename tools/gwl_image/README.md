@@ -60,7 +60,8 @@ tools/gwl_image/run.sh --browser       # the same page in your web browser
 tools/gwl_image/run.sh --rs232 /dev/ttyUSB0 --baud 115200   # also a Greaseweazle Next on RS232
 ```
 
-- **`--rs232 PORT`** adds a Greaseweazle Next on that serial port, through its RS232 jack, to the list (its J9 4–5 link must be fitted). **`--baud`** is the rate to switch to once connected: 9600 by default, from 1200 up. Above 250000 is beyond the specification of the board's RS232 driver (MAX3232), though it is not refused.
+- **A Greaseweazle Next on RS232:** open **RS232: a Greaseweazle Next on a serial port** under step 1. Choose the serial port and the baud rate, press **Add to the list**, then choose the board in the list above and press **Connect**. The ports are only listed: nothing is sent to one until you add it (then a BREAK, and Get Info at 9600), so other things on serial ports are left alone. The rate changes when you connect; 115200 is the default; above 250000 is beyond the specification of the board's RS232 driver (MAX3232), though it is not refused. The board's J9 4–5 link must be fitted. The port and rate are remembered for next time. **Look again** lists the ports afresh.
+- **`--rs232 PORT`** and **`--baud`** do the same from the start, e.g. for a VS Code task.
 
 - **The window** uses pywebview, which brings in Qt on Linux.
 - **`--browser`** needs only pyserial. It serves the page from 127.0.0.1, with a random token in the address so other web pages can't drive your Greaseweazle.
@@ -241,6 +242,7 @@ On the Greaseweazle Next with the RS232 firmware (`gw-next` `1641996`), through 
 - `info` answered at 9600;
 - `read` at 115200: 800 of 800 sectors in 40 s; the image's 42 tracks match the stick's file byte for byte (sha256 `aaa7820d…`), the rest reads blank;
 - the window's back end listed the board on RS232 beside the two USB Greaseweazles, and connected at 921600.
+- the window, driven in headless Chromium: the RS232 box listed the serial ports, **Add to the list** found the board on FTDI port 1, **Connect** connected at 115200, and the drive search over RS232 found the Gotek (drive 1, disc in, 300 rpm).
 
 ### ZX Spectrum (17 December 2026)
 

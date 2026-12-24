@@ -378,6 +378,16 @@ def _open_port(device, timeout, baud=BAUD_NORMAL):
         raise GwError(f"Can't open {device}: is another program using it? ({exc})") from None
 
 
+def list_serial_ports():
+    """Serial ports that aren't Greaseweazles on USB (RS232 adapters and the
+    like): pyserial port infos. Nothing is sent to them."""
+    from serial.tools import list_ports
+
+    return sorted((p for p in list_ports.comports()
+                   if not (p.vid == USB_VID and p.pid == USB_PID)),
+                  key=lambda p: p.device)
+
+
 def check_baud(baud):
     """A rate the RS232 link can be set to: from 1200 baud up. There is no top
     limit in the firmware; above 250 kbit/s is beyond the MAX3232's spec."""

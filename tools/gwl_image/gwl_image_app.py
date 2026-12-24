@@ -118,7 +118,9 @@ def hexdump(data):
     return rows
 
 
-RS232_PREFIX = "rs232:"   # a device id: the Greaseweazle on --rs232's port
+RS232_PREFIX = "rs232:"   # a device id: the Greaseweazle on the RS232 port chosen
+RS232_BAUDS = (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600)
+RS232_SPEC_LIMIT = 250000  # the MAX3232's specification; faster works, but isn't promised
 
 
 class Session:
@@ -259,6 +261,45 @@ class Session:
                 found.append({"id": sim, "port": "", "serial": "", "logical": True,
                               "name": "Simulated Greaseweazle", "firmware": what})
         return {"devices": found, "connected": self._device}
+
+    @api
+    def serial_ports(self):
+        """Serial ports a Greaseweazle Next's RS232 lead might be on: listed
+        only, never opened, as other things (a computer's RS423 lead, say)
+        may be on them."""
+        ports = []
+        try:
+            found = gl.list_serial_ports()
+        except ImportError:
+            found = []
+        for p in found:
+            about = " · ".join(x for x in (p.description if p.description != "n/a" else "",
+                                           p.serial_number or "") if x)
+            ports.append({"port": p.device, "about": about})
+        if self._rs232 and all(p["port"] != self._rs232 for p in ports):
+            ports.insert(0, {"port": self._rs232, "about": "given with --rs232"})
+        return {"ports": ports, "chosen": self._rs232, "baud": self._baud or gl.BAUD_RS232_RESET,
+                "bauds": list(RS232_BAUDS), "spec_limit": RS232_SPEC_LIMIT}
+
+    @api
+    def use_rs232(self, port, baud):
+        """Offer the Greaseweazle Next on this serial port, at this rate, in
+        the list (it is asked what it is, at 9600, after a BREAK)."""
+        if self._busy():
+            raise UsageError("Wait for the read to finish, or stop it")
+        baud = int(baud)
+        if baud < gl.BAUD_RS232_MIN:
+            raise UsageError(f"The baud rate must be at least {gl.BAUD_RS232_MIN}")
+        if not port:
+            raise UsageError("Choose a serial port")
+        if self._device and self._device.startswith(RS232_PREFIX):
+            if self._device != RS232_PREFIX + port or baud != (self._baud or gl.BAUD_RS232_RESET):
+                raise UsageError("Disconnect from the Greaseweazle on RS232 first")
+        self._rs232 = port
+        self._baud = baud
+        result = self.devices()
+        result["rs232_id"] = RS232_PREFIX + port
+        return result
 
     @api
     def connect(self, device):

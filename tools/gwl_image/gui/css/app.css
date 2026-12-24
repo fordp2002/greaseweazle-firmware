@@ -248,6 +248,23 @@ input:focus
 	flex: 1;
 }
 
+.row > select.baud
+{
+	flex: none;
+	width: 300px;
+}
+
+.rs232
+{
+	margin-top: 10px;
+}
+
+.rs232 > summary
+{
+	cursor: pointer;
+	color: var(--muted);
+}
+
 .row .field
 {
 	flex: 1;

@@ -174,6 +174,8 @@ function saveSettings()
 	const settings =
 	{
 		device: readSettings().device,
+		rs232Port: readSettings().rs232Port,
+		rs232Baud: readSettings().rs232Baud,
 		details: $("chk-details").checked,
 		mode: chosenMode(),
 		verify: $("chk-verify").checked,
@@ -190,6 +192,14 @@ function saveSettings()
 		rate: $("in-rate").value,
 		logicalOnly: $("chk-logical-only").checked
 	};
+	localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+}
+
+function rememberRs232(port, baud)
+{
+	const settings = readSettings();
+	settings.rs232Port = port;
+	settings.rs232Baud = baud;
 	localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 
@@ -458,6 +468,7 @@ function wire()
 		updateButtons();
 	});
 	$("btn-connect").addEventListener("click", () => guarded(toggleConnect, "gw-banner"));
+	$("btn-rs232").addEventListener("click", () => guarded(useRs232, "gw-banner"));
 	$("btn-check").addEventListener("click", () => findDrives());
 	$("btn-read").addEventListener("click", () => guarded(() => startRead(null), "read-banner"));
 	$("btn-reread").addEventListener("click", () => guarded(() => startRead(GWL.selected), "read-banner"));
@@ -575,7 +586,70 @@ function chosenDevice()
 async function refreshDevices()
 {
 	status("Looking for Greaseweazles…");
-	const result = await call("devices");
+	fillDevices(await call("devices"), null);
+	await refreshSerialPorts();
+}
+
+// The serial ports, for a Greaseweazle Next on RS232: listed only; nothing
+// is sent to one until it is chosen and added.
+async function refreshSerialPorts()
+{
+	const result = await call("serial_ports");
+	const settings = readSettings();
+	const portSel = $("sel-rs232-port");
+	const wantPort = result.chosen || portSel.value || settings.rs232Port;
+	portSel.textContent = "";
+	for (const p of result.ports)
+	{
+		const option = el("option", "", p.port + (p.about ? "  ·  " + p.about : ""));
+		option.value = p.port;
+		portSel.append(option);
+	}
+	if (result.ports.length === 0)
+	{
+		const option = el("option", "", "No serial ports found");
+		option.value = "";
+		portSel.append(option);
+	}
+	if (result.ports.some((p) => p.port === wantPort))
+	{
+		portSel.value = wantPort;
+	}
+	const baudSel = $("sel-rs232-baud");
+	const wantBaud = String(result.chosen ? result.baud : (baudSel.value || settings.rs232Baud || 115200));
+	baudSel.textContent = "";
+	for (const b of result.bauds)
+	{
+		const option = el("option", "", b + " baud" + (b > result.spec_limit ? "  (beyond the driver's specification)" : ""));
+		option.value = String(b);
+		baudSel.append(option);
+	}
+	baudSel.value = result.bauds.map(String).includes(wantBaud) ? wantBaud : "115200";
+	if (result.chosen)
+	{
+		$("rs232-box").open = true;
+	}
+	$("btn-rs232").disabled = result.ports.length === 0;
+}
+
+async function useRs232()
+{
+	const port = $("sel-rs232-port").value;
+	const baud = Number($("sel-rs232-baud").value);
+	if (!port)
+	{
+		throw new Error("No serial port to use. Plug the RS232 adapter in, then press Look again.");
+	}
+	status("Asking the board on " + port + " what it is…");
+	const result = await call("use_rs232", port, baud);
+	rememberRs232(port, baud);
+	fillDevices(result, result.rs232_id);
+	const d = chosenDevice();
+	status(d && d.logical ? "Found " + d.name + " on " + port + ". Press Connect." : "Nothing answering on " + port + ".");
+}
+
+function fillDevices(result, prefer)
+{
 	GWL.devices = result.devices;
 	const select = $("sel-device");
 	const before = select.value;
@@ -595,6 +669,7 @@ async function refreshDevices()
 	// The one connected, else the one chosen, else the one used last time, else the first that can read.
 	const remembered = readSettings().device;
 	const pick = result.devices.find((d) => d.id === result.connected)
+		|| result.devices.find((d) => d.id === prefer)
 		|| result.devices.find((d) => d.id === before)
 		|| result.devices.find((d) => d.logical && remembered && (d.serial === remembered || d.id === remembered))
 		|| result.devices.find((d) => d.logical)
@@ -1122,6 +1197,7 @@ function updateButtons()
 	$("btn-connect").classList.toggle("primary", !same);
 	$("btn-connect").disabled = reading || (!same && (!d || !d.logical));
 	$("btn-refresh").disabled = reading;
+	$("btn-rs232").disabled = reading || !$("sel-rs232-port").value;
 	$("btn-check").disabled = !GWL.info || reading || GWL.checking;
 	$("btn-read").disabled = !logical || reading || GWL.checking;
 	$("btn-stop").disabled = GWL.state !== "reading";

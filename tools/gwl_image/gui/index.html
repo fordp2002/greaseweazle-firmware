@@ -48,6 +48,15 @@
 			<button type="button" class="btn" id="btn-refresh" title="Look for Greaseweazles again">Look again</button>
 			<button type="button" class="btn primary" id="btn-connect">Connect</button>
 		</div>
+		<details class="rs232" id="rs232-box">
+			<summary>RS232: a Greaseweazle Next on a serial port</summary>
+			<div class="row">
+				<select id="sel-rs232-port" aria-label="Serial port"></select>
+				<select id="sel-rs232-baud" class="baud" aria-label="Baud rate"></select>
+				<button type="button" class="btn" id="btn-rs232" title="Ask the board on this port what it is, and add it to the list above">Add to the list</button>
+			</div>
+			<p class="hint">Only the port chosen is used: a BREAK, then Get Info at 9600; the rate changes when you connect. The board's J9 4–5 link must be fitted. While USB has just used the board, RS232 is told it is busy for 10 s, and the other way round.</p>
+		</details>
 		<div class="banner" id="gw-banner" hidden></div>
 		<div class="banner" id="search-banner" hidden>
 			<div class="searchhead">
