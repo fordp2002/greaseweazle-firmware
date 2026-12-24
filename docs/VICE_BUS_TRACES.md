@@ -119,7 +119,7 @@ traces win.
 | What our board must do | The 1541 | The C64 | Budget |
 |---|---|---|---|
 | **Start each byte (pull CLK) after the C64's ready for data** | 47–95 | takes a gap of 539 as EOI | **within 200 (published)**, or the C64 sees an EOI that was not sent |
-| **Hold each bit (CLK released)** | 71–79 | first read of it up to **51** later | **at least 51; keep 71 like the 1541** (published: 60 when talking to a C64) |
+| **Hold each bit (CLK released)** | 71–79 | first read of it up to **51** later | **71 like the 1541** (published: 60 when talking to a C64). Not enough with eight sprites on: §6.3 |
 | **Hold CLK pulled between bits** | 110–219 | first read of it up to 51 later | at least 51; keep 110 |
 | Set DATA before releasing CLK | 21 or more | reads DATA in the same read as CLK | keep 20 |
 | After the C64's EOI answer, start the byte | 37–78 | | published 60 (the 1541 is slower, and works) |
@@ -140,9 +140,47 @@ timing in PIO.
 **Why the C64 is slow to read: badlines.** The C64's slow reads (41–51 µs) come
 from the VIC chip stopping the CPU. Two thirds of them fall on the badline rows
 (raster line 3 mod 8, visible area). This is why the 1541 holds each bit much
-longer than the 20 µs in the published table. The traces had the screen on and no
-sprites. Sprites stop the CPU too, so the worst case with sprites on the screen
-will be longer. A run with sprites is the next check before taking 51 µs as final.
+longer than the 20 µs in the published table. These traces had the screen on and
+no sprites. Sprites stop the CPU too: see §6.3.
+
+### 6.3 With all eight sprites on: the 1541 itself fails
+
+`baseline.py --sprites` switches on all eight sprites, double height, on the same
+42 raster lines (100–141). This is a deliberate worst case. The run used the true
+1541 only, both discs, the SAVE and VICE's three tests (24 Dec 2026).
+
+| Test | Result |
+|---|---|
+| SAVE (both discs) | passed; disc images identical to the reference |
+| Everything that reads from the drive: status, directory, all 26 loads, and loading VICE's three tests | **all 33 hung**, within the first 55 bytes or so |
+
+**Why.** While the drive sends, the C64 reads the port in pairs, 4 cycles apart,
+and accepts a line state only when both reads agree. A bit gets through only if
+such a pair falls inside the time the drive holds it.
+- In the reference run, every one of the 1.6 million bits got at least three reads.
+- With the sprites on, a badline and the sprites together kept the C64 from reading
+  for up to 92 cycles. The 1541 holds a bit for 71–79 µs.
+- All 33 hangs have exactly one bit without a pair, in the last byte sent. No other
+  bit in the run lacks one.
+
+The C64 then waits for ever for a bit that has already gone. The serial protocol
+has no recovery from this.
+
+**SAVE works** because the C64 is the talker: when the VIC stops it, it only holds
+its bits longer.
+
+**What it means for our board:**
+- With exactly the 1541's timing, our board would hang here too. That is the same
+  as a real 1541, so it is not a compatibility fault.
+- **Our board could do better,** by holding each bit longer. The C64 waits for ever
+  on each edge, so a longer hold is safe with the KERNAL. From the 92-cycle gap plus
+  a full pair of reads, about 110 µs should be enough, at a cost of roughly 10–15%
+  in speed. This is an estimate: R3 can test it.
+- Receiving needs no change.
+
+**Limits of this result.** It is VICE's emulation, not yet seen on a real C64. It is
+one sprite arrangement; fewer sprites, or sprites on different lines, take less
+time from the CPU and were not tried.
 
 **Not covered:**
 - **Fast loaders:** these budgets are for the KERNAL's standard protocol only. Each fast loader has its own timing, which needs its own traces.
@@ -150,10 +188,11 @@ will be longer. A run with sprites is the next check before taking 51 µs as fin
 
 ## 7. Next
 
-- **The worst case with sprites:** a baseline run with all eight sprites on the
-  screen during LOAD, to see how much later the C64's reads come.
+- **Sprites:** how many sprites it takes to break a load, and whether a real C64
+  does the same (§6.3).
 - **R3:** our DOS behind VICE's drive 8. Its traces must fit this budget, and
-  delaying it in steps finds the C64's real limits.
+  delaying it in steps finds the C64's real limits. Holding each bit for about
+  110 µs should make loads work with all eight sprites on (§6.3).
 - **T2:** the 1541's VIA pins, for the stretch phase.
 - **More software through the same probe,** once the owner has some (study §7,
   question 5). Fast loaders that keep the standard protocol come first.

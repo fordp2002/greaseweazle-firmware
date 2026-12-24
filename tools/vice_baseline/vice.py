@@ -159,10 +159,11 @@ class ViceSession:
 
     POLL_WALL = 0.05
 
-    def __init__(self, image, mode, extra=(), log_path=None, readonly=True, trace_path=None):
+    def __init__(self, image, mode, extra=(), log_path=None, readonly=True, trace_path=None, sprites=False):
         if mode not in MODES:
             raise ValueError("mode must be one of %s" % ", ".join(MODES))
         self.mode = mode
+        self.sprites = sprites
         self.port = free_port()
         args = [tool("x64sc"), "-default", "-sounddev", "dummy", "-warp",
                 "-binarymonitor", "-binarymonitoraddress", "ip4://127.0.0.1:%d" % self.port,
@@ -400,8 +401,22 @@ class ViceSession:
         self.m.take_events()
         self._start_tod()
         self.start_cycle_counter()
+        if self.sprites:
+            self.sprites_on()
         self.set_marks()
         self.watch_drive_ram()
+
+    def sprites_on(self):
+        """All eight sprites on, double height, on the same 42 raster lines
+        (100-141, which hold five badlines): the most cycles the VIC can take
+        from the CPU on one line. Their data and colours do not matter."""
+        regs = bytearray()
+        for i in range(8):
+            regs += bytes((24 + 28 * i, 100))       # X, Y
+        self.m.poke(0xD000, bytes(regs))
+        self.m.poke(0xD010, b"\x00")              # X bit 8
+        self.m.poke(0xD017, b"\xff")              # double height
+        self.m.poke(0xD015, b"\xff")              # enable
 
     def feed(self, data):
         if isinstance(data, str):

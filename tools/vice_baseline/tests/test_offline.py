@@ -297,7 +297,7 @@ class Bus:
         self._emit("W" if who == "c64" else "D")
         if self.reads and who == "drive" and line == "C":
             t = self.t - 15
-            self.lines.append("R %d %d 1 %s" % (t, t, self._bus()))
+            self.lines.append("R %d %d 2 %s" % (t, t + 4, self._bus()))
 
     def byte(self, talker, value, eoi=False):
         listener = "drive" if talker == "c64" else "c64"
@@ -405,3 +405,33 @@ def test_step_timings_synthetic_bus():
     assert set(got[("c64_slack", "drive")]) == {15}
     assert set(got[("c64_sample_low", "drive")]) == {5} and len(got[("c64_sample_low", "drive")]) == 14
     assert set(got[("c64_slack_low", "drive")]) == {35}
+    assert ("missed", "drive") not in got and ("missed_low", "drive") not in got
+
+
+def test_step_timings_missed_bit():
+    """A bit without two reads 4 cycles apart is counted as missed."""
+    import tempfile
+
+    def missed(lines):
+        with tempfile.NamedTemporaryFile("w", suffix=".iec", delete=False) as f:
+            f.write("\n".join(lines) + "\n")
+            path = f.name
+        try:
+            steps = iectrace.step_timings(iectrace.read_trace(path))
+        finally:
+            os.remove(path)
+        assert not [c for s, _, c in steps if s == "missed_low"]
+        return [c for s, _, c in steps if s == "missed"]
+    bus = Bus()
+    bus.set("drive", "C", False)
+    bus.reads = True
+    bus.byte("drive", 0x55)
+    reads = [i for i, line in enumerate(bus.lines) if line.startswith("R")]
+    # reads: ready, start, then released/pulled for each bit; change the third bit's
+    k = reads[2 + 2 * 2]
+    _, first, _, _, state = bus.lines[k].split()
+    first = int(first)
+    assert missed(bus.lines) == []
+    assert missed(bus.lines[:k] + bus.lines[k + 1:]) == [20]        # no read
+    for last, n in ((first, 1), (first + 7, 2)):                    # one read; two from different pairs
+        assert missed(bus.lines[:k] + ["R %d %d %d %s" % (first, last, n, state)] + bus.lines[k + 1:]) == [20]

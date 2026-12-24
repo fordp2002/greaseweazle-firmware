@@ -112,10 +112,14 @@ def status_line(screen, tag):
 
 
 class Runner:
-    def __init__(self, out, modes, traces=False):
+    def __init__(self, out, modes, traces=False, sprites=False):
         self.out = out
         self.modes = modes
         self.traces = traces
+        self.sprites = sprites
+        # emulated seconds; with sprites on, loads hang, so do not wait as long
+        # (the longest reference load is well under this)
+        self.load_timeout = 240 if sprites else 600
         os.makedirs(out, exist_ok=True)
 
     def session(self, image, mode, tag, readonly=True):
@@ -125,7 +129,8 @@ class Runner:
         if self.traces and mode == "true":
             trace = os.path.join(self.out, "traces", "%s-%s.iec" % (tag, mode))
             os.makedirs(os.path.dirname(trace), exist_ok=True)
-        s = vice.ViceSession(image, mode, log_path=log, readonly=readonly, trace_path=trace)
+        s = vice.ViceSession(image, mode, log_path=log, readonly=readonly, trace_path=trace,
+                             sprites=self.sprites)
         try:
             s.boot()
         except Exception:
@@ -140,6 +145,16 @@ class Runner:
         return os.path.relpath(path, self.out), "%08x" % crc
 
     # --- tests -----------------------------------------------------------
+
+    @staticmethod
+    def guard(test, *args):
+        """Run one test; a hang (the C64 never gets back to where the test
+        waits) becomes that test's result, and the run goes on."""
+        try:
+            return test(*args)
+        except vice.Timeout as e:
+            print("    hang: %s" % e, flush=True)
+            return {"error": "hang: %s" % e}
 
     def test_status(self, image, mode, tag):
         with self.session(image, mode, tag + "-status") as s:
@@ -157,7 +172,7 @@ class Runner:
         line = b"LOAD" + expr + b",8" + (b",1" if secondary else b"")
         r = {}
         try:
-            end = s.command(line, until="load_ret", timeout=600)
+            end = s.command(line, until="load_ret", timeout=self.load_timeout)
         except vice.Timeout as e:
             r["error"] = str(e)
             r["screen"] = s.screen()
@@ -267,7 +282,7 @@ class Runner:
         shutil.copyfile(image, copy)
         with self.session(copy, mode, tag + "-save", readonly=False) as s:
             s.type_program(SAVE_PROGRAM)
-            end = s.command('SAVE"BASELINE",8', until="save_ret", timeout=600)
+            end = s.command('SAVE"BASELINE",8', until="save_ret", timeout=self.load_timeout)
             start = s.hit("save_call")
             st = "%02x" % s.m.mem(vice.STATUS, vice.STATUS)[0]
             s.continue_to("ready")
@@ -342,7 +357,7 @@ class Runner:
             res["tests"][name] = {}
             for mode in self.modes:
                 print("[vice tests] %s: %s" % (mode, name), flush=True)
-                res["tests"][name][mode] = self.test_vice(testprogs, name, folder, disc, prg, timeout, mode)
+                res["tests"][name][mode] = self.guard(self.test_vice, testprogs, name, folder, disc, prg, timeout, mode)
         return res
 
     # --- one image -------------------------------------------------------
@@ -355,19 +370,19 @@ class Runner:
         for mode in self.modes:
             r = {}
             print("[%s] %s: status" % (tag, mode), flush=True)
-            r["status"] = self.test_status(image, mode, tag)
+            r["status"] = self.guard(self.test_status, image, mode, tag)
             print("[%s] %s: directory" % (tag, mode), flush=True)
-            r["dir"] = self.test_dir(image, mode, tag)
+            r["dir"] = self.guard(self.test_dir, image, mode, tag)
             r["load"] = {}
             for i, e in enumerate(entries):
                 name = e.printable()
                 if e.kind != "prg" or not e.closed or (only and name not in only):
                     continue
                 print("[%s] %s: load %s" % (tag, mode, name), flush=True)
-                r["load"][name] = self.test_load(image, mode, tag, e, disc.read(e), i)
+                r["load"][name] = self.guard(self.test_load, image, mode, tag, e, disc.read(e), i)
             if do_save:
                 print("[%s] %s: save" % (tag, mode), flush=True)
-                r["save"] = self.test_save(image, mode, tag)
+                r["save"] = self.guard(self.test_save, image, mode, tag)
             res["modes"][mode] = r
         return res
 
@@ -520,8 +535,11 @@ def write_report(path, results, started, vice_tests=None):
             L.append("### %s" % mode)
             L.append("")
             st = r["status"]
-            L.append("- Error channel at power-on: `%s`" % st["power_on"])
-            L.append("- After opening a missing file: `%s`" % st["missing_file"])
+            if "error" in st:
+                L.append("- Error channel: %s" % st["error"])
+            else:
+                L.append("- Error channel at power-on: `%s`" % st["power_on"])
+                L.append("- After opening a missing file: `%s`" % st["missing_file"])
             d = r["dir"]
             if "error" in d:
                 L.append("- `LOAD\"$\",8`: %s" % d["error"])
@@ -551,7 +569,10 @@ def write_report(path, results, started, vice_tests=None):
             if "save" in r:
                 sv = r["save"]
                 L.append("")
-                L.append("- `SAVE\"BASELINE\",8`: %s s, ST $%s; error channel after: `%s`; image `%s`" % (fmt_secs(sv["seconds"]), sv["st"], sv["status"], sv["image_sha"]))
+                if "error" in sv:
+                    L.append("- `SAVE\"BASELINE\",8`: %s" % sv["error"])
+                else:
+                    L.append("- `SAVE\"BASELINE\",8`: %s s, ST $%s; error channel after: `%s`; image `%s`" % (fmt_secs(sv["seconds"]), sv["st"], sv["status"], sv["image_sha"]))
         cmp = res.get("compare")
         if cmp:
             L.append("")
@@ -603,12 +624,14 @@ def main(argv=None):
     ap.add_argument("--testprogs", default=DEFAULT_TESTPROGS, help="where VICE's testprogs are (default %(default)s)")
     ap.add_argument("--traces", action="store_true",
                     help="write a serial-bus trace (T4) of each true-drive test to OUT/traces (needs the private trace build: VICE_HOME=~/fordp2002/vice/install-trace)")
+    ap.add_argument("--sprites", action="store_true",
+                    help="all eight sprites on, on the same raster lines, in every test: the C64's slowest case on the bus (times then differ from the reference)")
     args = ap.parse_args(argv)
     if not args.images and not args.vice_tests:
         ap.error("give disc images, --vice-tests, or both")
 
     started = datetime.datetime.now().strftime("%d %B %Y, %H:%M")
-    runner = Runner(args.out, [m.strip() for m in args.modes.split(",")], traces=args.traces)
+    runner = Runner(args.out, [m.strip() for m in args.modes.split(",")], traces=args.traces, sprites=args.sprites)
     results = []
     for image in args.images:
         tag = re.sub(r"[^A-Za-z0-9]+", "-", os.path.splitext(os.path.basename(image))[0]).strip("-").lower()

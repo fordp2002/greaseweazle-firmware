@@ -238,6 +238,8 @@ STEPS = [
     ("c64_slack", "drive", "C64's first read of a bit -> drive pulls CLK again", (None, None, None)),
     ("c64_sample_low", "c64", "drive pulls CLK after a bit -> C64's first read that sees it", (None, None, None)),
     ("c64_slack_low", "drive", "C64's first read of CLK pulled -> drive releases CLK (next bit)", (None, None, None)),
+    ("missed", "drive", "**bit the C64 could not accept** (how long the drive held it)", (None, None, None)),
+    ("missed_low", "drive", "**CLK pulled between bits that the C64 never read** (how long)", (None, None, None)),
 ]
 STEP_INFO = {name: (who, text, pub) for name, who, text, pub in STEPS}
 
@@ -258,6 +260,8 @@ def step_timings(events):
     t_c64_clk_rel = None
     pending = None          # drive's CLK release on a data bit, waiting for the C64's read
     t_sample = None
+    reads_n = 0             # the C64's reads while the drive holds a bit
+    reads_first = reads_last = None
     pending_low = None      # the same for the drive's CLK pull after a bit
     t_sample_low = None
     value = 0
@@ -268,6 +272,11 @@ def step_timings(events):
                 out.append(("c64_sample", "drive", ev.clk - pending))
                 t_sample = ev.clk
                 pending = None
+            if state in ("bits", "ack") and ev.bus[1]:
+                reads_n += ev.n
+                if reads_first is None:
+                    reads_first = ev.clk
+                reads_last = ev.last
             if pending_low is not None and ev.clk >= pending_low and not ev.bus[1]:
                 out.append(("c64_sample_low", "drive", ev.clk - pending_low))
                 t_sample_low = ev.clk
@@ -337,6 +346,8 @@ def step_timings(events):
                 t_data = ev.clk
             if c_rise:
                 out.append(("ts", talker, ev.clk - t_pull))
+                if pending_low is not None:
+                    out.append(("missed_low", talker, ev.clk - pending_low))
                 if t_sample_low is not None:
                     out.append(("c64_slack_low", talker, ev.clk - t_sample_low))
                 pending_low = t_sample_low = None
@@ -349,8 +360,15 @@ def step_timings(events):
                 if talker == "drive":
                     pending = ev.clk
                     t_sample = None
+                    reads_n = 0
+                    reads_first = reads_last = None
             elif c_fall:
                 out.append(("tv", talker, ev.clk - t_rel))
+                # The C64 reads in pairs, 4 cycles apart, that must agree. Three
+                # reads always hold a pair; two may be the end of one pair and
+                # the start of the next.
+                if talker == "drive" and (reads_n < 2 or (reads_n == 2 and reads_last - reads_first != 4)):
+                    out.append(("missed", talker, ev.clk - t_rel))
                 if t_sample is not None:
                     out.append(("c64_slack", talker, ev.clk - t_sample))
                 pending = t_sample = None
