@@ -18,9 +18,13 @@
 #include "hardware/clocks.h"
 #include "hardware/dma.h"
 #include "hardware/gpio.h"
+#include "hardware/structs/iobank0.h"
+#include "hardware/sync.h"
 #include "hardware/timer.h"
 
 #include "c1541_drive.h"
+#include "fdc_flux.pio.h"
+#include "fdc_wr_pulse.h"
 #include "l1.h"
 #include "l1.pio.h"
 #include "pins.h"
@@ -51,6 +55,24 @@
 #define NO_INDEX_US     1000000u    /* the disc is out, or not turning */
 #define MOTOR_OFF_US    5000000u
 
+/* No writing before the motor and the head have settled: 100 ms after a step
+ * is what the TEAC drives needed (docs/ISSUES.md no. 12, test-code branch). */
+#define WRITE_SPIN_US   750000u
+#define WRITE_SETTLE_US 100000u
+
+/* A data block goes in this many cells after its header's last byte. The old
+ * SYNC is 64 or 72 after it (8 or 9 gap bytes). The FDC engine starts at the
+ * same place, and its limit is 20 cells later. */
+#define SPLICE_CELLS    60
+#define SPLICE_LATE     8
+/* What the read electronics add: a byte is seen when the 8 cells holding its
+ * end are complete, 0 to 7 cells late, and a bit is taken half a cell after
+ * its pulse. */
+#define SEEN_LATE_X2    8       /* half cells */
+/* A byte that may have waited longer than this has no certain time. */
+#define SEEN_US         8u
+#define IRQS_OFF_US     15u
+
 /* A transfer count that never runs out. The count itself must not be 0, or
  * nothing is transferred at all. */
 #define DMA_ENDLESS     ((DMA_CH0_TRANS_COUNT_MODE_VALUE_ENDLESS << DMA_CH0_TRANS_COUNT_MODE_LSB) | 1u)
@@ -70,6 +92,9 @@ static uint shift_sm;
 static uint shift_offset;
 static uint dma_bits;   /* l1_sep to l1_shift */
 static uint dma_bytes;  /* l1_shift to the ring */
+static uint dma_write;  /* the cells to write to fdc_wr */
+static uint write_sm;   /* fdc_wr, in l1_sep's place while it writes */
+static uint32_t stepped_us;
 
 static uint pin_select;
 static bool turning;
@@ -140,7 +165,8 @@ static void l1_start(int track)
 	dma_channel_configure(dma_bytes, &c, ring, &shift_pio->rxf[shift_sm], DMA_ENDLESS, true);
 
 	c = dma_channel_get_default_config(dma_bits);
-	channel_config_set_transfer_data_size(&c, DMA_SIZE_32);
+	/* A byte is written to all four lanes, and l1_shift takes the top one. */
+	channel_config_set_transfer_data_size(&c, DMA_SIZE_8);
 	channel_config_set_read_increment(&c, false);
 	channel_config_set_write_increment(&c, false);
 	channel_config_set_dreq(&c, pio_get_dreq(sep_pio, sep_sm, false));
@@ -150,6 +176,18 @@ static void l1_start(int track)
 	polled_us = time_us_32();
 	pio_sm_set_enabled(shift_pio, shift_sm, true);
 	pio_sm_set_enabled(sep_pio, sep_sm, true);
+}
+
+static void take(uint32_t word)
+{
+	if (word == L1_SHIFT_SYNC)
+	{
+		gcr_sync(&c1541_track);
+	}
+	else
+	{
+		gcr_byte(&c1541_track, (uint8_t)word);
+	}
 }
 
 static void decode(void)
@@ -176,14 +214,153 @@ static void decode(void)
 		uint32_t word = ring[ring_pos];
 
 		ring_pos = (ring_pos + 1) % RING_WORDS;
-		if (word == L1_SHIFT_SYNC)
+		take(word);
+	}
+}
+
+/* --- Writing ------------------------------------------------------------- */
+
+/* WDATA is the first side-set pin and WGATE the second, 1 = asserted: the
+ * pads invert. */
+#define WRITE_PINS      ((1u << RP2_PIN_WDATA) | (1u << RP2_PIN_WGATE))
+#define TX_STALL        (1u << (PIO_FDEBUG_TXSTALL_LSB + write_sm))
+
+/* fdc_wr borrows l1_sep's instructions: nothing is read while it writes. */
+static void load_program(const pio_program_t *program, uint offset, const uint16_t *patch)
+{
+	for (uint i = 0; i < program->length; i++)
+	{
+		uint16_t v = program->instructions[i];
+
+		if (patch != NULL && i >= FDC_WR_PULSE_INSTR && i < FDC_WR_PULSE_INSTR + FDC_WR_NR_PATCHED)
 		{
-			gcr_sync(&c1541_track);
+			v = patch[i - FDC_WR_PULSE_INSTR];
 		}
-		else
+		sep_pio->instr_mem[offset + i] = (v & 0xe000u) == 0 ? v + offset : v;
+	}
+}
+
+/* Sixteen PIO cycles a cell, and a cell is four counts of the zone clock,
+ * (13 + zone) / 16 MHz: in 1/256ths, exact at 150 MHz. */
+static uint32_t write_clkdiv256(int zone)
+{
+	return (uint32_t)((uint64_t)clock_get_hz(clk_sys) * (13u + (uint32_t)zone) / 250000u);
+}
+
+/* Write the block at this time (in microseconds). False: it was too late, and
+ * nothing was written. The read electronics are left stopped. */
+static bool __no_inline_not_in_flash_func(write_block)(const uint16_t *words, int zone, uint32_t due, uint32_t latest)
+{
+	uint32_t div = write_clkdiv256(zone);
+	uint16_t patch[FDC_WR_NR_PATCHED];
+	dma_channel_config c;
+	uint32_t irqs;
+	uint32_t on;
+	uint32_t off;
+
+	l1_stop();
+	for (uint i = 0; i < FDC_WR_NR_PATCHED; i++)
+	{
+		patch[i] = fdc_wr_program_instructions[FDC_WR_PULSE_INSTR + i];
+	}
+	/* The data rate is half the cell rate: 4 MHz / (13 + zone) / 2. */
+	fdc_wr_pulse_patch(patch, fdc_wr_pulse_cycles(2000000u / (13u + (uint32_t)zone)));
+	load_program(&fdc_wr_program, sep_offset, patch);
+
+	pio_sm_clear_fifos(sep_pio, write_sm);
+	pio_sm_restart(sep_pio, write_sm);
+	pio_sm_set_clkdiv_int_frac8(sep_pio, write_sm, div >> 8, div & 255);
+	pio_sm_clkdiv_restart(sep_pio, write_sm);
+	pio_sm_exec(sep_pio, write_sm, pio_encode_jmp(sep_offset));
+	c = dma_channel_get_default_config(dma_write);
+	channel_config_set_transfer_data_size(&c, DMA_SIZE_16);
+	channel_config_set_read_increment(&c, true);
+	channel_config_set_write_increment(&c, false);
+	channel_config_set_high_priority(&c, true);
+	channel_config_set_dreq(&c, pio_get_dreq(sep_pio, write_sm, true));
+	dma_channel_configure(dma_write, &c, &sep_pio->txf[write_sm], words, GCR_BLOCK_WORDS, true);
+
+	while ((int32_t)(due - time_us_32()) > (int32_t)IRQS_OFF_US)
+	{
+	}
+	irqs = save_and_disable_interrupts();
+	while ((int32_t)(due - time_us_32()) > 0)
+	{
+	}
+	on = time_us_32();
+	if ((int32_t)(on - latest) > 0)
+	{
+		restore_interrupts(irqs);
+		dma_channel_abort(dma_write);
+		pio_sm_clear_fifos(sep_pio, write_sm);
+		load_program(&l1_sep_program, sep_offset, NULL);
+		return false;
+	}
+	pio_sm_set_enabled(sep_pio, write_sm, true);
+	restore_interrupts(irqs);
+	dma_channel_wait_for_finish_blocking(dma_write);
+
+	/* The last words are in the FIFO. WGATE must go off as soon as they are
+	 * out, or it wipes the gap behind them. */
+	irqs = save_and_disable_interrupts();
+	while (!pio_sm_is_tx_fifo_empty(sep_pio, write_sm))
+	{
+	}
+	sep_pio->fdebug = TX_STALL;
+	while (!(sep_pio->fdebug & TX_STALL))
+	{
+	}
+	pio_sm_set_enabled(sep_pio, write_sm, false);
+	pio_sm_exec(sep_pio, write_sm, pio_encode_nop() | pio_encode_sideset(2, 0));
+	off = time_us_32();
+	restore_interrupts(irqs);
+	load_program(&l1_sep_program, sep_offset, NULL);
+	if ((on - due) * 1000 > c1541_stats.latest_ns)
+	{
+		c1541_stats.latest_ns = (on - due) * 1000;
+	}
+	if (off - on > c1541_stats.gate_us)
+	{
+		c1541_stats.gate_us = off - on;
+	}
+	return true;
+}
+
+/* Read on until this sector's header has just gone by; seen: when. */
+static bool header_now(unsigned sector, uint32_t *seen)
+{
+	uint32_t empty = time_us_32();
+	bool certain = false;
+
+	gcr_forget(&c1541_track, sector);
+	while (1)
+	{
+		uint32_t now;
+
+		if (ring_pos == ring_written())
 		{
-			gcr_byte(&c1541_track, (uint8_t)word);
+			empty = time_us_32();
+			certain = true;
+			if (empty - polled_us > GIVE_UP_US)
+			{
+				return false;
+			}
+			continue;
 		}
+		take(ring[ring_pos]);
+		ring_pos = (ring_pos + 1) % RING_WORDS;
+		now = time_us_32();
+		if (gcr_after_header(&c1541_track, sector))
+		{
+			if (certain && now - empty <= SEEN_US)
+			{
+				*seen = now;
+				return true;
+			}
+			c1541_stats.passed_by++;
+			gcr_forget(&c1541_track, sector);
+		}
+		certain = certain && now - empty <= SEEN_US;
 	}
 }
 
@@ -197,6 +374,7 @@ static void step(bool in)
 	busy_wait_us_32(STEP_PULSE_US);
 	assert_pin(RP2_PIN_STEP, false);
 	busy_wait_us_32(STEP_US);
+	stepped_us = time_us_32();
 }
 
 /* 0, or a DOS error number */
@@ -339,22 +517,96 @@ static int read_sector(void *ctx, unsigned track, unsigned sector, uint8_t *buf)
 
 static int write_sector(void *ctx, unsigned track, unsigned sector, const uint8_t *buf)
 {
+	static uint16_t words[GCR_BLOCK_WORDS];
+	static uint8_t back[256];
+	int zone = l1_zone_of_track((int)track);
+	uint32_t half_cell_ns = (13u + (uint32_t)zone) * 125;
+	int error;
+
+	/* The motor, the head, and that the sector is there to be written. A bad
+	 * data block (22, 23) is no reason not to write a new one. */
+	error = read_sector(ctx, track, sector, back);
+	if (error != 0 && error != 22 && error != 23)
+	{
+		return error;
+	}
+	if (!gpio_get(RP2_PIN_WRPROT))
+	{
+		return 26;
+	}
+	gcr_make_block(buf, words);
+	while (time_us_32() - motor_on_us < WRITE_SPIN_US || time_us_32() - stepped_us < WRITE_SETTLE_US)
+	{
+		c1541_drive_poll();
+	}
+	for (int turn = 0; ; turn++)
+	{
+		uint32_t seen;
+		uint32_t due;
+
+		/* What has gathered in the ring is from before. */
+		ring_pos = ring_written();
+		polled_us = time_us_32();
+		if (turn == 5 || !header_now(sector, &seen))
+		{
+			used_us = time_us_32();
+			return 20;
+		}
+		due = seen + (2 * SPLICE_CELLS - SEEN_LATE_X2) * half_cell_ns / 1000;
+		if (write_block(words, zone, due, due + 2 * SPLICE_LATE * half_cell_ns / 1000))
+		{
+			break;
+		}
+		c1541_stats.passed_by++;
+		l1_start((int)track);
+	}
+	c1541_stats.writes++;
+	l1_start((int)track);
+	gcr_forget(&c1541_track, sector);
+	index_us = time_us_32();
+	error = read_sector(ctx, track, sector, back);
+	for (unsigned i = 0; error == 0 && i < 256; i++)
+	{
+		if (back[i] != buf[i])
+		{
+			error = 25;
+		}
+	}
+	if (error != 0)
+	{
+		c1541_stats.bad_writes++;
+		gcr_forget(&c1541_track, sector);
+		return 25;
+	}
+	return 0;
+}
+
+/* New headers need whole tracks written: not built yet. */
+static int format_disc(void *ctx, const uint8_t *id)
+{
 	(void)ctx;
-	(void)track;
-	(void)sector;
-	(void)buf;
+	(void)id;
 	return 26;
 }
 
-const dos_disc_t c1541_disc = {read_sector, write_sector, NULL, NULL};
+const dos_disc_t c1541_disc = {read_sector, write_sector, NULL, NULL, format_disc};
 
 void c1541_drive_init(PIO sep, PIO shift, int select)
 {
 	pio_sm_config c;
 
-	/* Above all WGATE: let go, and driven so. */
+	/* Above all WGATE: let go, and driven so. Then fdc_wr's machine gets
+	 * both lines, let go too, in one write to each pin. */
 	output(RP2_PIN_WGATE);
 	output(RP2_PIN_WDATA);
+	sep_pio = sep;
+	write_sm = (uint)pio_claim_unused_sm(sep_pio, true);
+	pio_sm_set_pins_with_mask(sep_pio, write_sm, 0, WRITE_PINS);
+	pio_sm_set_pindirs_with_mask(sep_pio, write_sm, WRITE_PINS, WRITE_PINS);
+	for (uint pin = RP2_PIN_WDATA; pin <= RP2_PIN_WGATE; pin++)
+	{
+		io_bank0_hw->io[pin].ctrl = (GPIO_OVERRIDE_INVERT << IO_BANK0_GPIO0_CTRL_OUTOVER_LSB) | (uint32_t)(GPIO_FUNC_PIO0 + pio_get_index(sep_pio));
+	}
 	output(RP2_PIN_STEP);
 	output(RP2_PIN_DIR);
 	output(RP2_PIN_HEAD);
@@ -369,18 +621,23 @@ void c1541_drive_init(PIO sep, PIO shift, int select)
 	input(RP2_PIN_WRPROT);
 	pin_select = select == 0 ? RP2_PIN_P10 : RP2_PIN_P12;
 
-	sep_pio = sep;
 	sep_offset = pio_add_program(sep_pio, &l1_sep_program);
 	sep_sm = (uint)pio_claim_unused_sm(sep_pio, true);
 	c = l1_sep_program_get_config(sep_offset, RP2_PIN_RDATA);
+	/* Eight cells at a time, not 32, so that a header is seen at once. */
+	sm_config_set_in_shift(&c, false, true, 8);
 	pio_sm_init(sep_pio, sep_sm, sep_offset, &c);
+	c = fdc_wr_program_get_config(sep_offset, RP2_PIN_WDATA);
+	pio_sm_init(sep_pio, write_sm, sep_offset, &c);
 
 	shift_pio = shift;
 	shift_offset = pio_add_program(shift_pio, &l1_shift_program);
 	shift_sm = (uint)pio_claim_unused_sm(shift_pio, true);
 	c = l1_shift_program_get_config(shift_offset);
+	sm_config_set_out_shift(&c, false, true, 8);
 	pio_sm_init(shift_pio, shift_sm, shift_offset, &c);
 
 	dma_bits = (uint)dma_claim_unused_channel(true);
 	dma_bytes = (uint)dma_claim_unused_channel(true);
+	dma_write = (uint)dma_claim_unused_channel(true);
 }

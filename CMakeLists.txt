@@ -349,12 +349,14 @@ endforeach()
 # <image>-iectest: a test of its own for the 1541 serial bus (iec_boardtest.c)
 # on a Greaseweazle Next with an empty edge connector. It has no Greaseweazle
 # in it, runs from RAM and leaves the flash alone; load it with picotool.
-# <image>-c1541live: the same with a real disc in the floppy drive.
+# <image>-c1541live: the same with a real disc in the floppy drive;
+# <image>-c1541write: that writes to it.
 if(GW_BOARD STREQUAL "gw_next")
     set(C1541_DOS ${GW}/tools/c1541_dos)
     set(C1541_L1 ${GW}/tools/c1541_l1)
-    # iec_boardtest: with a disc in RAM; c1541_live: with a real one
-    foreach(target iec_boardtest c1541_live)
+    # iec_boardtest: with a disc in RAM; c1541_live: with a real one, only
+    # read; c1541_write: with a real one, written
+    foreach(target iec_boardtest c1541_live c1541_write)
         add_executable(${target}
             ${GW}/src/mcu/rp2350/iec_boardtest.c
             ${GW}/src/mcu/rp2350/iec_rp2350.c
@@ -382,11 +384,20 @@ if(GW_BOARD STREQUAL "gw_next")
     pico_set_program_name(iec_boardtest "1541 serial bus test (${GW_BOARD})")
     set_target_properties(c1541_live PROPERTIES OUTPUT_NAME ${GW_IMAGE}-c1541live)
     pico_set_program_name(c1541_live "1541 live sectors test (${GW_BOARD})")
-    target_sources(c1541_live PRIVATE
-        ${GW}/src/mcu/rp2350/c1541_drive.c
-        ${C1541_DOS}/gcr.c
-        ${C1541_L1}/l1.c)
-    target_include_directories(c1541_live PRIVATE ${C1541_L1} ${GW}/inc/mcu/rp2)
-    target_compile_definitions(c1541_live PRIVATE C1541_LIVE GW_BOARD_NEXT=1)
-    target_link_libraries(c1541_live hardware_dma)
+    set_target_properties(c1541_write PROPERTIES OUTPUT_NAME ${GW_IMAGE}-c1541write)
+    pico_set_program_name(c1541_write "1541 live write test (${GW_BOARD})")
+    target_compile_definitions(c1541_write PRIVATE C1541_WRITE)
+    foreach(target c1541_live c1541_write)
+        target_sources(${target} PRIVATE
+            ${GW}/src/mcu/rp2350/c1541_drive.c
+            ${C1541_DOS}/gcr.c
+            ${C1541_L1}/l1.c)
+        pico_generate_pio_header(${target} ${GW}/hardware/next-fdc/fdc_engine/src/fdc_flux.pio)
+        target_include_directories(${target} PRIVATE
+            ${C1541_L1}
+            ${GW}/inc/mcu/rp2
+            ${GW}/hardware/next-fdc/fdc_engine/src)
+        target_compile_definitions(${target} PRIVATE C1541_LIVE GW_BOARD_NEXT=1)
+        target_link_libraries(${target} hardware_dma)
+    endforeach()
 endif()

@@ -56,6 +56,11 @@ unsigned port_ours(void)
 	return ours;
 }
 
+unsigned port_pins(void)
+{
+	return use_pio ? iec_sim_out(&board) : ours;
+}
+
 void port_settle(void)
 {
 }

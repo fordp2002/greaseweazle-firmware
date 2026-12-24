@@ -18,6 +18,10 @@
  * loads the directory and the files over the bus. It only reads, and the
  * PC compares what it got with the disc's image.
  *
+ * With C1541_WRITE as well (<image>-c1541write) it writes instead: every
+ * sector of a track in each speed zone, then files over the bus. For a disc
+ * that may be spoilt, and never a real one without its owner's word.
+ *
  * It drives GPIO8 to 10 only after checking that nothing else does, and
  * without C1541_LIVE touches no floppy drive pin.
  *
@@ -29,6 +33,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
@@ -174,6 +179,11 @@ unsigned port_ours(void)
 	return IEC_ATN | (gpio_get(IEC_PIN_CLK_OUT) ? IEC_CLK : 0) | (gpio_get(IEC_PIN_DATA_OUT) ? IEC_DATA : 0);
 }
 
+unsigned port_pins(void)
+{
+	return port_ours();
+}
+
 void port_measure(int on)
 {
 	/* An edge not seen yet is from before: the wait for this byte, not a bit. */
@@ -251,6 +261,118 @@ void port_give_up(void)
 #ifdef C1541_LIVE
 
 static uint32_t longest_decode;
+
+static void finish(void)
+{
+	port_end();
+	port_log("sectors read %u, %u of them there already; %u seeks, %u overruns\n", c1541_stats.reads, c1541_stats.at_once, c1541_stats.seeks, c1541_stats.overruns);
+	port_log("longest sector read %lu ms; longest decode %lu us, most words waiting %lu\n", (unsigned long)(c1541_stats.longest_us / 1000), (unsigned long)longest_decode, (unsigned long)c1541_stats.longest_poll);
+	port_log("sectors written %u, %u wrong; %u headers let by; WGATE at most %lu ns late, on for %lu us at most\n", c1541_stats.writes, c1541_stats.bad_writes, c1541_stats.passed_by, (unsigned long)c1541_stats.latest_ns, (unsigned long)c1541_stats.gate_us);
+	CHECK(c1541_stats.overruns == 0);
+	CHECK(c1541_stats.bad_writes == 0);
+	show("ATN pulled to DATA pulled", &atn_answer);
+	show("bit: CLK pulled", &clk_low);
+	show("bit: CLK released", &clk_high);
+	port_log(failures ? "RESULT: %d checks failed\n" : "RESULT: all checks passed\n", failures);
+	port_give_up();
+}
+
+#ifdef C1541_WRITE
+
+/* Bytes the PC can make too. */
+static void pattern(uint32_t seed, uint8_t *buf, unsigned length)
+{
+	for (unsigned i = 0; i < length; i++)
+	{
+		seed = seed * 1664525u + 1013904223u;
+		buf[i] = (uint8_t)(seed >> 24);
+	}
+}
+
+static int status_starts(const char *want)
+{
+	char status[48];
+
+	bus_status(status, sizeof(status));
+	if (strncmp(status, want, strlen(want)) != 0)
+	{
+		port_log("status %s\n", status);
+		return 0;
+	}
+	return 1;
+}
+
+/* SAVE a file, and LOAD it back. */
+static void save(const char *name, unsigned length)
+{
+	static uint8_t file[3000];
+	uint32_t crc;
+	uint32_t start = time_us_32();
+	uint32_t saved;
+	unsigned n;
+
+	pattern(length, file, length);
+	bus_save(name, file, length);
+	CHECK(status_starts("00, OK"));
+	saved = time_us_32();
+	n = bus_load(name, &crc, NULL, 0);
+	CHECK(status_starts("00, OK"));
+	CHECK(n == length && crc == ~bus_crc32(0xffffffffu, file, length));
+	port_log("saved %s: %u bytes in %lu ms, loaded in %lu ms\n", name, length, (unsigned long)((saved - start) / 1000), (unsigned long)((time_us_32() - saved) / 1000));
+}
+
+static void c64_side(void)
+{
+	static const bus_run_t how = {1, 0, 0, 1, 1};
+
+	m33_hw->demcr |= M33_DEMCR_TRCENA_BITS;
+	m33_hw->dwt_ctrl |= M33_DWT_CTRL_CYCCNTENA_BITS;
+	bus_patience = 10000000;
+	bus_begin(&how, &c1541_disc);
+	CHECK(status_starts("73,CBM DOS"));
+	bus_command("N0:LIVE WRITE");
+	CHECK(status_starts("00, OK"));
+	save("ONE", 254);
+	save("TWO", 2000);
+	bus_command("S0:ONE");
+	CHECK(status_starts("01, FILES SCRATCHED,01"));
+	save("THREE", 1500);
+	/* new headers: refused, and nothing written */
+	bus_command("N0:NEVER,XX");
+	CHECK(status_starts("26,"));
+	finish();
+}
+
+/* Every sector of a track in each zone, with no bus: core 0 alone. */
+static void disc_first(void)
+{
+	static const uint8_t tracks[] = {1, 20, 28, 35};
+	static uint8_t buf[256];
+
+	for (unsigned i = 0; i < sizeof(tracks); i++)
+	{
+		unsigned track = tracks[i];
+		uint32_t start = time_us_32();
+
+		for (unsigned sector = 0; sector < dos_sectors(track); sector++)
+		{
+			int error;
+
+			pattern(track * 256 + sector, buf, sizeof(buf));
+			error = c1541_disc.write(c1541_disc.ctx, track, sector, buf);
+			if (error != 0)
+			{
+				/* One failure is enough to stop at. */
+				port_log("track %u sector %u: write error %d\n", track, sector, error);
+				failures = 20;
+				return;
+			}
+		}
+		port_log("track %u written, %lu ms\n", track, (unsigned long)((time_us_32() - start) / 1000));
+	}
+}
+
+#else
 
 /* The files of a directory listing, loaded one by one. */
 static void load_files(const uint8_t *listing, unsigned length, uint32_t start)
@@ -330,19 +452,11 @@ static void c64_side(void)
 	port_run(6000000);
 	bus_load("$", &again, NULL, 0);
 	CHECK(again == crc);
-	port_end();
-	port_log("sectors read %u, %u of them there already; %u seeks, %u overruns\n", c1541_stats.reads, c1541_stats.at_once, c1541_stats.seeks, c1541_stats.overruns);
-	port_log("longest sector read %lu ms; longest decode %lu us, most words waiting %lu\n", (unsigned long)(c1541_stats.longest_us / 1000), (unsigned long)longest_decode, (unsigned long)c1541_stats.longest_poll);
-	CHECK(c1541_stats.overruns == 0);
-	show("ATN pulled to DATA pulled", &atn_answer);
-	show("bit: CLK pulled", &clk_low);
-	show("bit: CLK released", &clk_high);
-	port_log(failures ? "RESULT: %d checks failed\n" : "RESULT: all checks passed\n", failures);
-	port_give_up();
+	finish();
 }
 
 /* The whole disc, with no bus: core 0 alone. */
-static void read_tracks(void)
+static void disc_first(void)
 {
 	static uint8_t buf[256];
 
@@ -370,6 +484,8 @@ static void read_tracks(void)
 		port_log("track %u: crc %08lx, %lu ms\n", track, (unsigned long)~crc, (unsigned long)((time_us_32() - start) / 1000));
 	}
 }
+
+#endif
 
 #else
 
@@ -529,7 +645,7 @@ int main(void)
 		iec_rp2350_init(&hw, pio1);
 #ifdef C1541_LIVE
 		c1541_drive_init(pio2, pio1, DRIVE_SELECT);
-		read_tracks();
+		disc_first();
 #else
 		/* l1_shift has its place in this block too: do all four fit? */
 		pio_add_program(pio1, &l1_shift_program);

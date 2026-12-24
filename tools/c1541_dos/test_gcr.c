@@ -88,6 +88,58 @@ static void send_data(unsigned sector, int flip)
 	gap();
 }
 
+/* What we write: bit by bit through the 1541's SYNC detector and shift
+ * register, as the read electronics would see it. */
+static void send_block(const uint16_t *words)
+{
+	unsigned ones = 0;
+	unsigned bits = 0;
+	unsigned n = 0;
+	int i;
+
+	for (i = 0; i < GCR_BLOCK_CELLS; i++)
+	{
+		unsigned bit = words[i / 16] >> (15 - i % 16) & 1u;
+
+		ones = bit ? ones + 1 : 0;
+		if (ones >= 10)
+		{
+			if (ones == 10)
+			{
+				gcr_sync(&g);
+			}
+			n = 0;
+			continue;
+		}
+		bits = bits << 1 | bit;
+		if (++n == 8)
+		{
+			gcr_byte(&g, (uint8_t)bits);
+			n = 0;
+		}
+	}
+}
+
+static void written(void)
+{
+	static uint16_t words[GCR_BLOCK_WORDS + 1];
+	unsigned s;
+
+	for (s = 0; s < GCR_SECTORS; s++)
+	{
+		words[GCR_BLOCK_WORDS] = 0x1234;
+		gcr_make_block(sectors[s], words);
+		CHECK(words[GCR_BLOCK_WORDS] == 0x1234);
+		gcr_start(&g, 7);
+		send_header(7, s, 'A', -1);
+		CHECK(gcr_after_header(&g, s) && !gcr_after_header(&g, s + 1));
+		send_block(words);
+		CHECK(g.syncs == 2 && g.good == 1u << s && memcmp(g.data[s], sectors[s], 256) == 0);
+		gcr_forget(&g, s);
+		CHECK(g.good == 0 && !gcr_after_header(&g, s));
+	}
+}
+
 static void made_here(void)
 {
 	unsigned s;
@@ -216,6 +268,7 @@ static void from_l1(const char *path)
 int main(int argc, char **argv)
 {
 	made_here();
+	written();
 	if (argc > 1)
 	{
 		from_l1(argv[1]);

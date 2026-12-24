@@ -36,6 +36,7 @@ enum
 	S_RX_LOW,     /* CLK pulled between bits */
 	S_RX_HIGH,    /* a bit has been taken */
 	S_RX_ACK,     /* about to accept the byte */
+	S_RX_TAKE,    /* accepted, and the lines say so: now see to it */
 	S_TX_TURN,    /* after TALK: wait for the C64 to let CLK go */
 	S_TX_TURN2,
 	S_TX_NEXT,    /* fetch the next byte */
@@ -277,6 +278,15 @@ int iec_step(iec_t *dev, uint32_t now, unsigned lines)
 	/* The hardware remembers an ATN that has come and gone. */
 	int held = dev->phy != 0 && dev->phy->held(dev->phy_ctx);
 
+	if (dev->state == S_RX_TAKE)
+	{
+		/* The byte may need the disc for half a second, and the C64 waits
+		 * only 1 ms to see it accepted, so the caller has set the lines
+		 * first. Before ATN is looked at, or the byte would be lost. */
+		received(dev, now);
+		go(dev, S_RX_READY);
+		return 1;
+	}
 	if ((!atn || held) && !dev->in_atn)
 	{
 		if (dev->state == S_TX_SENDING && dev->phy->tx(dev->phy_ctx) == IEC_TX_ACCEPTED)
@@ -431,10 +441,14 @@ int iec_step(iec_t *dev, uint32_t now, unsigned lines)
 			if (due(dev, now))
 			{
 				dev->pull_data = 1;
-				received(dev, now);
-				go(dev, S_RX_READY);
+				go(dev, S_RX_TAKE);
 				return 1;
 			}
+		}
+		break;
+		case S_RX_TAKE:
+		{
+			/* done above */
 		}
 		break;
 		case S_TX_TURN:

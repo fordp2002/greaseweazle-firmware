@@ -30,4 +30,4 @@ makes the CPU up to that much late; both can be given to the baseline and to
 On the board (`gw-next` branch): `src/mcu/rp2350/iec_rp2350.c` is the hardware under
 `iec_pio.c`, and `scripts/rp2350/iec_boardtest.py` runs the bus tests on a Greaseweazle
 Next. With `--live disc.d64` the disc is a real one, in the floppy drive
-(`src/mcu/rp2350/c1541_drive.c`). This folder is kept the same on both branches.
+(`src/mcu/rp2350/c1541_drive.c`), and with `--write disc.d64` it is written to. This folder is kept the same on both branches.

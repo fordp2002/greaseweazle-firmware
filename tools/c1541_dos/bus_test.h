@@ -45,6 +45,10 @@ void bus_tests(const bus_run_t *how);
 void bus_begin(const bus_run_t *how, const dos_disc_t *disc);
 /* As LOAD does it: returns the length, and keeps the first max bytes. */
 unsigned bus_load(const char *name, uint32_t *crc, uint8_t *keep, unsigned max);
+/* As SAVE does it */
+void bus_save(const char *name, const uint8_t *data, unsigned length);
+/* PRINT#15 */
+void bus_command(const char *text);
 /* Start with 0xffffffff; the CRC is the result inverted. */
 uint32_t bus_crc32(uint32_t crc, const uint8_t *data, unsigned length);
 /* The error channel's text */
@@ -60,6 +64,8 @@ void port_run(uint32_t us);
 /* The drive's outputs, and time for real lines to follow a change. */
 unsigned port_ours(void);
 void port_settle(void);
+/* The outputs at this instant, asked from inside the drive */
+unsigned port_pins(void);
 /* In the drive, when atn_in_disc is set: a slow read */
 void port_slow_read(void);
 /* In the C64: has it begun? Then ATN is pulled. */
