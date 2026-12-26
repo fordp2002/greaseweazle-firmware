@@ -16,8 +16,25 @@ all: vice_drive
 iec.pio.h: iec.pio
 	$(PIOASM) -o c-sdk $< $@
 
-vice_drive: vice_drive.c disc_model.c disc_model.h $(SOURCES) $(HEADERS)
-	$(CC) $(CFLAGS) -o $@ vice_drive.c disc_model.c $(SOURCES)
+# Real discs need the C client, which only the test-code branch has.
+GWL = ../gwl_client
+FAKE = $(GWL)/tests/fake_gw.c $(GWL)/gwl_client.c
+ifneq ($(wildcard $(GWL)/gwl_client.c),)
+GW_FLAGS = -DWITH_GW -I$(GWL)
+GW_SOURCES = gw_disc.c
+GW_PORT = gw_disc_clock.c $(GWL)/gwl_client.c $(GWL)/gwl_port_posix.c
+GW_TESTS = test_gw_disc
+endif
+
+vice_drive: vice_drive.c disc_model.c disc_model.h $(GW_SOURCES) $(GW_PORT) $(SOURCES) $(HEADERS)
+	$(CC) $(CFLAGS) $(GW_FLAGS) -o $@ vice_drive.c disc_model.c $(GW_SOURCES) $(GW_PORT) $(SOURCES)
+
+# The same on a fake Greaseweazle, holding the disc of FAKE_D64
+vice_drive_fake: vice_drive.c fake_board.c gw_disc.c gw_disc_clock.c disc_model.c $(FAKE) $(SOURCES) $(HEADERS)
+	$(CC) $(CFLAGS) $(GW_FLAGS) -I$(GWL)/tests -o $@ vice_drive.c fake_board.c gw_disc.c gw_disc_clock.c disc_model.c $(FAKE) $(SOURCES)
+
+test_gw_disc: test_gw_disc.c gw_disc.c gw_disc.h dos.c dos.h $(FAKE)
+	$(CC) $(CFLAGS) $(GW_FLAGS) -I$(GWL)/tests -fsanitize=address,undefined -o $@ test_gw_disc.c gw_disc.c dos.c $(FAKE)
 
 test_dos: test_dos.c bus_test.c bus_test.h $(SOURCES) $(HEADERS)
 	$(CC) $(CFLAGS) -fsanitize=address,undefined -o $@ test_dos.c bus_test.c $(SOURCES)
@@ -28,12 +45,13 @@ test_gcr: test_gcr.c gcr.c gcr.h dos.c dos.h iec.h
 test_disc_model: test_disc_model.c disc_model.c disc_model.h dos.c dos.h iec.h
 	$(CC) $(CFLAGS) -fsanitize=address,undefined -o $@ test_disc_model.c disc_model.c dos.c
 
-test: test_dos test_gcr test_disc_model
+test: test_dos test_gcr test_disc_model $(GW_TESTS)
+	$(if $(GW_TESTS),./test_gw_disc 2>/dev/null)
 	./test_gcr
 	./test_disc_model
 	@seq 0 8 | xargs -P 9 -n 1 ./test_dos
 
 clean:
-	rm -f vice_drive test_dos test_gcr test_disc_model iec.pio.h
+	rm -f vice_drive vice_drive_fake test_gw_disc test_dos test_gcr test_disc_model iec.pio.h
 
 .PHONY: all test clean

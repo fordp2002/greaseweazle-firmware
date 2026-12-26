@@ -6,11 +6,17 @@
  * SPDX-License-Identifier: MIT
  *
  * usage: vice_drive [-w] [-s us | -r ms] [-p [-l us]] socket disc.d64
- *   -w      writes go to the image file (else the disc is write protected)
+ *        vice_drive [-w] -g board [-u unit] [-2] [-t] [-p [-l us]] socket
+ *   -w      writes go to the disc (else it is write protected)
  *   -s us   time to read or write a sector (default 0: the disc's own
  *           speed is not modelled)
  *   -r ms   the time the board's drive takes, modelled (disc_model.h); ms:
  *           from motor on to the first readable sector (0 on the Gotek)
+ *   -g board  a real disc, on a Greaseweazle (gw_disc.h): a port's path, a
+ *           serial number's start, or any
+ *   -u unit the drive select (default 0)
+ *   -2      an 80-track drive with a 40-track disc: two steps to a track
+ *   -t      write whole tracks, even if the board can write single sectors
  *   -p      the bit timing in PIO, simulated (iec.pio), as on the board
  *   -l us   with -p, the CPU acts up to this much late, at random
  *
@@ -20,6 +26,8 @@
  * answer, so both sides stay in step to the cycle.
  */
 
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +36,9 @@
 #include <unistd.h>
 #include "disc_model.h"
 #include "dos.h"
+#ifdef WITH_GW
+#include "gw_disc.h"
+#endif
 #include "iec_sim.h"
 
 #define PAL_HZ 985248
@@ -55,6 +66,10 @@ struct image
 };
 
 static image_t image;
+static volatile sig_atomic_t stopped;
+#ifdef WITH_GW
+static gw_disc_t real;
+#endif
 static dos_t dos;
 static iec_t bus;
 static iec_hw_t board;
@@ -163,6 +178,47 @@ static uint32_t image_busy(void *ctx)
 	return us;
 }
 
+#ifdef WITH_GW
+static int real_read(void *ctx, unsigned track, unsigned sector, uint8_t *buf)
+{
+	return gw_disc_read(ctx, track, sector, buf);
+}
+
+static int real_write(void *ctx, unsigned track, unsigned sector, const uint8_t *buf)
+{
+	return gw_disc_write(ctx, track, sector, buf);
+}
+
+static int real_format(void *ctx, const uint8_t *id)
+{
+	return gw_disc_format(ctx, id);
+}
+#endif
+
+static void stop(int sig)
+{
+	(void)sig;
+	stopped = 1;
+}
+
+/* Wait for VICE, and see to the drive's motor meanwhile. 0: stop. */
+static int wait_for_vice(int fd)
+{
+	struct pollfd p = {.fd = fd, .events = POLLIN};
+
+	while (!stopped)
+	{
+#ifdef WITH_GW
+		gw_disc_idle(&real);
+#endif
+		if (poll(&p, 1, 500) > 0)
+		{
+			return 1;
+		}
+	}
+	return 0;
+}
+
 static int transfer(int fd, message_t *m, int sending)
 {
 	size_t done = 0;
@@ -184,7 +240,7 @@ static void serve(int fd)
 {
 	message_t m;
 
-	while (transfer(fd, &m, 0))
+	while (wait_for_vice(fd) && transfer(fd, &m, 0))
 	{
 		uint32_t now = (uint32_t)m.cycle;
 		int atn = (m.lines & IEC_ATN) != 0;
@@ -233,8 +289,9 @@ int main(int argc, char **argv)
 	int listener;
 	int fd;
 	int opt;
+	int use_image = 1;
 
-	while ((opt = getopt(argc, argv, "ws:r:pl:")) != -1)
+	while ((opt = getopt(argc, argv, "ws:r:pl:g:u:2t")) != -1)
 	{
 		if (opt == 'w')
 		{
@@ -250,6 +307,24 @@ int main(int argc, char **argv)
 			disc_model_init(&image.model, (uint32_t)atoi(optarg) * 1000);
 			disc.format = image_format;
 		}
+#ifdef WITH_GW
+		else if (opt == 'g')
+		{
+			real.where = optarg;
+		}
+		else if (opt == 'u')
+		{
+			real.unit = atoi(optarg);
+		}
+		else if (opt == '2')
+		{
+			real.step = 2;
+		}
+		else if (opt == 't')
+		{
+			real.whole_tracks = 1;
+		}
+#endif
 		else if (opt == 'p')
 		{
 			use_pio = 1;
@@ -263,17 +338,38 @@ int main(int argc, char **argv)
 			return 2;
 		}
 	}
-	if (argc - optind != 2 || strlen(argv[optind]) >= sizeof(addr.sun_path))
+#ifdef WITH_GW
+	use_image = real.where == NULL;
+#endif
+	if (argc - optind != 1 + use_image || strlen(argv[optind]) >= sizeof(addr.sun_path))
 	{
-		fprintf(stderr, "usage: vice_drive [-w] [-s us | -r ms] [-p [-l us]] socket disc.d64\n");
+		fprintf(stderr, "usage: vice_drive [-w] [-s us | -r ms] [-p [-l us]] socket disc.d64\n"
+		        "       vice_drive [-w] -g board [-u unit] [-2] [-t] [-p [-l us]] socket\n");
 		return 2;
 	}
-	image.file = fopen(argv[optind + 1], image.writable ? "r+b" : "rb");
-	if (image.file == NULL || fread(image.data, sizeof(image.data), 1, image.file) != 1)
+	if (use_image)
+	{
+		image.file = fopen(argv[optind + 1], image.writable ? "r+b" : "rb");
+	}
+	if (use_image && (image.file == NULL || fread(image.data, sizeof(image.data), 1, image.file) != 1))
 	{
 		fprintf(stderr, "vice_drive: cannot read a 35-track .d64 from %s\n", argv[optind + 1]);
 		return 1;
 	}
+#ifdef WITH_GW
+	if (!use_image)
+	{
+		dos_disc_t on_board = {real_read, real_write, NULL, &real, real_format};
+
+		real.step += real.step == 0;
+		real.writable = image.writable;
+		if (gw_disc_open(&real) != 0)
+		{
+			return 1;
+		}
+		disc = on_board;
+	}
+#endif
 	dos_init(&dos, &disc);
 	iec_init(&bus, &dos_iec_ops, &dos, 8, PAL_HZ);
 	if (use_pio)
@@ -281,6 +377,8 @@ int main(int argc, char **argv)
 		iec_sim_init(&board, &bus, 0, latency, 0);
 	}
 
+	signal(SIGINT, stop);
+	signal(SIGTERM, stop);
 	strcpy(addr.sun_path, argv[optind]);
 	listener = socket(AF_UNIX, SOCK_STREAM, 0);
 	if (listener < 0 || bind(listener, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(listener, 1) != 0)
@@ -288,12 +386,15 @@ int main(int argc, char **argv)
 		perror("vice_drive: socket");
 		return 1;
 	}
-	fd = accept(listener, NULL, NULL);
+	fd = wait_for_vice(listener) ? accept(listener, NULL, NULL) : -1;
 	if (fd >= 0)
 	{
 		serve(fd);
 		close(fd);
 	}
+#ifdef WITH_GW
+	gw_disc_close(&real);
+#endif
 	close(listener);
 	unlink(argv[optind]);
 	return 0;
