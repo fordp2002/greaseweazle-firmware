@@ -371,7 +371,49 @@ EOI, misses our first bit, and waits for ever for the eighth. A checkpoint on th
 KERNAL's EOI branch showed this. On the bus it can be hidden: a first bit of 0 already
 holds DATA down.
 
-## 12. Next
+## 12. VICE on a real disc
+
+**Status (26 December 2026):** works on the Gotek, with the Greaseweazle Next. **Not yet run on
+a real drive.**
+
+    VICE (the C64) -- socket --> our DOS (vice_drive) -- USB --> Greaseweazle Logical --> drive
+
+    tools/c1541_dos/vice_real_disc.py --drive 1            read only
+    tools/c1541_dos/vice_real_disc.py --drive 1 --write    the C64 may write and format
+
+It needs the private VICE build and firmware 2.14 or later. VICE waits while the disc is
+read, so the real drive's speed is what you see. Fast loaders that send code to the drive do
+not work, as in §2.
+
+- **`gw_disc.c`** reads a whole track at a time (command 64) and keeps it for 3 s. The motor
+  stops after 5 s.
+- **Writes:** with the FDC image, only the sector's own data block (83), as a 1541 does.
+  Other boards write the whole track again (66), and refuse (error 25) if any other sector
+  of it can't be read, as it would be lost. That means many more writes to the disc, so
+  **for real discs use the FDC image.**
+- **Every write is read back,** the sectors beside it too.
+- **Another disc** is noticed by its disk ID: error 29, and nothing is written. Two discs
+  with the same ID can't be told apart (`ISSUES.md` no. 1).
+- **`gwl_client`** gained 1541 GCR in Read Track and Write Track, and Write Sectors FDC.
+- **Not tested by this:** the board's PIO bus and live sector reader (§6, §7).
+
+| Check | Result |
+|---|---|
+| `test_gw_disc` (in `make test`): the DOS on a fake board, both ways of writing, errors, disc and board taken away | Pass; nine planted faults all caught |
+| The whole baseline and `test_vice.py` through the fake board | The same as the 1541 |
+| `test_real_disc.py --fake` | Pass |
+| **`test_real_disc.py` on the Gotek,** firmware 2.15 on the Next: | |
+| Status, directory and all 26 files of slot 400 | The same as the 1541's |
+| The disc changed between two directories of one C64 session | The new disc is read, and a file loads from it |
+| SAVE, `@` replace, scratch, `N0:NAME,ID`, SAVE and VERIFY on slot 941, by single sectors and by whole tracks | Every screen as on a `.d64`; the disc read back by stock flux is that `.d64`. Under a minute each |
+
+**A fault the Gotek found:** another program using the board between two of ours (here the
+image selector) resets its bus type, and every read then failed. It is now set each time
+the motor starts.
+
+**Not tested yet:** real discs, the V4.1, and a disc taken out during a read.
+
+## 13. Next
 
 1. **Real discs**, on the owner's word, once the TEAC FD-55FR is repaired.
 2. **The C64 core:** ask its developer whether it can put ATN, CLK and DATA out as plain

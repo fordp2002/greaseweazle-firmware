@@ -30,6 +30,7 @@
 #define CMD_SET_BUS_TYPE   14
 #define CMD_READ_TRACK     64
 #define CMD_WRITE_TRACK    66
+#define CMD_WRITE_SECTORS_FDC 83
 
 #define GETINFO_FIRMWARE    0
 #define GETINFO_LOGICAL    64
@@ -557,7 +558,7 @@ const char *gwl_strerror(int rc)
 
 const char *gwl_sector_status(int status)
 {
-	static const char *const names[] = { "OK", "not found", "ID CRC error", "no data", "data CRC error", "deleted" };
+	static const char *const names[] = { "OK", "not found", "ID CRC error", "no data", "data CRC error", "deleted", "read back wrong", "not written" };
 
 	if ((status < 0) || (status >= (int)(sizeof(names) / sizeof(names[0]))))
 	{
@@ -618,12 +619,48 @@ int gwl_head(gwl *g, int head)
 	return command(g, CMD_HEAD, &arg, 1, TIMEOUT_COMMAND);
 }
 
+/* The reply in g->buf: size is the data bytes of each sector, or 0. */
+static int parse_track(gwl *g, unsigned int count, size_t size, gwl_track *track)
+{
+	const uint8_t *p = g->buf;
+	unsigned int i;
+
+	if (p[1] != count)
+	{
+		return GWL_E_PROTOCOL;
+	}
+	track->status = p[0];
+	track->nr_good = p[2];
+	track->nr_cached = p[3];
+	track->revs_used = p[4];
+	track->last_c = p[5];
+	track->last_h = p[6];
+	track->index_us = get32(&p[8]);
+	track->elapsed_us = get32(&p[12]);
+	track->cell_ns = get16(&p[16]);
+	track->count = (uint8_t)count;
+	for (i = 0; i < count; i++)
+	{
+		const uint8_t *s = g->buf + RESULT_BYTES + i * SECTOR_BYTES;
+		gwl_sector *sec = &track->sector[i];
+
+		sec->status = s[0];
+		sec->c = s[1];
+		sec->h = s[2];
+		sec->r = s[3];
+		sec->n = s[4];
+		sec->attempts = s[5];
+		sec->data_crc = get16(&s[6]);
+		sec->data = size ? g->buf + RESULT_BYTES + count * SECTOR_BYTES + i * size : NULL;
+	}
+	return track->status;
+}
+
 int gwl_read_track(gwl *g, const gwl_read *req, gwl_track *track)
 {
 	uint8_t args[10];
 	size_t size, reply;
-	unsigned int revs, i;
-	const uint8_t *p;
+	unsigned int revs;
 	int rc;
 
 	memset(track, 0, sizeof(*track));
@@ -659,36 +696,7 @@ int gwl_read_track(gwl *g, const gwl_read *req, gwl_track *track)
 		return rc;
 	}
 
-	p = g->buf;
-	if (p[1] != req->count)
-	{
-		return GWL_E_PROTOCOL;
-	}
-	track->status = p[0];
-	track->nr_good = p[2];
-	track->nr_cached = p[3];
-	track->revs_used = p[4];
-	track->last_c = p[5];
-	track->last_h = p[6];
-	track->index_us = get32(&p[8]);
-	track->elapsed_us = get32(&p[12]);
-	track->cell_ns = get16(&p[16]);
-	track->count = req->count;
-	for (i = 0; i < req->count; i++)
-	{
-		const uint8_t *s = g->buf + RESULT_BYTES + i * SECTOR_BYTES;
-		gwl_sector *sec = &track->sector[i];
-
-		sec->status = s[0];
-		sec->c = s[1];
-		sec->h = s[2];
-		sec->r = s[3];
-		sec->n = s[4];
-		sec->attempts = s[5];
-		sec->data_crc = get16(&s[6]);
-		sec->data = g->buf + RESULT_BYTES + req->count * SECTOR_BYTES + i * size;
-	}
-	return track->status;
+	return parse_track(g, req->count, size, track);
 }
 
 int gwl_write_track(gwl *g, const gwl_layout *layout, const gwl_sector_id *ids, const uint8_t *data, gwl_write_result *result)
@@ -720,7 +728,7 @@ int gwl_write_track(gwl *g, const gwl_layout *layout, const gwl_sector_id *ids, 
 	args[7] = layout->gap1;
 	args[8] = layout->gap2;
 	args[9] = layout->gap3;
-	args[10] = layout->gap_byte ? layout->gap_byte : (layout->encoding == GWL_FM ? 0xff : 0x4e);
+	args[10] = layout->gap_byte ? layout->gap_byte : (layout->encoding == GWL_FM ? 0xff : layout->encoding == GWL_C64_GCR ? 0x55 : 0x4e);
 	args[11] = 0;
 
 	/* The sector IDs, then the data, sent in one piece after the ACK. */
@@ -732,8 +740,8 @@ int gwl_write_track(gwl *g, const gwl_layout *layout, const gwl_sector_id *ids, 
 		p[2] = ids[i].r;
 		p[3] = ids[i].n;
 		p[4] = ids[i].deleted ? 1 : 0;
-		p[5] = 0;
-		p[6] = 0;
+		p[5] = ids[i].disk_id[0];
+		p[6] = ids[i].disk_id[1];
 		p[7] = 0;
 		p += SECTOR_BYTES;
 	}
@@ -759,4 +767,48 @@ int gwl_write_track(gwl *g, const gwl_layout *layout, const gwl_sector_id *ids, 
 	result->index_us = get32(&raw[4]);
 	result->elapsed_us = get32(&raw[8]);
 	return result->status;
+}
+
+int gwl_write_sectors(gwl *g, const gwl_preset *req, const uint8_t *data, gwl_track *track)
+{
+	uint8_t args[9];
+	size_t total, reply;
+	unsigned int revs = req->max_revs ? req->max_revs : 3;
+	int rc;
+
+	memset(track, 0, sizeof(*track));
+	if ((req->count == 0) || (req->size_code > 7))
+	{
+		return GWL_E_ARGS;
+	}
+	total = (size_t)req->count << (7 + req->size_code);
+	reply = RESULT_BYTES + (size_t)req->count * SECTOR_BYTES;
+	if ((total > g->buf_size) || (reply > g->buf_size))
+	{
+		return GWL_E_ARGS;
+	}
+	put16(args, req->preset);
+	args[2] = req->cyl;
+	args[3] = req->head;
+	args[4] = req->first;
+	args[5] = req->count;
+	args[6] = req->flags;
+	args[7] = req->max_revs;
+	args[8] = 0;
+	rc = command(g, CMD_WRITE_SECTORS_FDC, args, sizeof(args), TIMEOUT_COMMAND);
+	if (rc != GWL_OK)
+	{
+		return rc;
+	}
+	if (gwl_port_write(g->port, data, total) != 0)
+	{
+		return GWL_E_PORT;
+	}
+	/* max_revs is counted for each sector, and again for the check. */
+	rc = read_all(g, g->buf, reply, TIMEOUT_SLACK + 2 * (revs + 1) * req->count * MS_PER_REV + 2000 + line_ms(g, total + reply));
+	if (rc != GWL_OK)
+	{
+		return rc;
+	}
+	return parse_track(g, req->count, 0, track);
 }

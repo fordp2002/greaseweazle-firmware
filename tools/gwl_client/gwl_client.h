@@ -73,6 +73,7 @@
 /* Encodings. */
 #define GWL_FM  0
 #define GWL_MFM 1
+#define GWL_C64_GCR 6    /* Commodore 1541 (2.14 and up): see gwl_read_track */
 
 /* Read flags. */
 #define GWL_ANY_CYL   0x01    /* don't check the C of each ID */
@@ -86,6 +87,14 @@
 #define GWL_SEC_NO_DATA   3    /* a good ID, but no data field after it */
 #define GWL_SEC_DATA_CRC  4    /* the data CRC was always bad: data is the last copy */
 #define GWL_SEC_DELETED   5    /* good data under a deleted data mark */
+#define GWL_SEC_VERIFY_FAIL 6  /* gwl_write_sectors: read back wrong */
+#define GWL_SEC_NOT_WRITTEN 7  /* gwl_write_sectors */
+
+/* Format presets (the firmware's tools/presets/registry.txt). */
+#define GWL_PRESET_1541   121
+
+/* gwl_write_sectors flags. */
+#define GWL_WRITE_VERIFY  0x20 /* read each sector back and compare */
 
 /* Feature bits (gwl_info.features, 2.05 and up). */
 #define GWL_FEAT_LOGICAL      0x01
@@ -104,6 +113,7 @@ typedef struct gwl_track gwl_track;
 typedef struct gwl_layout gwl_layout;
 typedef struct gwl_sector_id gwl_sector_id;
 typedef struct gwl_write_result gwl_write_result;
+typedef struct gwl_preset gwl_preset;
 
 struct gwl_info
 {
@@ -141,7 +151,8 @@ struct gwl_sector
 	uint8_t status;            /* GWL_SEC_* */
 	uint8_t c, h, r, n;        /* its ID field as read */
 	uint8_t attempts;
-	uint16_t data_crc;         /* the data CRC on the disc */
+	uint16_t data_crc;         /* the data CRC on the disc; GWL_C64_GCR: the disk
+	                            * ID, BAM byte A2 in the low byte */
 	const uint8_t *data;       /* 128 << N bytes (zeros if not read) */
 };
 
@@ -170,13 +181,14 @@ struct gwl_layout
 	uint8_t count;             /* sectors */
 	uint8_t size_code;         /* N, the same for every sector */
 	uint8_t gap4a, gap1, gap2, gap3;
-	uint8_t gap_byte;          /* 0: FM 0xFF, MFM 0x4E */
+	uint8_t gap_byte;          /* 0: FM 0xFF, MFM 0x4E, C64 GCR 0x55 */
 };
 
 struct gwl_sector_id
 {
 	uint8_t c, h, r, n;
 	uint8_t deleted;           /* 1: deleted data mark */
+	uint8_t disk_id[2];        /* GWL_C64_GCR: the disk ID, BAM bytes A2, A3 */
 };
 
 struct gwl_write_result
@@ -185,6 +197,17 @@ struct gwl_write_result
 	uint16_t track_bytes;
 	uint32_t index_us;
 	uint32_t elapsed_us;
+};
+
+/* Sectors of a format preset, by position on the track from 0. */
+struct gwl_preset
+{
+	uint16_t preset;
+	uint8_t cyl, head;         /* logical: the head is moved by gwl_seek */
+	uint8_t first, count;
+	uint8_t flags;             /* GWL_WRITE_* */
+	uint8_t max_revs;          /* 0: 3 */
+	uint8_t size_code;         /* the preset's own N */
 };
 
 /* Open the Greaseweazle on port (a path, or NULL to find the first one),
@@ -234,11 +257,18 @@ int gwl_head(gwl *g, int head);
 /* Read Track. Returns GWL_OK, a host error, the ACK that refused it, or
  * the reply's own status (GWL_ACK_NO_INDEX, ...). track is filled whenever
  * a reply came, whatever its status: sectors read before the disc stopped
- * are kept. */
+ * are kept.
+ * GWL_C64_GCR: cyl_id is the track number, from 1; sectors go from 0, and
+ * size_code is 1. */
 int gwl_read_track(gwl *g, const gwl_read *req, gwl_track *track);
 
 /* Write Track: ids[i] and count x (128 << N) bytes of data, in the order
  * they go on the track. */
 int gwl_write_track(gwl *g, const gwl_layout *layout, const gwl_sector_id *ids, const uint8_t *data, gwl_write_result *result);
+
+/* Write Sectors FDC (83): only these sectors' data blocks, as a disc
+ * controller does. Needs GWL_FEAT_FDC. data: count x (128 << N) bytes.
+ * track is filled as by a read, with no sector data. */
+int gwl_write_sectors(gwl *g, const gwl_preset *req, const uint8_t *data, gwl_track *track);
 
 #endif

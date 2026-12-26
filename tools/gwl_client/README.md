@@ -10,7 +10,7 @@ The protocol is described in the firmware's `docs/LOGICAL_MODE.md`. This client 
 
 | File | What |
 |---|---|
-| `gwl_client.h`, `gwl_client.c` | The protocol: open and identify, the drive commands, Read Track (64), Write Track (66) |
+| `gwl_client.h`, `gwl_client.c` | The protocol: open and identify, the drive commands, Read Track (64), Write Track (66), Write Sectors FDC (83). FM, MFM, and Commodore 1541 GCR with firmware 2.14 |
 | `gwl_port.h` | The few system-dependent functions: find, open, read with a time limit, write, baud rate, BREAK, flush, close |
 | `gwl_port_posix.c` | Those functions for Linux |
 | `gwl_tool.c` | A command-line tool: `info`, and `read` of one track, over USB or RS232 |

@@ -50,6 +50,17 @@ struct fake_gw
 	uint8_t disc_first, disc_count, disc_n;
 	uint8_t sector_status[256];
 
+	/* A 1541 disc, once c64 is set: its sectors, each header's disk ID, and
+	 * a status for each (GWL_SEC_*; 0 good). */
+	int c64;
+	uint8_t c64_data[36][21][256];
+	uint8_t c64_id[36][21][2];
+	uint8_t c64_status[36][21];
+	int wrprot;
+	int no_disc;
+	int bad_writes;            /* this many writes go wrong, unnoticed */
+	unsigned int track_reads, track_writes, sector_writes;
+
 	/* What happened. */
 	unsigned int bauds[8];
 	unsigned int nr_bauds;
@@ -68,6 +79,9 @@ struct fake_gw
 extern fake_gw fake;
 
 void fake_reset(void);
+
+/* Sectors on a 1541 track. */
+unsigned int fake_c64_sectors(unsigned int track);
 
 /* Leave the first len bytes of a command half-gathered in the board, as a
  * program that stopped mid-command would. */

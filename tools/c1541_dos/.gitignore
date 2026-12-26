@@ -4,3 +4,5 @@ __pycache__/
 iec.pio.h
 test_gcr
 test_disc_model
+vice_drive_fake
+test_gw_disc

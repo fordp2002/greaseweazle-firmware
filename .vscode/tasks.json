@@ -219,6 +219,27 @@
             "problemMatcher": []
         },
         {
+            "label": "VICE: C64 with the real disc in drive 1 (read only)",
+            "type": "shell",
+            "command": "make && ./vice_real_disc.py --drive 1",
+            "options": { "cwd": "${workspaceFolder}/tools/c1541_dos" },
+            "problemMatcher": []
+        },
+        {
+            "label": "Our 1541 DOS: VICE on a simulated Greaseweazle (about 2 minutes)",
+            "type": "shell",
+            "command": "make vice_drive vice_drive_fake && VICE_HOME=~/fordp2002/vice/install-trace ~/.local/share/pipx/venvs/greaseweazle/bin/python test_real_disc.py --fake",
+            "options": { "cwd": "${workspaceFolder}/tools/c1541_dos" },
+            "problemMatcher": []
+        },
+        {
+            "label": "Our 1541 DOS: VICE on the Gotek's disc (WRITES to scratch slot 941 only)",
+            "type": "shell",
+            "command": "make && VICE_HOME=~/fordp2002/vice/install-trace ~/.local/share/pipx/venvs/greaseweazle/bin/python test_real_disc.py",
+            "options": { "cwd": "${workspaceFolder}/tools/c1541_dos" },
+            "problemMatcher": []
+        },
+        {
             "label": "Our 1541 DOS: bus test on the Greaseweazle Next (edge connector empty, about 2 minutes)",
             "type": "shell",
             "command": "scripts/rp2350/build.sh --board next && ~/.local/share/pipx/venvs/greaseweazle/bin/python scripts/rp2350/iec_boardtest.py ${input:nextSerial}",

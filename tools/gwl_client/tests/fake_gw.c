@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../gwl_client.h"
 #include "../gwl_port.h"
 #include "fake_gw.h"
 
@@ -30,6 +31,8 @@ static uint8_t in[1 << 17];
 static size_t in_len;
 static size_t payload_wanted;    /* nonzero: gathering Write Track's payload */
 static uint8_t wt_count;
+static uint8_t ws_track, ws_first;    /* Write Sectors FDC's */
+static int payload_cmd;
 
 void fake_reset(void)
 {
@@ -48,6 +51,11 @@ void fake_reset(void)
 	out_head = out_tail = 0;
 	in_len = 0;
 	payload_wanted = 0;
+}
+
+unsigned int fake_c64_sectors(unsigned int track)
+{
+	return track < 18 ? 21 : track < 25 ? 19 : track < 31 ? 18 : 17;
 }
 
 /* On RS232, what the board sends at another rate than the client's is
@@ -136,8 +144,8 @@ static void get_info(uint8_t index)
 		r[6] = 1;
 		r[7] = 8;
 		put32(&r[8], fake.buf_bytes);
-		put32(&r[12], 3);
-		put32(&r[16], 3);
+		put32(&r[12], fake.c64 ? 0x43 : 3);
+		put32(&r[16], fake.c64 ? 0x43 : 3);
 		send(r, sizeof(r));
 		return;
 	}
@@ -207,6 +215,55 @@ static void read_track(const uint8_t *a)
 	}
 }
 
+/* The head's track is cylinder + 1, as on a 40-track drive. */
+static void read_c64(const uint8_t *a)
+{
+	uint8_t res[20];
+	uint8_t none[256];
+	unsigned int track = (unsigned int)fake.cyl + 1;
+	unsigned int first = a[6], count = a[7], i;
+	uint8_t st[32];
+
+	if (a[8] != 1)
+	{
+		ack(64, GWL_ACK_BAD_SIZE_CODE);
+		return;
+	}
+	fake.track_reads++;
+	ack(64, 0);
+	memset(none, 0, sizeof(none));
+	memset(res, 0, sizeof(res));
+	res[0] = fake.no_disc ? GWL_ACK_NO_INDEX : fake.read_status;
+	res[1] = (uint8_t)count;
+	for (i = 0; i < count; i++)
+	{
+		int there = !fake.no_disc && (track <= 35) && (track == a[4]) && (first + i < fake_c64_sectors(track));
+
+		st[i] = there ? fake.c64_status[track][first + i] : GWL_SEC_NOT_FOUND;
+		res[2] = (uint8_t)(res[2] + (st[i] == 0));
+	}
+	send(res, sizeof(res));
+	for (i = 0; i < count; i++)
+	{
+		uint8_t s[8];
+
+		memset(s, 0, sizeof(s));
+		s[0] = st[i];
+		if (st[i] != GWL_SEC_NOT_FOUND)
+		{
+			s[1] = (uint8_t)track;
+			s[3] = (uint8_t)(first + i);
+			s[4] = 1;
+			memcpy(&s[6], fake.c64_id[track][first + i], 2);
+		}
+		send(s, sizeof(s));
+	}
+	for (i = 0; i < count; i++)
+	{
+		send(st[i] == 0 ? fake.c64_data[track][first + i] : none, 256);
+	}
+}
+
 static uint32_t get32(const uint8_t *p)
 {
 	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -229,9 +286,68 @@ static void set_params(const uint8_t *c, size_t len)
 	ack(c[0], 1);    /* ACK_BAD_COMMAND */
 }
 
+static void store_c64(unsigned int track, unsigned int sector, const uint8_t *data)
+{
+	memcpy(fake.c64_data[track][sector], data, 256);
+	fake.c64_status[track][sector] = 0;
+	if (fake.bad_writes > 0)
+	{
+		fake.bad_writes--;
+		fake.c64_data[track][sector][100] ^= 1;
+	}
+}
+
+static void write_sectors_done(void)
+{
+	uint8_t res[20];
+	unsigned int i;
+
+	fake.sector_writes++;
+	memset(res, 0, sizeof(res));
+	res[1] = wt_count;
+	for (i = 0; i < wt_count; i++)
+	{
+		store_c64(ws_track, ws_first + i, in + 256 * i);
+		if (memcmp(fake.c64_data[ws_track][ws_first + i], in + 256 * i, 256) != 0)
+		{
+			res[0] = GWL_ACK_VERIFY_FAIL;
+		}
+	}
+	send(res, sizeof(res));
+	for (i = 0; i < wt_count; i++)
+	{
+		uint8_t s[8];
+
+		memset(s, 0, sizeof(s));
+		s[0] = res[0] ? GWL_SEC_VERIFY_FAIL : 0;
+		s[1] = ws_track;
+		s[3] = (uint8_t)(ws_first + i);
+		s[4] = 1;
+		memcpy(&s[6], fake.c64_id[ws_track][ws_first + i], 2);
+		send(s, sizeof(s));
+	}
+}
+
 static void write_track_done(void)
 {
 	uint8_t res[16];
+	unsigned int i;
+
+	if (fake.c64)
+	{
+		/* The whole track is new: what was not sent is gone. */
+		unsigned int track = (unsigned int)fake.cyl + 1;
+
+		fake.track_writes++;
+		memset(fake.c64_status[track], GWL_SEC_NOT_FOUND, sizeof(fake.c64_status[track]));
+		for (i = 0; i < wt_count; i++)
+		{
+			const uint8_t *id = in + 8 * i;
+
+			memcpy(fake.c64_id[track][id[2]], &id[5], 2);
+			store_c64(track, id[2], in + 8 * wt_count + 256 * i);
+		}
+	}
 
 	memcpy(fake.written, in, in_len);
 	fake.written_len = in_len;
@@ -305,13 +421,46 @@ static void command(const uint8_t *c, size_t len)
 		break;
 		case 64:
 		{
-			read_track(&c[2]);
+			if (fake.c64 && (c[2] == GWL_C64_GCR))
+			{
+				read_c64(&c[2]);
+			}
+			else
+			{
+				read_track(&c[2]);
+			}
 		}
 		break;
 		case 66:
 		{
+			if (fake.wrprot)
+			{
+				ack(cmd, GWL_ACK_WRPROT);
+				break;
+			}
 			wt_count = c[6];
+			payload_cmd = cmd;
 			payload_wanted = (size_t)c[6] * (8 + ((size_t)128 << c[7]));
+			ack(cmd, 0);
+		}
+		break;
+		case 83:
+		{
+			if (!fake.c64 || !(fake.features & GWL_FEAT_FDC))
+			{
+				ack(cmd, GWL_ACK_NOT_IMPLEMENTED);
+				break;
+			}
+			if (fake.wrprot)
+			{
+				ack(cmd, GWL_ACK_WRPROT);
+				break;
+			}
+			ws_track = (uint8_t)(c[4] + 1);
+			ws_first = c[6];
+			wt_count = c[7];
+			payload_cmd = cmd;
+			payload_wanted = (size_t)wt_count * 256;
 			ack(cmd, 0);
 		}
 		break;
@@ -401,7 +550,14 @@ int gwl_port_write(gwl_port *p, const uint8_t *buf, size_t len)
 		{
 			if (in_len == payload_wanted)
 			{
-				write_track_done();
+				if (payload_cmd == 83)
+				{
+					write_sectors_done();
+				}
+				else
+				{
+					write_track_done();
+				}
 				payload_wanted = 0;
 				in_len = 0;
 			}

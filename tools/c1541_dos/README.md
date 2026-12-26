@@ -18,6 +18,11 @@ the results and the differences from a 1541 are in `docs/VICE_OUR_DOS.md`.
 | `vice_drive.c` | Runs them on the PC on a `.d64`, in place of VICE's drive 8 |
 | `disc_model.c`, `disc_model.h` | How long the board's drive takes over its sectors, for `vice_drive -r` |
 | `test_disc_model.c` | Compares that with the times measured on the board |
+| `gw_disc.c`, `gw_disc.h`, `gw_disc_clock.c` | A real disc in a drive on a Greaseweazle, for `vice_drive -g` (with `../gwl_client`; `test-code` branch only) |
+| `vice_real_disc.py` | Starts VICE with that disc in drive 8 |
+| `test_gw_disc.c` | Tests it on the fake Greaseweazle of `../gwl_client` |
+| `test_real_disc.py` | The test on the Gotek; `--fake` runs it with no hardware |
+| `board_drive.sh`, `fake_board.c` | For `../vice_baseline`: `OUR_DRIVE=board_drive.sh`, with `GW_BOARD` a real board or `fake` |
 | `bus_test.c`, `bus_test.h` | The bus tests, with a model C64: the same on the PC and on the board |
 | `test_dos.c` | Runs them on the PC, and random work on the DOS; needs no VICE: `make test` |
 | `test_vice.py` | The same BASIC on VICE's 1541 and on ours, compared |
