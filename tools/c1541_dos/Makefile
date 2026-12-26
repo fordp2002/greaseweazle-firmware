@@ -16,8 +16,8 @@ all: vice_drive
 iec.pio.h: iec.pio
 	$(PIOASM) -o c-sdk $< $@
 
-vice_drive: vice_drive.c $(SOURCES) $(HEADERS)
-	$(CC) $(CFLAGS) -o $@ vice_drive.c $(SOURCES)
+vice_drive: vice_drive.c disc_model.c disc_model.h $(SOURCES) $(HEADERS)
+	$(CC) $(CFLAGS) -o $@ vice_drive.c disc_model.c $(SOURCES)
 
 test_dos: test_dos.c bus_test.c bus_test.h $(SOURCES) $(HEADERS)
 	$(CC) $(CFLAGS) -fsanitize=address,undefined -o $@ test_dos.c bus_test.c $(SOURCES)
@@ -25,11 +25,15 @@ test_dos: test_dos.c bus_test.c bus_test.h $(SOURCES) $(HEADERS)
 test_gcr: test_gcr.c gcr.c gcr.h dos.c dos.h iec.h
 	$(CC) $(CFLAGS) -fsanitize=address,undefined -o $@ test_gcr.c gcr.c dos.c
 
-test: test_dos test_gcr
+test_disc_model: test_disc_model.c disc_model.c disc_model.h dos.c dos.h iec.h
+	$(CC) $(CFLAGS) -fsanitize=address,undefined -o $@ test_disc_model.c disc_model.c dos.c
+
+test: test_dos test_gcr test_disc_model
 	./test_gcr
+	./test_disc_model
 	@seq 0 8 | xargs -P 9 -n 1 ./test_dos
 
 clean:
-	rm -f vice_drive test_dos test_gcr iec.pio.h
+	rm -f vice_drive test_dos test_gcr test_disc_model iec.pio.h
 
 .PHONY: all test clean
