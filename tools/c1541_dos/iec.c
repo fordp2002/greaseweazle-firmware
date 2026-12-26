@@ -17,7 +17,9 @@
 #define T_ACK      60  /* last bit -> byte accepted (1541: 49-89) */
 #define T_TURN     50  /* after TALK: C64 lets CLK go -> we pull it (1541: 7-58) */
 #define T_TURNED  100  /* and hold it before the first byte (published: 80) */
+#ifndef T_START         /* a test may build with another (docs/VICE_OUR_DOS.md) */
 #define T_START    80  /* C64 ready -> we start (1541: 47-95; must be < 200) */
+#endif
 #define T_TRY      50  /* after the C64's EOI answer (1541: 37-78) */
 #define T_DATA     20  /* CLK pulled -> DATA set for the bit */
 #define T_LOW     117  /* CLK pulled in all (1541: 117) */

@@ -199,7 +199,7 @@ time from the CPU and were not tried.
 
 **Not covered:**
 - **Fast loaders:** these budgets are for the KERNAL's standard protocol only. Each fast loader has its own timing, which needs its own traces.
-- **The C64's exact EOI threshold:** the traces show only that a gap of 95 µs is not EOI and a gap of 539 is. The published figure is 200. R3 can find the threshold by delaying our DOS's bytes in emulation.
+- **The C64's exact EOI threshold:** the traces show only that a gap of 95 µs is not EOI and a gap of 539 is. The published figure is 200. **Found on 26 December 2026:** 455 µs is safe and 460 is not (`VICE_OUR_DOS.md` §11).
 
 ## 7. Next
 

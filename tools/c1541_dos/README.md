@@ -16,13 +16,15 @@ the results and the differences from a 1541 are in `docs/VICE_OUR_DOS.md`.
 | `gcr.c`, `gcr.h` | Sectors from the bytes and SYNCs of `../c1541_l1`, with the 1541's error numbers; and the cells of a data block or a formatted track, to write |
 | `test_gcr.c` | Tests it on made-up tracks, good and damaged |
 | `vice_drive.c` | Runs them on the PC on a `.d64`, in place of VICE's drive 8 |
+| `disc_model.c`, `disc_model.h` | How long the board's drive takes over its sectors, for `vice_drive -r` |
+| `test_disc_model.c` | Compares that with the times measured on the board |
 | `bus_test.c`, `bus_test.h` | The bus tests, with a model C64: the same on the PC and on the board |
 | `test_dos.c` | Runs them on the PC, and random work on the DOS; needs no VICE: `make test` |
 | `test_vice.py` | The same BASIC on VICE's 1541 and on ours, compared |
 
-`vice_drive [-w] [-s us] socket disc.d64` is normally started by
-`tools/vice_baseline` (`--modes own`). `-w` lets it write to the image file. `-p` puts the bit timing in the simulated PIO, and `-l us`
-makes the CPU up to that much late; both can be given to the baseline and to
+`vice_drive [-w] [-s us | -r ms] [-p [-l us]] socket disc.d64` is normally started by
+`tools/vice_baseline` (`--modes own`). `-w` lets it write to the image file. `-r ms` models the disc's real speed, with that spin-up time. `-p` puts the bit timing in the simulated PIO, and `-l us`
+makes the CPU up to that much late; these can be given to the baseline and to
 `test_vice.py` in `OUR_DRIVE_ARGS`.
 
 `make` needs `pioasm` (from the Pico SDK tools in `~/.pico-sdk`, or on the path).

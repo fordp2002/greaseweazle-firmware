@@ -56,7 +56,7 @@ in every test we have. The same C code is meant for the board next.
 | `make -C tools/c1541_dos test`: a C64 model, no VICE | Pass. It includes 40 rounds of random commands, on good and on damaged discs; after each good round the block map must be the one `V` rebuilds. Deliberate faults are caught |
 
 **Speed.** The 26 loads take 383 s, against 570 s on the 1541, at 515–523 bytes/s. This
-is **not a prediction for the board**: here a sector costs no time to read. The bus
+is **not a prediction for the board** (that is in §10): here a sector costs no time to read. The bus
 itself sets the limit of about 520 bytes/s, as our bits are as long as the 1541's.
 
 **What the harder cases found**, all fixed:
@@ -89,6 +89,8 @@ look for it.
     python3 baseline.py DISC.d64 --save --vice-tests --modes own
     python3 check_golden.py --own out/results.json
     python3 ../c1541_dos/test_vice.py GALWAY.d64 BLANK.d64
+
+With the disc's real speed (§10), set `OUR_DRIVE_ARGS="-r 500"` first.
 
 In VS Code: Terminal → Run Task…, the tasks that begin "Our 1541 DOS".
 
@@ -311,11 +313,66 @@ sector and each track's disk ID.
 tracks, so a disc for a real 1541 should be bulk-erased first
 (`GCR_LOGICAL_MODE.md`).
 
-## 10. Next
+## 10. The disc's real speed
+
+`vice_drive -r ms` models the time the board's drive takes (`disc_model.c`): rotation at
+300 rpm, head steps, the motor, and the track buffer. `ms` is the time from motor on to the
+first readable sector: 0 on the Gotek, up to about 500 on a real drive (our assumption,
+not measured).
+
+**Checked against the board.** Its constants are `c1541_drive.c`'s own, none of them fitted:
+
+| | Measured on the Gotek (§7–9) | Model |
+|---|---|---|
+| A whole track, head step included | 227–235 ms | 227–235 ms |
+| A sector written and checked | About 240 ms | 240 ms |
+| A whole format | 37 s | 36.6 s |
+
+### 10.1 Results (VICE, 26 December 2026)
+
+The whole baseline (both discs, SAVEs, VICE's three tests) gives the 1541's results in both
+runs, and `test_vice.py` with `-r 500` the same in all 27 cases. Times in seconds:
+
+| | The 1541 | Ours, `-r 0` | Ours, `-r 500`, PIO, CPU up to 400 µs late |
+|---|---|---|---|
+| 26 loads | 570 | 403 | 477 |
+| Speed of the loads, bytes/s | 280–378 | 465–505 | 379–430 |
+| Directory of the Galway disc, first command | 5.5 | 2.1 | 2.6 |
+| SAVE on the Galway disc, on the blank disc | 6.7, 3.7 | 2.6, 2.6 | 2.6, 2.6 |
+| VICE's `format` test | 79.7 | 39.0 | 39.3 |
+
+- **Our drive should load faster than a 1541**, with no fast loader, even in the worst
+  case of the last column.
+- **The disc now costs little:** 403 s, against 383 s when sectors take no time.
+- **Lateness costs more than spin-up.** For one file (`OCEANLOADER2`, 11.3 s on the
+  1541): 7.2 s; with a 500 ms spin-up 7.6; with PIO and a CPU up to 400 µs late
+  instead, 8.4; with both, 8.8. The board's CPU is far more prompt than that.
+
+**Not modelled:** sectors that need a second try, as on worn discs. A `.d64` does not say
+where its sectors lie on the track, so they are placed as our own format places them.
+
+## 11. The C64's EOI limit
+
+How long may the drive wait before it starts a byte, before the C64 takes the wait for an
+EOI? The published limit is 200 µs. `iec.c` was built with longer and longer waits
+(`-DT_START=us`, `OUR_DRIVE=` that build) and two files loaded with each:
+
+| Wait after the C64 is ready | Result |
+|---|---|
+| Up to 455 µs | Everything loads right |
+| 460 µs and more | The C64 hangs |
+
+**Our bytes start after 78–91 µs**, so there is ample room. The published 200 µs stays our
+rule: these figures are for a PAL C64 with KERNAL 901227-03 and no sprites.
+
+**Why it fails so early.** The KERNAL's timer runs for about 500 µs, but its loop looks at
+the timer before CLK. If the timer runs out just after we pull CLK, the C64 still takes an
+EOI, misses our first bit, and waits for ever for the eighth. A checkpoint on the
+KERNAL's EOI branch showed this. On the bus it can be hidden: a first bit of 0 already
+holds DATA down.
+
+## 12. Next
 
 1. **Real discs**, on the owner's word, once the TEAC FD-55FR is repaired.
 2. **The C64 core:** ask its developer whether it can put ATN, CLK and DATA out as plain
    levels (mode 5).
-3. **The disc's real speed** in VICE: `vice_drive -s` adds a fixed time to each sector.
-   A proper model needs rotation, head steps and a track buffer, as the board will have.
-4. **The C64's EOI limit:** start each byte later and later (published limit 200 µs).

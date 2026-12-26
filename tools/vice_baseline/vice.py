@@ -36,7 +36,9 @@ MODES = {
     # build talks to over a socket in place of drive 8
     "own": ["+drive8truedrive", "+trapdevice8"],
 }
-OUR_DRIVE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "c1541_dos", "vice_drive")
+# OUR_DRIVE names another build of it
+OUR_DRIVE = os.environ.get("OUR_DRIVE") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "c1541_dos", "vice_drive")
 
 # C64 addresses
 SCREEN = 0x0400
