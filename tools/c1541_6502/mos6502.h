@@ -76,7 +76,8 @@ CPU_INLINE uint32_t cpu_indexed(CPU_MACHINE *m, uint32_t base, uint32_t index, b
 
 	if (always || ((address ^ base) & 0xff00) != 0)
 	{
-		(void)CPU_RD(m, (base & 0xff00) | (address & 0xff));
+		m->cpu.left = CPU_RD(m, (base & 0xff00) | (address & 0xff));
+		m->cpu.crossed = m->cpu.cycle;
 	}
 	return address;
 }

@@ -11,8 +11,8 @@
 
 d1541_t drive;
 uint8_t rom[16384];
-uint16_t cells[36][7692];
-uint32_t lengths[36];
+uint16_t cells[D1541_TRACKS + 1][7692];
+uint32_t lengths[D1541_TRACKS + 1];
 uint32_t now;
 const uint32_t *next_change;
 uint8_t *const volatile ram_at = drive.ram;
@@ -31,7 +31,7 @@ void *memset(void *to, int value, size_t n)
 void start(void)
 {
 	d1541_init(&drive, rom);
-	for (unsigned t = 1; t <= 35; t++)
+	for (unsigned t = 1; t <= D1541_TRACKS; t++)
 	{
 		drive.track[t] = (d1541_track_t){cells[t], lengths[t]};
 	}

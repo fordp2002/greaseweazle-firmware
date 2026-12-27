@@ -12,18 +12,30 @@ On the PC only, so far, and reading only. Why, and what comes next: `docs/C1541_
 | `d1541.c`, `d1541.h` | The 6522s, the disc, the serial bus and the memory. A timer is the cycle at which it runs out, not a counter |
 | `test_cpu.c` | Random programs with interrupts, against `third_party/m6502.h`, one bus access at a time |
 | `test_drive.c` | The real ROM loads every file of a `.d64` to our model C64 (`../c1541_dos/bus_test.c`) |
+| `test_via.c` | VICE's 6522 tests, run straight on the drive, against a real 1541's results |
+| `d64_disc.c`, `d64_disc.h` | A `.d64` file as the disc |
+| `vice_rom_drive.c` | The drive as VICE's drive 8 |
+| `vice_tests.py` | VICE's own drive tests, on ours and on VICE's 1541 |
 | `bench_m33.c`, `count_m33.py` | The same code built for the RP2350 in an ARM simulator: clocks for each drive cycle |
 | `third_party/m6502.h` | Andre Weissflog's 6502 (github.com/floooh/chips, zlib licence), unchanged. Used only by the test |
 
     make test
     make test-rom DISC=disc.d64
+    make test-via                       needs VICE's testprogs
+    ./vice_tests.py --only scanner      needs the private VICE build and testprogs
 
 **The ROM is Commodore's copyright and is not here.** The Makefile uses the one that comes with VICE.
+
+The baseline on VICE's C64, in `../vice_baseline`:
+
+    OUR_DRIVE=../c1541_6502/vice_rom_drive VICE_HOME=~/fordp2002/vice/install-trace python3 baseline.py DISC.d64 --modes own
+    python3 check_golden.py --own out/results.json
 
 ## Not done
 
 - Writing to the disc.
-- The parts of the 6522 that a 1541 doesn't use: shift register, port handshakes, PB7 and PB6 timer modes.
+- Parts of the 6522 that a 1541 has no use for: the shift register, port handshakes, pulses on PB6.
 - Five undocumented opcodes (93, 9B, 9C, 9E and 9F) follow the usual accounts but aren't compared:
   the reference does them differently when an index crosses a page.
-- The 6522's timing to the cycle, and the SO pin's delay, haven't been checked against VICE or a real 1541.
+- The SO pin's delay hasn't been checked on its own.
+- A disc that takes time to speed up, and `.g64` images.

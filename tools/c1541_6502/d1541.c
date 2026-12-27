@@ -39,6 +39,8 @@
 
 #define ACR_LATCH_A 0x01
 #define ACR_T1_FREE 0x40
+#define ACR_T1_OUT 0x80 /* PB7 is timer 1's output */
+#define ACR_T2_PULSES 0x20 /* counts them on PB6, not cycles */
 
 /* VIA1, port B */
 #define V1_DATA_IN 0x01
@@ -100,15 +102,17 @@ static void via_timers(via_t *via, uint32_t now)
 {
 	while (reached(now, via->t1_due))
 	{
-		if (via->t1_armed || (via->acr & ACR_T1_FREE))
+		if (via->t1_armed)
 		{
-			via->t1_armed = false;
+			via->t1_armed = (via->acr & ACR_T1_FREE) != 0;
+			via->t1_out = !via->t1_out || !(via->acr & ACR_T1_OUT);
 			via_flag(via, F_T1, via->t1_due);
 		}
 		/* It loads the latch in the next cycle in either mode. */
+		via->t1_ran = via->t1_due;
 		via->t1_due += via->t1_latch + 2;
 	}
-	if (reached(now, via->t2_due))
+	if (!(via->acr & ACR_T2_PULSES) && reached(now, via->t2_due))
 	{
 		if (via->t2_armed)
 		{
@@ -124,11 +128,11 @@ static uint32_t via_next(const via_t *via, uint32_t now)
 {
 	uint32_t wait = 0x10000000;
 
-	if ((via->ier & F_T1) && (via->t1_armed || (via->acr & ACR_T1_FREE)))
+	if ((via->ier & F_T1) && via->t1_armed)
 	{
 		wait = via->t1_due - now;
 	}
-	if ((via->ier & F_T2) && via->t2_armed && via->t2_due - now < wait)
+	if ((via->ier & F_T2) && via->t2_armed && !(via->acr & ACR_T2_PULSES) && via->t2_due - now < wait)
 	{
 		wait = via->t2_due - now;
 	}
@@ -154,6 +158,16 @@ HOT bool via_irq_at(via_t *via, uint32_t when)
 	return reached(when, via->irq_from);
 }
 
+static uint32_t t1_value(const via_t *via, uint32_t now)
+{
+	return now == via->t1_ran ? 0xffff : via->t1_due - now - 1;
+}
+
+static uint32_t t2_value(const via_t *via, uint32_t now)
+{
+	return ((via->acr & ACR_T2_PULSES) ? via->t2_due : via->t2_due - now) - 1;
+}
+
 /* Registers whose meaning doesn't depend on what is on the ports */
 static uint32_t via_read(via_t *via, unsigned reg, uint32_t now)
 {
@@ -169,14 +183,14 @@ static uint32_t via_read(via_t *via, unsigned reg, uint32_t now)
 		}
 		case T1CL:
 		{
-			uint32_t value = (via->t1_due - now - 1) & 0xff;
+			uint32_t value = t1_value(via, now) & 0xff;
 
 			via_clear(via, F_T1, now);
 			return value;
 		}
 		case T1CH:
 		{
-			return (via->t1_due - now - 1) >> 8 & 0xff;
+			return t1_value(via, now) >> 8 & 0xff;
 		}
 		case T1LL:
 		{
@@ -188,14 +202,14 @@ static uint32_t via_read(via_t *via, unsigned reg, uint32_t now)
 		}
 		case T2CL:
 		{
-			uint32_t value = (via->t2_due - now - 1) & 0xff;
+			uint32_t value = t2_value(via, now) & 0xff;
 
 			via_clear(via, F_T2, now);
 			return value;
 		}
 		case T2CH:
 		{
-			return (via->t2_due - now - 1) >> 8 & 0xff;
+			return t2_value(via, now) >> 8 & 0xff;
 		}
 		case SR:
 		{
@@ -218,6 +232,29 @@ static uint32_t via_read(via_t *via, unsigned reg, uint32_t now)
 			return via->ier | 0x80;
 		}
 	}
+}
+
+/* Timer 1 loads its latch in the cycle after it has run out: a value written
+ * in the cycle before that still counts. */
+static void t1_latch(via_t *via, uint32_t latch, uint32_t now)
+{
+	via->t1_latch = latch;
+	if (now == via->t1_ran)
+	{
+		via->t1_due = via->t1_ran + latch + 2;
+	}
+}
+
+/* Port B as the chip drives it; pins is what the rest reads */
+HOT uint32_t port_b(const via_t *via, uint32_t pins)
+{
+	uint32_t value = (via->orb & via->ddrb) | (pins & ~via->ddrb);
+
+	if (via->acr & ACR_T1_OUT)
+	{
+		value = (value & 0x7f) | (via->t1_out ? 0x80 : 0);
+	}
+	return value & 0xff;
 }
 
 static void via_write(via_t *via, unsigned reg, uint32_t value, uint32_t now)
@@ -254,7 +291,7 @@ static void via_write(via_t *via, unsigned reg, uint32_t value, uint32_t now)
 		case T1CL:
 		case T1LL:
 		{
-			via->t1_latch = (via->t1_latch & 0xff00) | value;
+			t1_latch(via, (via->t1_latch & 0xff00) | value, now);
 		}
 		break;
 		case T1CH:
@@ -263,12 +300,13 @@ static void via_write(via_t *via, unsigned reg, uint32_t value, uint32_t now)
 			/* the latch's value in the next cycle, then down past 0 */
 			via->t1_due = now + 1 + via->t1_latch + 1;
 			via->t1_armed = true;
+			via->t1_out = (via->acr & ACR_T1_OUT) == 0;
 			via_clear(via, F_T1, now);
 		}
 		break;
 		case T1LH:
 		{
-			via->t1_latch = (via->t1_latch & 0xff) | value << 8;
+			t1_latch(via, (via->t1_latch & 0xff) | value << 8, now);
 			via_clear(via, F_T1, now);
 		}
 		break;
@@ -279,7 +317,11 @@ static void via_write(via_t *via, unsigned reg, uint32_t value, uint32_t now)
 		break;
 		case T2CH:
 		{
-			via->t2_due = now + 1 + (via->t2_latch | value << 8) + 1;
+			via->t2_due = (via->t2_latch | value << 8) + 1;
+			if (!(via->acr & ACR_T2_PULSES))
+			{
+				via->t2_due += now + 1;
+			}
 			via->t2_armed = true;
 			via_clear(via, F_T2, now);
 		}
@@ -291,7 +333,13 @@ static void via_write(via_t *via, unsigned reg, uint32_t value, uint32_t now)
 		break;
 		case ACR:
 		{
+			/* Timer 2 stops or goes on in the next cycle. */
+			if ((value ^ via->acr) & ACR_T2_PULSES)
+			{
+				via->t2_due += (value & ACR_T2_PULSES) ? 0 - (now + 1) : now + 1;
+			}
 			via->acr = (uint8_t)value;
+			via->t1_out |= (value & ACR_T1_OUT) == 0;
 		}
 		break;
 		case PCR:
@@ -327,7 +375,7 @@ static const uint8_t byte_cycles[4] = {32, 30, 28, 26};
 
 HOT bool motor_on(const d1541_t *d)
 {
-	return (d->via2.orb & d->via2.ddrb & V2_MOTOR) != 0;
+	return (port_b(&d->via2, 0xff) & V2_MOTOR) != 0;
 }
 
 /* The bytes that have gone by, up to this cycle and with it */
@@ -343,7 +391,7 @@ static void disc_pass(d1541_t *d, uint32_t now)
 			d->byte_due = now + 1;
 			return;
 		}
-		d->byte_due += byte_cycles[d->via2.orb >> 5 & 3];
+		d->byte_due += byte_cycles[port_b(&d->via2, 0xff) >> 5 & 3];
 		if (track->length == 0)
 		{
 			d->sync = false;
@@ -389,7 +437,7 @@ HOT void disc_sync(d1541_t *d, uint32_t now)
  * the ATN acknowledge bit. */
 static void lines_out(d1541_t *d)
 {
-	unsigned pb = d->via1.orb & d->via1.ddrb;
+	unsigned pb = port_b(&d->via1, 0xff); /* inputs float high */
 	bool atn = (d->lines & D1541_ATN) == 0;
 	unsigned out = D1541_ATN | D1541_CLK | D1541_DATA;
 
@@ -463,12 +511,12 @@ static __attribute__((noinline)) uint32_t io_read(d1541_t *d, uint32_t address, 
 		if (reg == ORB)
 		{
 			unsigned lines = d->lines & d->out;
-			unsigned pins = (DEVICE - 8) << 5;
+			unsigned pins = V1_DATA_OUT | V1_CLK_OUT | V1_ATNA | (DEVICE - 8) << 5;
 
 			pins |= (lines & D1541_DATA) ? 0 : V1_DATA_IN;
 			pins |= (lines & D1541_CLK) ? 0 : V1_CLK_IN;
 			pins |= (lines & D1541_ATN) ? 0 : V1_ATN_IN;
-			value = (via->orb & via->ddrb) | (pins & ~via->ddrb);
+			value = port_b(via, pins);
 			via_clear(via, F_CB1 | F_CB2, now);
 		}
 		else if (reg == ORA || reg == ORA_ALONE)
@@ -490,9 +538,9 @@ static __attribute__((noinline)) uint32_t io_read(d1541_t *d, uint32_t address, 
 
 		if (reg == ORB)
 		{
-			unsigned pins = V2_WRITABLE | (d->sync ? 0 : V2_NO_SYNC);
+			unsigned pins = 0x6f | (d->writable ? V2_WRITABLE : 0) | (d->sync ? 0 : V2_NO_SYNC);
 
-			value = (via->orb & via->ddrb) | (pins & ~via->ddrb);
+			value = port_b(via, pins);
 			via_clear(via, F_CB1 | F_CB2, now);
 		}
 		else if (reg == ORA || reg == ORA_ALONE)
@@ -513,7 +561,9 @@ static __attribute__((noinline)) uint32_t io_read(d1541_t *d, uint32_t address, 
 	}
 	else
 	{
-		return address >> 8; /* nothing there: the bus as it was left */
+		/* Nothing there: the bus keeps what was last on it. That is the high
+		 * byte of the instruction's address, or what came after it. */
+		return d->cpu.crossed == now ? d->cpu.left : address >> 8;
 	}
 	next_event(d, now);
 	return value & 0xff;
@@ -529,13 +579,13 @@ static __attribute__((noinline)) void io_write(d1541_t *d, uint32_t address, uin
 	}
 	else if ((address & 0x1c00) == 0x1c00)
 	{
-		unsigned before = d->via2.orb & d->via2.ddrb;
+		unsigned before = port_b(&d->via2, 0xff);
 		bool was_on = motor_on(d);
 		unsigned step;
 
 		via_write(&d->via2, address & 15, value, now);
 		/* The two stepper bits, one on: in; one back: out */
-		step = ((d->via2.orb & d->via2.ddrb) - before) & 3;
+		step = (port_b(&d->via2, 0xff) - before) & 3;
 		if (step == 1 && d->half < 2 * (D1541_TRACKS - 1))
 		{
 			d->half++;
@@ -609,7 +659,8 @@ void d1541_init(d1541_t *d, const uint8_t *rom)
 	memset(d, 0, sizeof(*d));
 	d->rom = rom;
 	d->lines = D1541_ATN | D1541_CLK | D1541_DATA;
-	d->half = 34; /* track 18 */
+	d->half = 33; /* The ROM's start-up moves it one on, to track 18. */
+	d->via1.t1_out = d->via2.t1_out = true;
 	d->via1.t1_latch = d->via2.t1_latch = 0xffff;
 	d->via1.t1_due = d->via2.t1_due = 0x10000;
 	d->via1.t2_due = d->via2.t2_due = 0x10000;
@@ -624,4 +675,21 @@ void d1541_run(d1541_t *d, uint32_t until)
 	{
 		cpu_step(d);
 	}
+}
+
+uint32_t d1541_until_out(d1541_t *d, uint32_t until)
+{
+	uint8_t out = d->out;
+
+	while (!reached(d->cpu.cycle, until))
+	{
+		uint32_t start = d->cpu.cycle;
+
+		cpu_step(d);
+		if (d->out != out)
+		{
+			return start + 1;
+		}
+	}
+	return until;
 }

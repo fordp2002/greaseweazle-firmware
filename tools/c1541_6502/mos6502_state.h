@@ -26,6 +26,8 @@ struct mos6502
 	uint32_t v;
 	uint32_t d;
 	uint32_t i;
+	uint32_t crossed; /* the cycle after an index last crossed a page, */
+	uint32_t left;    /* and what was read in it, still on the bus */
 	bool irq;    /* the next thing to do is the interrupt */
 	bool jammed;
 };

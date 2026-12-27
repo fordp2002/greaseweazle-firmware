@@ -3,16 +3,18 @@
 #
 #   make test                       the 6502 against another one: about a second
 #   make test-rom DISC=disc.d64     Commodore's ROM loads every file on the disc
+#   make test-via                   the 6522s against VICE's tests of a real 1541
 #
 # ROM is the 1541's 16 KB. It is Commodore's: keep it out of the repository.
 
 VICE_HOME ?= $(HOME)/fordp2002/vice/install
 ROM ?= $(VICE_HOME)/share/vice/DRIVES/dos1541-325302-01+901229-05.bin
+VIA_TESTS ?= $(HOME)/fordp2002/vice/testprogs/drive/viavarious
 CFLAGS ?= -O2 -Wall -Wextra
 DOS := ../c1541_dos
 CPU := mos6502.h mos6502_ops.h mos6502_state.h
 
-all: test_cpu test_drive
+all: test_cpu test_drive test_via vice_rom_drive
 
 mos6502_ops.h: gen_ops.py
 	python3 gen_ops.py > $@
@@ -20,8 +22,16 @@ mos6502_ops.h: gen_ops.py
 test_cpu: test_cpu.c third_party/m6502.h $(CPU)
 	$(CC) -std=c11 $(CFLAGS) -o $@ test_cpu.c
 
-test_drive: test_drive.c d1541.c d1541.h $(CPU) $(DOS)/bus_test.c $(DOS)/bus_test.h
-	$(CC) -std=c11 $(CFLAGS) -o $@ test_drive.c d1541.c $(DOS)/bus_test.c $(DOS)/dos.c $(DOS)/iec.c
+DRIVE := d1541.c d1541.h d64_disc.c d64_disc.h $(CPU)
+
+vice_rom_drive: vice_rom_drive.c $(DRIVE)
+	$(CC) -std=gnu11 $(CFLAGS) -o $@ vice_rom_drive.c d1541.c d64_disc.c
+
+test_via: test_via.c d1541.c d1541.h $(CPU)
+	$(CC) -std=c11 $(CFLAGS) -o $@ test_via.c d1541.c
+
+test_drive: test_drive.c $(DRIVE) $(DOS)/bus_test.c $(DOS)/bus_test.h
+	$(CC) -std=c11 $(CFLAGS) -o $@ test_drive.c d1541.c d64_disc.c $(DOS)/bus_test.c $(DOS)/dos.c $(DOS)/iec.c
 
 test: test_cpu
 	@seq 1 100000 500001 | xargs -P 6 -I{} ./test_cpu {} 100000
@@ -29,7 +39,12 @@ test: test_cpu
 test-rom: test_drive
 	./test_drive "$(ROM)" "$(DISC)"
 
-clean:
-	rm -f test_cpu test_drive
+# The 6522s against a real 1541's results. (via20 and via21 need the shift
+# register's mode of timer 2, which isn't done.)
+test-via: test_via
+	./test_via "$(VIA_TESTS)" via1 via2 via3 via3a via4 via5 via9 via10-2 via11-2 via12-2 via13-2 via14-2
 
-.PHONY: all test test-rom clean
+clean:
+	rm -f test_cpu test_drive test_via vice_rom_drive
+
+.PHONY: all test test-rom test-via clean

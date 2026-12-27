@@ -1,4 +1,6 @@
 test_cpu
 test_drive
+test_via
+vice_rom_drive
 *.rom
 *.bin

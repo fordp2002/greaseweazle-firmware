@@ -17,14 +17,11 @@
 #include <string.h>
 #include "../c1541_dos/bus_test.h"
 #include "d1541.h"
-
-#define IMAGE_BYTES (683 * 256)
-#define LONGEST 7692
+#include "d64_disc.h"
 
 static d1541_t drive;
 static uint8_t rom[16384];
-static uint8_t image[IMAGE_BYTES];
-static uint16_t cells[36][LONGEST];
+static d64_disc_t disc;
 static uint32_t now;
 static FILE *record; /* the bus as the C64 leaves it, for count_m33.py */
 static unsigned recorded = ~0u;
@@ -118,83 +115,6 @@ void port_give_up(void)
 
 /* ---- The disc ---- */
 
-static unsigned sectors_on(unsigned track)
-{
-	return track < 18 ? 21 : track < 25 ? 19 : track < 31 ? 18 : 17;
-}
-
-static uint8_t *sector_at(unsigned track, unsigned sector)
-{
-	unsigned n = sector;
-
-	for (unsigned t = 1; t < track; t++)
-	{
-		n += sectors_on(t);
-	}
-	return image + 256 * n;
-}
-
-static uint16_t *put_same(uint16_t *to, unsigned word, unsigned count)
-{
-	while (count-- > 0)
-	{
-		*to++ = (uint16_t)word;
-	}
-	return to;
-}
-
-/* Four bytes in five of GCR */
-static uint16_t *put_gcr(uint16_t *to, const uint8_t *from, unsigned count)
-{
-	static const uint8_t code[16] = {10, 11, 18, 19, 14, 15, 22, 23, 9, 25, 26, 27, 13, 29, 30, 21};
-
-	for (unsigned i = 0; i < count; i += 4)
-	{
-		uint64_t bits = 0;
-
-		for (unsigned j = 0; j < 4; j++)
-		{
-			bits = bits << 10 | (unsigned)(code[from[i + j] >> 4] << 5 | code[from[i + j] & 15]);
-		}
-		for (int shift = 32; shift >= 0; shift -= 8)
-		{
-			*to++ = bits >> shift & 0xff;
-		}
-	}
-	return to;
-}
-
-static void make_track(unsigned track)
-{
-	static const uint16_t lengths[4] = {6250, 6666, 7142, 7692};
-	unsigned length = lengths[track < 18 ? 3 : track < 25 ? 2 : track < 31 ? 1 : 0];
-	unsigned sectors = sectors_on(track);
-	unsigned gap = length / sectors - 354;
-	const uint8_t *id = sector_at(18, 0) + 0xa2;
-	uint16_t *to = cells[track];
-
-	for (unsigned s = 0; s < sectors; s++)
-	{
-		uint8_t header[8] = {8, 0, (uint8_t)s, (uint8_t)track, id[1], id[0], 15, 15};
-		uint8_t block[260] = {7};
-
-		header[1] = header[2] ^ header[3] ^ header[4] ^ header[5];
-		memcpy(block + 1, sector_at(track, s), 256);
-		for (unsigned i = 1; i <= 256; i++)
-		{
-			block[257] ^= block[i];
-		}
-		to = put_same(to, D1541_SYNC | 0xff, 5);
-		to = put_gcr(to, header, 8);
-		to = put_same(to, 0x55, 9);
-		to = put_same(to, D1541_SYNC | 0xff, 5);
-		to = put_gcr(to, block, 260);
-		to = put_same(to, 0x55, gap);
-	}
-	put_same(to, 0x55, length - (unsigned)(to - cells[track]));
-	drive.track[track] = (d1541_track_t){cells[track], length};
-}
-
 static void read_file(const char *name, uint8_t *to, size_t bytes)
 {
 	FILE *f = fopen(name, "rb");
@@ -215,7 +135,7 @@ static unsigned file_in_image(unsigned track, unsigned sector, uint32_t *crc)
 	*crc = 0xffffffffu;
 	while (track != 0 && length < 200000)
 	{
-		const uint8_t *s = sector_at(track, sector);
+		const uint8_t *s = d64_sector(&disc, track, sector);
 		unsigned n = s[0] != 0 ? 254 : s[1] - 1u;
 
 		*crc = bus_crc32(*crc, s + 2, n);
@@ -235,7 +155,7 @@ static void load_each(unsigned first, unsigned count)
 
 	while (track != 0)
 	{
-		const uint8_t *s = sector_at(track, sector);
+		const uint8_t *s = d64_sector(&disc, track, sector);
 
 		for (unsigned e = 0; e < 256; e += 32)
 		{
@@ -278,14 +198,15 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	read_file(argv[1], rom, sizeof(rom));
-	read_file(argv[2], image, sizeof(image));
+	if (!d64_load(&disc, argv[2]))
+	{
+		printf("can't read %s\n", argv[2]);
+		return 2;
+	}
 	bus_patience = 8000000;
 	bus_clk_late = 400;
 	d1541_init(&drive, rom);
-	for (unsigned t = 1; t <= 35; t++)
-	{
-		make_track(t);
-	}
+	d64_insert(&disc, &drive);
 	if (getenv("RECORD") != NULL)
 	{
 		record = fopen(getenv("RECORD"), "wb");
@@ -294,11 +215,11 @@ int main(int argc, char **argv)
 			printf("can't write the recording\n");
 			return 2;
 		}
-		for (unsigned t = 0; t <= 35; t++)
+		for (unsigned t = 0; t <= D64_TRACKS; t++)
 		{
 			fwrite(&drive.track[t].length, 4, 1, record);
 		}
-		fwrite(cells, sizeof(cells), 1, record);
+		fwrite(disc.cells, sizeof(disc.cells), 1, record);
 	}
 	port_run(1500000);
 	bus_status(status, sizeof(status));

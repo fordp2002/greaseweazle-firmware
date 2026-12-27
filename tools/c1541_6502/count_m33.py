@@ -65,13 +65,14 @@ def main():
         if s["p_type"] == "PT_LOAD" and s["p_filesz"]:
             uc.mem_write(s["p_vaddr"], s.data())
     record = open(sys.argv[4], "rb").read()
-    cells = 36 * 7692 * 2
-    changes = record[144 + cells:]
+    sizes = 43 * 4           # the lengths of the tracks
+    cells = 43 * 7692 * 2
+    changes = record[sizes + cells:]
     uc.mem_map(RECORD, (len(changes) + 0xfff) & ~0xfff)
     uc.mem_write(RECORD, changes)
     uc.mem_write(symbol["rom"], open(sys.argv[3], "rb").read())
-    uc.mem_write(symbol["lengths"], record[:144])
-    uc.mem_write(symbol["cells"], record[144:144 + cells])
+    uc.mem_write(symbol["lengths"], record[:sizes])
+    uc.mem_write(symbol["cells"], record[sizes:sizes + cells])
     uc.mem_write(symbol["next_change"], struct.pack("<I", RECORD))
 
     def call(name, r0=0):
