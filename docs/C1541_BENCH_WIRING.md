@@ -172,8 +172,8 @@ Not solved yet. Two kinds have been seen, all on 27 December, all while reading 
 
 ## 7. Two faults in pico1541, found by the turbo modes
 
-Fixed in our fork's working copy (`src/protocol/mod.rs`, `direct-wire`) and running on the Pico 2.
-Piers hasn't been told yet.
+Fixed in our fork (`src/protocol/mod.rs`, `direct-wire`) and running on the Pico 2. Sent to Piers on
+27 December 2026 as pico1541-rs pull request 3.
 
 | Fault | What happened | Fix |
 |---|---|---|
