@@ -284,7 +284,13 @@ class ViceSession:
 
     def now(self):
         """Emulated seconds from the TOD (0.1 s steps)."""
-        return tod_seconds(self.m.mem(CIA1_TOD, CIA1_TOD + 3))
+        return tod_seconds(self.io(CIA1_TOD, CIA1_TOD + 3))
+
+    def io(self, start, end):
+        """The I/O chips, also while the program has RAM in their place."""
+        if not hasattr(self, "_io_bank"):
+            self._io_bank = self.m.banks()["io"]
+        return self.m.mem(start, end, bank=self._io_bank)
 
     def start_cycle_counter(self):
         """CIA 2: timer A counts cycles from $FFFF, timer B its underflows."""
@@ -295,13 +301,13 @@ class ViceSession:
 
     def cycles(self):
         """CPU cycles since start_cycle_counter() (wraps after 72 minutes)."""
-        t = self.m.mem(CIA2_TIMERS, CIA2_TIMERS + 3)
+        t = self.io(CIA2_TIMERS, CIA2_TIMERS + 3)
         ta = t[0] | (t[1] << 8)
         tb = t[2] | (t[3] << 8)
         return (0xFFFF - tb) * 65536 + (0xFFFF - ta)
 
     def cycle_counter_intact(self):
-        return self.m.mem(CIA2_CRA, CIA2_CRB) == bytes([0x01, 0x41])
+        return self.io(CIA2_CRA, CIA2_CRB) == bytes([0x01, 0x41])
 
     # --- checkpoints -----------------------------------------------------
 

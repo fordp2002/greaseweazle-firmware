@@ -72,7 +72,7 @@ VICE needed)"**, or `python -m pytest tests`.
 | `d64.py` | Reads D64 images: directory (names as raw PETSCII) and files |
 | `check_golden.py` | Compares a run with `golden/results.json` |
 | `iectrace.py` | Reads and decodes a serial-bus trace (T4) from the private build: commands, data, EOI, timing |
-| `golden/` | The reference run of 24 December 2026, with VICE's three tests: `results.json`, `report.md`, and `blank-after-save.d64`, the blank disc after the real DOS saved the test program |
+| `golden/` | The reference run of 24 December 2026, with VICE's three tests: `results.json`, `report.md`, and `blank-after-save.d64`, the blank disc after the real DOS saved the test program. Corrected on 27 December: the screen of `SIDPLAY64`, which had been taken too early. Its `frame_crc` is null, as its cursor blinks |
 | `tests/` | Offline tests |
 
 ## How it gets exact, repeatable numbers

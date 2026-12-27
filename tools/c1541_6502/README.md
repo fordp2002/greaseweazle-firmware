@@ -19,6 +19,8 @@ copy of this folder is kept the same). Reading only, so far. Why, how, and what 
 | `d64_disc.c`, `d64_disc.h` | A `.d64` file as the disc |
 | `vice_rom_drive.c` | The drive as VICE's drive 8 |
 | `vice_tests.py` | VICE's own drive tests, on ours and on VICE's 1541 |
+| `loader_tests.py` | A real fast loader (Covert Bitops', from outside this repository) on ours and on VICE's 1541 |
+| `krill_tests.py` | A real game with Krill's loader (*Lest*, also from outside), every load compared with the disc |
 | `bench_m33.c`, `count_m33.py` | The same code built for the RP2350 in an ARM simulator: clocks for each drive cycle |
 | `third_party/m6502.h` | Andre Weissflog's 6502 (github.com/floooh/chips, zlib licence), unchanged. Used only by the test |
 
@@ -27,6 +29,8 @@ copy of this folder is kept the same). Reading only, so far. Why, how, and what 
     make test-live DISC=disc.d64
     make test-via                       needs VICE's testprogs
     ./vice_tests.py --only scanner      needs the private VICE build and testprogs
+    ./loader_tests.py                   needs the private VICE build and c64loader ($C64LOADER)
+    ./krill_tests.py                    needs the private VICE build and the game's disc ($LEST)
 
 **The ROM is Commodore's copyright and is not here.** The Makefile uses the one that comes with VICE.
 

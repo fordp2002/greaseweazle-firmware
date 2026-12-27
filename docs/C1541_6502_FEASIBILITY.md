@@ -95,6 +95,42 @@ on PB7, a late write to its latch, inputs that nothing drives, and the value lef
 - `drive-emu-check` fails on both: neither models a disc that takes time to speed up.
 - Tests that need a `.g64` or `.p64` image weren't run: ours reads `.d64` only.
 
+**A fast loader (27 December 2026).** `loader_tests.py` runs Covert Bitops' loader (Lasse Öörni's,
+MIT licence, github.com/cadaver/c64loader; used in games) from the disc of examples that comes with
+it. The loader puts its own code in the drive and sends two bits at a time, with the C64's KERNAL
+off. Each example loads the same 10 KB picture, which must be right in the C64's memory:
+
+| Example | VICE's 1541 | Ours |
+|---|---|---|
+| None: the ROM's own `LOAD` | 27.3 s | 27.3 s |
+| Fast loader, plain file | 6.5 s | 6.5 s |
+| Fast loader, packed file (Exomizer 3) | 3.3 s | 3.5 s |
+| Fast loader with eight sprites on | 6.6 s | 6.6 s |
+
+The times are from `RUN`, the loader's own start included, by the C64's clock (tenths of a second).
+Two runs compared gave exactly the same output. The 0.2 s is one turn of the disc, so the two drives
+may only have caught a sector on different turns; that hasn't been checked.
+
+**A harder one: Krill's loader, in a real game (27 December 2026).** `krill_tests.py` runs *Lest* by
+Jonathan Field (github.com/needlestack/lest-c64, MIT licence; its loader is by Krill, BSD licence).
+The loader's code in the drive decodes each sector while it passes under the head, the least time
+that a drive is ever given. The test stops the C64 at every call of the loader and compares what came
+with the file on the disc:
+
+| | VICE's 1541 | Ours |
+|---|---|---|
+| The game's own loads, from `LOAD"*",8,1` to the first level | 7 of 7 right | 7 of 7 right |
+| Then every file on the disc, asked for by the test | 31 of 31 right | 31 of 31 right |
+| The longest file, 47,103 bytes, as the game loads it | 8.9 s | 8.4 s |
+
+That is about 5.6 KB/s, against 0.4 KB/s for the ROM's `LOAD`. Two full runs agreed. Why our times
+are slightly shorter here hasn't been looked into. Not tried yet: copy protection.
+
+The test first reported that the game sometimes fell back to slow loading on our drive. It didn't: the
+test read the C64's clock while the game had RAM in its place, and gave up. `vice.py` now reads the
+I/O chips directly. The same fault had put a screen taken too early into the baseline's reference, for
+one program (`SIDPLAY64`), which is corrected.
+
 ### 3.3 On the board (27 December 2026)
 
 The image is `-c1541rom` in `gw-next` (`src/mcu/rp2350/c1541_rom.c`), read only, run from RAM. The PC
@@ -150,10 +186,10 @@ built with our DOS only.
 ## 5. Proposed steps
 
 1. **Done (§3.1). PC only:** the 6502, the 6522s, and the real ROM loading files to our model C64.
-2. **Done, but for a fast loader (§3.2). PC only:** the same behind VICE's C64, with the baseline and
+2. **Done (§3.2). PC only:** the same behind VICE's C64, with the baseline and
    VICE's drive tests.
 3. **Done (§3.3). On the board, read only:** through the Pico 2 to OpenCBM: status, directory, files, then a
    turbo mode, which is the first thing our DOS can't do.
-4. A fast loader. The Pico path passes whole bytes, so a C64's own fast loader needs VICE's drive
+4. **Done in VICE (§3.2); on the board still to do.** A fast loader. The Pico path passes whole bytes, so a C64's own fast loader needs VICE's drive
    socket, or a real C64 with proper 5 V electronics.
 5. Writing, on a Gotek scratch slot.

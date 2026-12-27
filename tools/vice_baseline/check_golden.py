@@ -54,6 +54,8 @@ def differences(want, got, path="", skip=VOLATILE):
             yield from differences(w, g, "%s[%d]" % (path, i), skip)
     elif isinstance(want, list) and isinstance(got, list):
         yield "%s: %d entries in the reference, %d in the run" % (path, len(want), len(got))
+    elif want is None and path.endswith("/frame_crc"):
+        return          # a picture that is never the same twice (a cursor that blinks)
     elif want != got:
         yield "%s: reference %s, run %s" % (path, str(want)[:70], str(got)[:70])
 
