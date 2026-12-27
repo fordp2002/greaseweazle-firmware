@@ -6,7 +6,8 @@
  *    test_drive ROM DISC.D64 [first [count]]    program files, from 0
  *
  * With WRITE=files it saves and scratches files too, and with WRITE=format it
- * formats the disc (in memory: the file stays as it is).
+ * formats the disc (in memory: the file stays as it is). WRITE=swap changes
+ * the disc, and with WRITE=swap-untold the ROM isn't told, which must go wrong.
  *
  * With D1541_LIVE the disc is as a real one (test_drive_live): flux on a disc
  * that turns at its own SPEED, read into a ring of words with their times,
@@ -612,6 +613,45 @@ static void save_one(const char *name, unsigned length)
 	printf("  %u bytes back, %u on the disc, %u bad sectors\n", loaded, found, bad);
 }
 
+#ifndef D1541_LIVE
+
+/* Another disc in the drive, and the sensor's flicker if the ROM is to know */
+static void swap_disc(const uint8_t *image, bool tell)
+{
+	memcpy(disc.image, image, sizeof(disc.image));
+	d64_insert(&disc, &drive);
+	drive.flicker = tell;
+	port_run(200000);
+	drive.flicker = false;
+	port_run(200000);
+}
+
+/* Two discs with the same ID, so that nothing else tells them apart. A file
+ * saved on the second must not go where that has a file already. Returns
+ * whether that file is still right. */
+static bool swap_test(bool tell)
+{
+	static uint8_t first[D64_BYTES];
+	static uint8_t second[D64_BYTES];
+	uint32_t want;
+	uint32_t got;
+
+	bus_command("I0");
+	expect("initialise", "00, OK");
+	memcpy(first, disc.image, sizeof(first));
+	save_one("OLD", 9000);
+	bus_load("OLD", &want, NULL, 0);
+	memcpy(second, disc.image, sizeof(second));
+	swap_disc(first, true);
+	save_one("OTHER", 300);
+	swap_disc(second, tell);
+	bus_save("NEW", second, 3000);
+	port_run(1500000);
+	return bus_load("OLD", &got, NULL, 0) == 9000 && got == want;
+}
+
+#endif
+
 static void write_tests(bool format)
 {
 	/* A drive that is busy answers ATN with DATA, but leaves CLK for later. */
@@ -710,7 +750,32 @@ int main(int argc, char **argv)
 	if (write != NULL)
 	{
 		bus_patience = 200000000; /* a format takes more than a minute */
-		write_tests(strcmp(write, "format") == 0);
+#ifndef D1541_LIVE
+		if (strncmp(write, "swap", 4) == 0)
+		{
+			bool tell = strcmp(write, "swap") == 0;
+			bool kept;
+
+			bus_clk_late = 1000;
+			drive.writable = true;
+			port_run(100000);
+			kept = swap_test(tell);
+			printf("the ROM %s: the second disc's file is %s\n", tell ? "was told" : "was not told", kept ? "right" : "damaged");
+			check(kept == tell, "a swap", __LINE__);
+			drive.writable = false; /* and a protected disc */
+			port_run(100000);
+			bus_status(status, sizeof(status));
+			drive.ram[0x1c] = 0;
+			drive.flicker = true;
+			port_run(200000);
+			drive.flicker = false;
+			check(drive.ram[0x1c] != 0, "the ROM notices a protected disc too", __LINE__);
+		}
+		else
+#endif
+		{
+			write_tests(strcmp(write, "format") == 0);
+		}
 	}
 	printf("%s: %d failures, %u cycles, outputs %08x\n", failures == 0 ? "PASS" : "FAIL", failures, now, outputs);
 	if (record != NULL)

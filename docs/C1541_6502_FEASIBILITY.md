@@ -164,7 +164,7 @@ Open:
 
 - One directory read lost bytes from the middle of a line. The cause isn't known, and it hasn't
   happened again. It may be the fault in `docs/C1541_BENCH_WIRING.md` §6.
-- The ROM isn't told when the disc is changed. Send `I` after changing it.
+- A disc changed with the motor off isn't noticed (§3.5). Send `I` after changing it.
 - A 1541 that has been left waiting in uploaded code needs a reset, and the leads have no reset
   line. A `z` on the board's serial monitor does it.
 
@@ -220,6 +220,36 @@ Before a real disc is written:
     sector was good.
 - A 5.25 inch disc, or a 3.5 inch one at these densities, hasn't been tried.
 
+### 3.5 Changing the disc (27 December 2026)
+
+The drive notices when the disc is taken out while it turns, by the rule that Greaseweazle Logical already
+uses (`docs/DISC_CHANGE.md`): there were index pulses, and none has come for 1 s.
+
+- **A write stops at once,** and nothing more is written until the motor has stopped.
+- **The ROM is told in the only way it knows,** its write-protect sensor. A real 1541 sees that sensor change as
+  a disc slides past it. Ours reads "protected" until the motor stops, or changes for 0.2 s if the disc was
+  protected already. The ROM then reads the new disc's ID and block map instead of trusting its memory.
+- **The monitor counts them** ("disc changes").
+
+| Test | Result |
+|---|---|
+| PC, `make test-write`: two discs with the same ID, changed between two saves | the second disc is right |
+| PC, the same but the ROM isn't told | the second disc is damaged, so the test does catch it |
+| Board: a whole disc formatted and written by turbo copy | no false changes |
+| Board: the Gotek's image changed from slot 941 to 950 during two formats and three turbo copies | noticed all five times; every track of slot 950 still right |
+
+**What the last row doesn't show.** Slot 950 is an Apple II disc. With the rule switched off, one format was
+changed in the same way and slot 950 was still not harmed: the ROM gave up by itself, as it found none of its own
+sectors. So on the board we have seen that a change is noticed and ends the job, but only the PC tests show
+that it saves a disc. For the board to show it, the stick needs a second 1541 scratch image next to slot 941.
+
+**What it doesn't do:**
+
+- **A disc changed with the motor off isn't noticed.** That needs Disc Change on pin 34, which waits for Keir
+  Fraser's answer. Send `I` after such a change. (The ROM's own check of the disc's ID catches many of them.)
+- A write can go on for up to 1 s after the disc has gone, as in Greaseweazle Logical. A Gotek takes about 2.3 s
+  to change its image.
+
 ## 4. What is already there
 
 | Needed | State |
@@ -245,4 +275,5 @@ built with our DOS only.
    turbo mode, which is the first thing our DOS can't do.
 4. **Done in VICE (§3.2); on the board still to do.** A fast loader. The Pico path passes whole bytes, so a C64's own fast loader needs VICE's drive
    socket, or a real C64 with proper 5 V electronics.
-5. **Done (§3.4).** Writing, on a Gotek scratch slot. Real discs are still to do.
+5. **Done (§3.4).** Writing, on a Gotek scratch slot, and noticing a changed disc (§3.5). Real discs are deferred (owner,
+   27 December 2026).

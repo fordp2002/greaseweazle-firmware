@@ -50,6 +50,7 @@ A Gotek takes about 2.3 s to change its image. **The TEAC FD-235HG (18 December 
 - **The sector or track being written as the disc comes out** is damaged on the old disc, as on any computer.
 - **A sector can be reported as written when it was not,** if it was written as the disc came out. After this error, a host should treat all of the command's sectors as unknown.
 - **The write gate can stay on for up to 1 s** after the disc has gone, in whole-track and flux writes. It is off before another disc can turn, if §4's assumption holds.
+- **The emulated 1541** (`-c1541rom`) isn't Greaseweazle firmware, but it uses the same 1 s rule: `docs/C1541_6502_FEASIBILITY.md` §3.5.
 
 ## 6. Tests
 
