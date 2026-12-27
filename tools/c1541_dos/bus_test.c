@@ -16,6 +16,7 @@ unsigned c64 = IEC_ATN | IEC_CLK | IEC_DATA;
 int failures;
 volatile int atn_in_disc;
 uint32_t bus_patience = 100000;
+uint32_t bus_clk_late;
 static int timed_out;
 static int waits_lost;
 static int eoi;
@@ -143,7 +144,7 @@ static void check_held(uint32_t us)
 	for (i = 0; i < us; i++)
 	{
 		run(1);
-		held += (port_ours() & (IEC_CLK | IEC_DATA)) == IEC_CLK;
+		held += (port_ours() & (i < bus_clk_late ? IEC_DATA : IEC_CLK | IEC_DATA)) == (i < bus_clk_late ? 0 : IEC_CLK);
 	}
 	CHECK(held == us);
 }
