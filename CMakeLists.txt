@@ -440,4 +440,44 @@ if(GW_BOARD STREQUAL "gw_next")
     pico_add_extra_outputs(c1541_drive)
     set_target_properties(c1541_drive PROPERTIES OUTPUT_NAME ${GW_IMAGE}-c1541drive)
     pico_set_program_name(c1541_drive "1541 drive, read only (${GW_BOARD})")
+
+    # <image>-c1541rom: the same board as an emulated 1541 that runs
+    # Commodore's ROM (tools/c1541_6502). The ROM is a local file, never in
+    # the repository: without it, no such image. Not for release.
+    set(C1541_6502 ${GW}/tools/c1541_6502)
+    set(C1541_ROM_FILE ${C1541_6502}/dos1541.rom)
+    if(EXISTS ${C1541_ROM_FILE})
+        add_executable(c1541_rom
+            ${GW}/src/mcu/rp2350/c1541_main.c
+            ${GW}/src/mcu/rp2350/c1541_rom.c
+            ${GW}/src/mcu/rp2350/c1541_rom_image.S
+            ${C1541_6502}/d1541.c)
+        set_source_files_properties(${GW}/src/mcu/rp2350/c1541_rom_image.S PROPERTIES
+            COMPILE_DEFINITIONS "C1541_ROM_FILE=\"${C1541_ROM_FILE}\""
+            OBJECT_DEPENDS ${C1541_ROM_FILE})
+        pico_generate_pio_header(c1541_rom ${C1541_6502}/iec_gate.pio)
+        pico_generate_pio_header(c1541_rom ${C1541_L1}/l1.pio)
+        target_include_directories(c1541_rom PRIVATE
+            ${GW}/src/mcu/rp2350
+            ${GW}/inc/mcu/rp2
+            ${C1541_6502}
+            ${C1541_DOS}
+            ${C1541_L1})
+        target_compile_definitions(c1541_rom PRIVATE C1541_ROM D1541_LIVE GW_BOARD_NEXT=1)
+        target_compile_options(c1541_rom PRIVATE -O2 -Wall -Wextra -Werror)
+        target_link_libraries(c1541_rom
+            pico_stdlib
+            pico_multicore
+            hardware_clocks
+            hardware_dma
+            hardware_pio
+            hardware_timer
+            hardware_watchdog)
+        pico_enable_stdio_usb(c1541_rom 1)
+        pico_enable_stdio_uart(c1541_rom 0)
+        pico_set_binary_type(c1541_rom no_flash)
+        pico_add_extra_outputs(c1541_rom)
+        set_target_properties(c1541_rom PROPERTIES OUTPUT_NAME ${GW_IMAGE}-c1541rom)
+        pico_set_program_name(c1541_rom "1541 with its own ROM, read only (${GW_BOARD})")
+    endif()
 endif()
