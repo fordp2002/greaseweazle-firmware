@@ -43,6 +43,9 @@
 /* Activity LED: the front-panel LED D1 (through R9), active high. */
 #define RP2_PIN_LED     36
 
+/* The One ROM module's red status LED, active low: the heartbeat. */
+#define RP2_PIN_HEARTBEAT 45
+
 #else
 
 /* Board: a Raspberry Pi Pico 2 (RP2350A) on a floppy adapter board.

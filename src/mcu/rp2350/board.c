@@ -75,7 +75,8 @@ found:
  * pulled to their inactive (high) level, everything else low. /RESET
  * (GPIO15, and GPIO37 on the same socket pin) is pulled low, as R10 does,
  * so an absent Next reads as held in reset. The module's own pins
- * (GPIO38-41 jumpers, 45 LED, 46 VBUS sense, 47 flash CS) are left alone. */
+ * (GPIO38-41 jumpers, 46 VBUS sense, 47 flash CS) are left alone; 45, its
+ * red LED, is the heartbeat (main.c). */
 static const struct {
     uint8_t pin, pull;
 } next_parked_pins[] = {

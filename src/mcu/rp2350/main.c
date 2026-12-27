@@ -24,8 +24,44 @@ void fdc_core1_start(void);
 void echo_core1_start(void);
 #endif
 
+#ifdef RP2_PIN_HEARTBEAT
+/* The heartbeat: a short flash each second, from the main loop itself, so it
+ * stops if the firmware hangs. The LED is on from the start of main() until
+ * the loop runs: steady light means stuck in initialisation, and no light
+ * that main() was never reached. */
+#define HEARTBEAT_MS    1000
+#define HEARTBEAT_ON_MS 100
+
+static void heartbeat_init(void)
+{
+    gpio_configure_pin(gpioa, RP2_PIN_HEARTBEAT, GPO_pushpull(IOSPD_LOW, LOW));
+}
+
+static void heartbeat(void)
+{
+    static time_t start;
+    static bool_t lit = TRUE;
+    int32_t t = time_since(start);
+    bool_t on;
+
+    if ((t < 0) || (t >= time_ms(HEARTBEAT_MS))) {
+        start = time_now();
+        t = 0;
+    }
+    on = (t < time_ms(HEARTBEAT_ON_MS));
+    if (on != lit) {
+        lit = on;
+        gpio_write_pin(gpioa, RP2_PIN_HEARTBEAT, on ? LOW : HIGH);
+    }
+}
+#else
+static void heartbeat_init(void) {}
+static void heartbeat(void) {}
+#endif
+
 int main(void)
 {
+    heartbeat_init();
     rp2_init();
     time_init();
     board_init();
@@ -51,6 +87,7 @@ int main(void)
         hostlink_process();
 #endif
         floppy_process();
+        heartbeat();
     }
 
     return 0;
