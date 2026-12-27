@@ -6,6 +6,9 @@
  * Nothing is worked out in a cycle where nothing happens: a timer is the
  * cycle at which it runs out, and so is the next byte of the disc.
  *
+ * With D1541_LIVE defined, the disc and the serial bus are real ones, and the
+ * cycle is the board's microsecond: see the end of this file.
+ *
  * Not done: writing to the disc, and parts of the 6522 that a 1541 has no use
  * for (the shift register, port handshakes, and pulses on PB6).
  *
@@ -24,6 +27,7 @@
 #define D1541_DATA 4u
 
 #define D1541_TRACKS 42
+#define D1541_START_HALF 33 /* The ROM's start-up moves it one on, to track 18. */
 #define D1541_SYNC 0x100 /* in a track's words: this byte is inside a SYNC */
 
 typedef struct via via_t;
@@ -72,7 +76,7 @@ struct d1541
 	const uint8_t *rom; /* 16 KB, for C000 on */
 	uint32_t event;    /* no 6522 has anything to do before this cycle */
 	uint32_t byte_due; /* the disc's next byte */
-	uint32_t position; /* in the track */
+	uint32_t position; /* in the track, or in the live disc's ring */
 	uint32_t half;     /* the head: 0 is track 1, 2 is track 2 */
 	uint8_t byte;      /* under the head */
 	bool sync;
@@ -93,5 +97,32 @@ void d1541_run(d1541_t *d, uint32_t until);
 uint32_t d1541_until_out(d1541_t *d, uint32_t until);
 /* The others on the bus have changed it. out is right at once. */
 void d1541_lines(d1541_t *d, unsigned lines);
+
+#ifdef D1541_LIVE
+/* What the board gives. The disc is a ring of words, each with the microsecond
+ * in which it came: a byte at its BYTE READY, or D1541_LIVE_SYNC once when a
+ * SYNC begins. The 6502 sees them D1541_LIVE_DELAY later: so it can be that
+ * much behind, and a SYNC's end is known before it is due. */
+#define D1541_LIVE_WORDS 8192u
+#define D1541_LIVE_SYNC 0xffffffffu
+#define D1541_LIVE_DELAY 40u
+
+/* The microsecond that was cycle 0 */
+extern uint32_t d1541_live_start;
+extern volatile uint32_t d1541_live_word[D1541_LIVE_WORDS];
+extern volatile uint32_t d1541_live_time[D1541_LIVE_WORDS];
+
+/* The index of the word to come next */
+unsigned d1541_live_written(void);
+/* The serial bus as it is */
+unsigned d1541_live_lines(void);
+/* The 6502 is about to touch the serial bus: wait until this cycle has come. */
+void d1541_live_on_time(uint32_t cycle);
+/* The lines we let go while ATN is high, and while it is low. The hardware
+ * chooses, as the 1541's gate does. */
+void d1541_live_out(unsigned atn_high, unsigned atn_low);
+/* The ROM has changed the motor, the head (half) or the density (0 to 3). */
+void d1541_live_drive(bool motor, unsigned half, unsigned density);
+#endif
 
 #endif

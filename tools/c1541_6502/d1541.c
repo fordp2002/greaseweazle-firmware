@@ -378,6 +378,84 @@ HOT bool motor_on(const d1541_t *d)
 	return (port_b(&d->via2, 0xff) & V2_MOTOR) != 0;
 }
 
+/* BYTE READY */
+HOT void byte_ready(d1541_t *d, uint8_t byte, uint32_t when)
+{
+	d->byte = byte;
+	if (V2_SOE(&d->via2))
+	{
+		d->cpu.v = 1; /* the processor's SO pin */
+	}
+	if ((d->via2.pcr & 1) == 0)
+	{
+		if ((d->via2.ifr & F_CA1) == 0)
+		{
+			d->via2.latch_a = byte;
+		}
+		via_flag(&d->via2, F_CA1, when);
+	}
+}
+
+#ifdef D1541_LIVE
+
+#define RING(n) ((n) & (D1541_LIVE_WORDS - 1))
+/* More words than this waiting: the ROM has not looked for a while, and only
+ * the last of them matter. At least those still within the delay. */
+#define MANY 16u
+#define KEEP 8u
+
+/* What the disc has given, up to this cycle and with it */
+static void disc_pass(d1541_t *d, uint32_t now)
+{
+	unsigned written = d1541_live_written();
+	/* A SYNC ends with the first of the next byte's eight bits. */
+	uint32_t lead = byte_cycles[port_b(&d->via2, 0xff) >> 5 & 3] * 7u / 8u;
+
+	if (RING(written - d->position) > MANY)
+	{
+		uint32_t word;
+
+		d->position = RING(written - KEEP);
+		word = d1541_live_word[RING(d->position - 1)];
+		byte_ready(d, (uint8_t)word, now);
+		d->sync = word == D1541_LIVE_SYNC;
+	}
+	while (d->position != written)
+	{
+		uint32_t word = d1541_live_word[d->position];
+		uint32_t when = d1541_live_time[d->position] - d1541_live_start + D1541_LIVE_DELAY;
+
+		if (d->sync && word != D1541_LIVE_SYNC)
+		{
+			if (!reached(now, when - lead))
+			{
+				d->byte_due = when - lead;
+				return;
+			}
+			d->sync = false;
+		}
+		if (!reached(now, when))
+		{
+			d->byte_due = when;
+			return;
+		}
+		if (word == D1541_LIVE_SYNC)
+		{
+			d->sync = true;
+			d->byte = 0xff;
+		}
+		else
+		{
+			byte_ready(d, (uint8_t)word, when);
+		}
+		d->position = RING(d->position + 1);
+	}
+	/* Whatever comes next can't matter sooner than this. */
+	d->byte_due = now + D1541_LIVE_DELAY - 32;
+}
+
+#else
+
 /* The bytes that have gone by, up to this cycle and with it */
 static void disc_pass(d1541_t *d, uint32_t now)
 {
@@ -408,20 +486,11 @@ static void disc_pass(d1541_t *d, uint32_t now)
 			continue; /* the bit counter is held: no BYTE READY */
 		}
 		d->written += V2_WRITING(&d->via2);
-		if (V2_SOE(&d->via2))
-		{
-			d->cpu.v = 1; /* the processor's SO pin */
-		}
-		if ((d->via2.pcr & 1) == 0)
-		{
-			if ((d->via2.ifr & F_CA1) == 0)
-			{
-				d->via2.latch_a = d->byte;
-			}
-			via_flag(&d->via2, F_CA1, when);
-		}
+		byte_ready(d, d->byte, when);
 	}
 }
+
+#endif
 
 HOT void disc_sync(d1541_t *d, uint32_t now)
 {
@@ -433,12 +502,10 @@ HOT void disc_sync(d1541_t *d, uint32_t now)
 
 /* ---- The serial bus ---- */
 
-/* DATA is pulled by its output bit, and by the gate that compares ATN with
- * the ATN acknowledge bit. */
-static void lines_out(d1541_t *d)
+/* The lines that port B lets go. DATA is pulled by its output bit, and by the
+ * gate that compares ATN with the ATN acknowledge bit. */
+HOT unsigned let_go(unsigned pb, bool atn)
 {
-	unsigned pb = port_b(&d->via1, 0xff); /* inputs float high */
-	bool atn = (d->lines & D1541_ATN) == 0;
 	unsigned out = D1541_ATN | D1541_CLK | D1541_DATA;
 
 	if (pb & V1_CLK_OUT)
@@ -449,7 +516,17 @@ static void lines_out(d1541_t *d)
 	{
 		out &= ~D1541_DATA;
 	}
-	d->out = (uint8_t)out;
+	return out;
+}
+
+static void lines_out(d1541_t *d)
+{
+	unsigned pb = port_b(&d->via1, 0xff); /* inputs float high */
+
+	d->out = (uint8_t)let_go(pb, (d->lines & D1541_ATN) == 0);
+#ifdef D1541_LIVE
+	d1541_live_out(let_go(pb, false), let_go(pb, true));
+#endif
 }
 
 void d1541_lines(d1541_t *d, unsigned lines)
@@ -510,8 +587,15 @@ static __attribute__((noinline)) uint32_t io_read(d1541_t *d, uint32_t address, 
 
 		if (reg == ORB)
 		{
-			unsigned lines = d->lines & d->out;
-			unsigned pins = V1_DATA_OUT | V1_CLK_OUT | V1_ATNA | (DEVICE - 8) << 5;
+			unsigned lines;
+			unsigned pins;
+
+#ifdef D1541_LIVE
+			d1541_live_on_time(now);
+			d1541_lines(d, d1541_live_lines());
+#endif
+			lines = d->lines & d->out;
+			pins = V1_DATA_OUT | V1_CLK_OUT | V1_ATNA | (DEVICE - 8) << 5;
 
 			pins |= (lines & D1541_DATA) ? 0 : V1_DATA_IN;
 			pins |= (lines & D1541_CLK) ? 0 : V1_CLK_IN;
@@ -574,6 +658,9 @@ static __attribute__((noinline)) void io_write(d1541_t *d, uint32_t address, uin
 	all_up_to(d, now);
 	if ((address & 0x1c00) == 0x1800)
 	{
+#ifdef D1541_LIVE
+		d1541_live_on_time(now);
+#endif
 		via_write(&d->via1, address & 15, value, now);
 		lines_out(d);
 	}
@@ -598,6 +685,12 @@ static __attribute__((noinline)) void io_write(d1541_t *d, uint32_t address, uin
 		{
 			d->byte_due = now + byte_cycles[0];
 		}
+#ifdef D1541_LIVE
+		if (port_b(&d->via2, 0xff) != before)
+		{
+			d1541_live_drive(motor_on(d), d->half, port_b(&d->via2, 0xff) >> 5 & 3);
+		}
+#endif
 	}
 	next_event(d, now);
 }
@@ -659,7 +752,7 @@ void d1541_init(d1541_t *d, const uint8_t *rom)
 	memset(d, 0, sizeof(*d));
 	d->rom = rom;
 	d->lines = D1541_ATN | D1541_CLK | D1541_DATA;
-	d->half = 33; /* The ROM's start-up moves it one on, to track 18. */
+	d->half = D1541_START_HALF;
 	d->via1.t1_out = d->via2.t1_out = true;
 	d->via1.t1_latch = d->via2.t1_latch = 0xffff;
 	d->via1.t1_due = d->via2.t1_due = 0x10000;

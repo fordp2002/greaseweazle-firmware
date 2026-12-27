@@ -134,7 +134,8 @@ The fix is on our `direct-wire` branch, and was sent to Piers Finlayson as
 **OpenCBM** (installed in `~/fordp2002/opencbm-install`): `cbmctrl status 8`, `cbmctrl dir 8` and
 `cbmread -t original` work, and two files matched the `.d64`. `cbmctrl detect` calls the drive
 unknown, as our DOS has no `M-R`. OpenCBM's turbo modes send 6502 code to the drive, so they can't
-work.
+work with our DOS. They do with Commodore's ROM on the emulated 1541 (`docs/C1541_6502_FEASIBILITY.md`
+§3.3).
 
 **VICE** uses OpenCBM as its drive 8. The ordinary, unmodified VICE 3.10 does this.
 `tools/c1541_dos/vice_wired_drive.py` starts it (VS Code task "VICE: C64 with the Greaseweazle Next
@@ -165,3 +166,19 @@ Not solved yet. Two kinds have been seen, all on 27 December, all while reading 
   its acknowledgement, and the next read takes CLK high for the end of the file.
 - Between the two, more than 100 reads in a row were right. The drive counted no false ATN.
 - It isn't the drive's 32-bit clock wrapping round at 71.6 minutes: reads went on through that.
+- **The Gotek worked again at 18:18** on 27 December. It had come back on slot 0, the Acorn disc, so
+  the drive found no Commodore sectors until slot 400 was selected. After any loss of power, select
+  the slot again: `tests/hardware/tools/check_stick.py --slots 400`, on the normal firmware.
+
+## 7. Two faults in pico1541, found by the turbo modes
+
+Fixed in our fork's working copy (`src/protocol/mod.rs`, `direct-wire`) and running on the Pico 2.
+Piers hasn't been told yet.
+
+| Fault | What happened | Fix |
+|---|---|---|
+| A read of a multiple of 64 bytes ended with an extra, empty USB packet | OpenCBM took it for the next command's status, so `d64copy` stopped after one block | Send it only when the host got fewer bytes than it asked for |
+| A command that came while a turbo write was finishing was taken as more data for that write | pico1541 went round for ever, and its watchdog restarted it | Leave the command in the queue until the write is done |
+
+If a program is stopped half way, the next one finds "previous command was interrupted" and resets
+the Pico. Its USB goes away for a moment, so run `cbmctrl status 8` and wait a second first.

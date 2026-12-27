@@ -3,6 +3,7 @@
 #
 #   make test                       the 6502 against another one: about a second
 #   make test-rom DISC=disc.d64     Commodore's ROM loads every file on the disc
+#   make test-live DISC=disc.d64   the same three, with the disc as on the board
 #   make test-via                   the 6522s against VICE's tests of a real 1541
 #
 # ROM is the 1541's 16 KB. It is Commodore's: keep it out of the repository.
@@ -14,7 +15,7 @@ CFLAGS ?= -O2 -Wall -Wextra
 DOS := ../c1541_dos
 CPU := mos6502.h mos6502_ops.h mos6502_state.h
 
-all: test_cpu test_drive test_via vice_rom_drive
+all: test_cpu test_drive test_drive_live test_via vice_rom_drive
 
 mos6502_ops.h: gen_ops.py
 	python3 gen_ops.py > $@
@@ -33,11 +34,20 @@ test_via: test_via.c d1541.c d1541.h $(CPU)
 test_drive: test_drive.c $(DRIVE) $(DOS)/bus_test.c $(DOS)/bus_test.h
 	$(CC) -std=c11 $(CFLAGS) -o $@ test_drive.c d1541.c d64_disc.c $(DOS)/bus_test.c $(DOS)/dos.c $(DOS)/iec.c
 
+test_drive_live: test_drive.c $(DRIVE) $(DOS)/bus_test.c $(DOS)/bus_test.h
+	$(CC) -std=c11 $(CFLAGS) -DD1541_LIVE -o $@ test_drive.c d1541.c d64_disc.c $(DOS)/bus_test.c $(DOS)/dos.c $(DOS)/iec.c
+
 test: test_cpu
 	@seq 1 100000 500001 | xargs -P 6 -I{} ./test_cpu {} 100000
 
 test-rom: test_drive
 	./test_drive "$(ROM)" "$(DISC)"
+
+# As the board runs it: a disc a little fast or slow, and the 6502 behind
+test-live: test_drive_live
+	SPEED=1.000 LAG=0 ./test_drive_live "$(ROM)" "$(DISC)" 0 3
+	SPEED=0.985 LAG=12 ./test_drive_live "$(ROM)" "$(DISC)" 0 3
+	SPEED=1.015 LAG=12 ./test_drive_live "$(ROM)" "$(DISC)" 0 3
 
 # The 6522s against a real 1541's results. (via20 and via21 need the shift
 # register's mode of timer 2, which isn't done.)
@@ -45,6 +55,6 @@ test-via: test_via
 	./test_via "$(VIA_TESTS)" via1 via2 via3 via3a via4 via5 via9 via10-2 via11-2 via12-2 via13-2 via14-2
 
 clean:
-	rm -f test_cpu test_drive test_via vice_rom_drive
+	rm -f test_cpu test_drive test_drive_live test_via vice_rom_drive
 
-.PHONY: all test test-rom test-via clean
+.PHONY: all test test-rom test-live test-via clean
