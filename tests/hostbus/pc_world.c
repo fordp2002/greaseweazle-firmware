@@ -4,7 +4,19 @@
  * A PC on USB and a BBC Micro on the host bus, with one drive between them:
  * the test of the drive switch, src/hostbus.c and src/hostlink.c. It is
  * included by the 8271's small BBC Micro (hardware/next-fdc/i8271/tests),
- * which runs Acorn's own DFS. The PC follows a script:
+ * which runs Acorn's own DFS and ADFS. It has the 8271 at &FE80, and the 1770
+ * at &FC88 as on the Master rig. The disc is the 1770's model disc
+ * (hardware/next-fdc/wd1770/tests), byte by byte. For the BBC:
+ *
+ *   -0 FILE, -save0 FILE, -in MS    as for bbc_b.c; .adl images too
+ *   -out MS          the disc is taken out then
+ *   -next N FILE     a paged ROM that !SWITCH changes for the one there
+ *   -reset MS        the BBC is reset at that time, as by BREAK
+ *   !RESET           in the text: the same, there
+ *   !SWITCH          in the text: the -next ROMs change places with those in
+ *                    their slots, and the BBC starts as if just switched on
+ *
+ * The PC follows a script:
  *
  *   -usb             a PC is connected from the start
  *   -pc "MS WHAT"    at that time, or when the one before is over:
@@ -32,6 +44,7 @@
 #include "hostlink.h"
 #include "hostbus.h"
 #include "rs232.h"
+#include "track_disc.h"
 
 #define LOOP_US      20
 #define PC_STEP_US 3000
@@ -39,7 +52,6 @@
 
 static uint32_t clock_us;
 static uint32_t violations;
-static machine_t *bbc;
 
 time_t time_now(void)
 {
@@ -61,20 +73,25 @@ static void event(const char *what)
 
 static struct {
     int unit;
-    bool_t motor;
     unsigned int side;
-    int cyl;
-    uint32_t since;      /* turning */
-    bool_t turning;
-    uint32_t index;
-    uint32_t next_index;
     bool_t host_has;
+    uint32_t index, turns;
     uint32_t steps, homes;
-} phys = { .unit = -1, .cyl = 33 };
+} phys = { .unit = -1 };
 
-static drive_t *disc(void)
+/* The disc, and what the 1770's jobs on it have come to: only the size,
+ * arrived, reported and result of the second are used. */
+static track_disc_t td;
+static wd1770_t heard;
+
+static td_drive_t *disc(void)
 {
-    return &bbc->disc.drive[0];
+    return &td.drive[0];
+}
+
+static bool_t turning(void)
+{
+    return td.motor && (td.selected != 0) && disc()->present;
 }
 
 static void touch(bool_t host)
@@ -87,39 +104,24 @@ static void touch(bool_t host)
 static void set_lines(int unit, bool_t motor, unsigned int side)
 {
     phys.unit = unit;
-    phys.motor = motor;
     phys.side = side;
-}
-
-static void turn(void)
-{
-    bool_t turning = phys.motor && disc()->present;
-
-    if (turning && !phys.turning) {
-        phys.since = clock_us;
-        phys.next_index = clock_us + TURN_US;
-    }
-    phys.turning = turning;
-    if (turning && ((int32_t)(clock_us - phys.next_index) >= 0)) {
-        phys.next_index += TURN_US;
-        if (phys.unit == UNIT)
-            phys.index++;
-    }
+    td_select(&td, (unit == UNIT) ? 1 : 0, side);
+    td.motor = motor;
 }
 
 static void step(int dir)
 {
     if (phys.unit != UNIT)
         violation("a step with no drive selected");
-    phys.cyl += dir;
-    if (phys.cyl < 0)
-        phys.cyl = 0;
+    if (((dir < 0) && (disc()->head > 0))
+        || ((dir > 0) && (disc()->head < TD_TRACKS - 1)))
+        disc()->head += dir;
     phys.steps++;
 }
 
-static track_t *under_head(void)
+static td_track_t *under_head(void)
 {
-    return &disc()->track[phys.side][phys.cyl % TRACKS];
+    return &disc()->track[phys.side][disc()->head];
 }
 
 /* ---- Core 0's time ---- */
@@ -293,8 +295,8 @@ static void process_command(void)
         touch(FALSE);
         n = 0;
         if (eng.cyl < 0) {
-            n = phys.cyl;
-            phys.cyl = eng.cyl = 0;
+            n = disc()->head;
+            disc()->head = eng.cyl = 0;
         }
         n += abs(arg - eng.cyl);
         while (eng.cyl != arg) {
@@ -318,21 +320,31 @@ static void process_command(void)
     end_command(ACK_OKAY, 2);
 }
 
+/* An .ssd's sector, as it is on the track: FALSE if it isn't there */
+static bool_t get_sector(const td_track_t *track, unsigned int i, uint8_t *to)
+{
+    int32_t at = td_find(track, i);
+    unsigned int j;
+
+    for (j = 0; (at >= 0) && (j < 256); j++)
+        to[j] = track->byte[at + j];
+    return at >= 0;
+}
+
 static void finish_transfer(void)
 {
     unsigned int i;
 
     touch(FALSE);
-    if (!phys.turning || (phys.unit != UNIT)) {
+    if (!turning() || (phys.unit != UNIT)) {
         end_command(ACK_NO_INDEX, 2);
         return;
     }
     for (i = 0; i < 10; i++) {
-        uint8_t *sector = under_head()->sector[i].data;
         if (eng.cmd == CMD_READ_SECTORS)
-            memcpy(&pc_data[i * 256], sector, 256);
-        else
-            memcpy(sector, &pc_data[i * 256], 256);
+            (void)get_sector(under_head(), i, &pc_data[i * 256]);
+        else if (!td_write(under_head(), i, &pc_data[i * 256]))
+            violation("the PC has nowhere to write");
     }
     end_command(ACK_OKAY, 2);
 }
@@ -373,9 +385,13 @@ static void floppy_process(void)
 
 static struct {
     bool_t running, aborted;
-    uint32_t done_at;
+    bool_t is_1770;
+    uint32_t first_at;   /* when the first sector begins */
+    unsigned int count;  /* sectors to do */
     i8271_request_t request;
     uint8_t data[I8271_BUFFER];
+    unsigned int cut;    /* writes that were cut short, */
+    unsigned int whole;  /* and finished after an abort */
 } job;
 
 void floppy_host_take(void)
@@ -388,16 +404,18 @@ void floppy_host_take(void)
     set_lines(-1, FALSE, 0);
     phys.host_has = TRUE;
     event("the BBC has the drive");
+    if (hostbus_reset_pending())
+        violation("the drive is taken before a reset is dealt with");
 }
 
 void floppy_host_release(void)
 {
     if (job.running)
         violation("the drive is given back in the middle of a job");
-    if ((phys.unit != -1) || phys.motor)
+    if ((phys.unit != -1) || td.motor)
         violation("the drive is given back switched on");
     phys.host_has = FALSE;
-    event("the PC has the drive");
+    event("the BBC has let go");
 }
 
 void floppy_host_watchdog_off(void)
@@ -424,8 +442,8 @@ bool_t floppy_host_home(void)
     touch(TRUE);
     if (phys.unit != UNIT)
         violation("home with no drive selected");
-    delay_us(phys.cyl * PC_STEP_US);
-    phys.cyl = eng.cyl = 0;
+    delay_us(disc()->head * PC_STEP_US);
+    disc()->head = eng.cyl = 0;
     phys.homes++;
     return TRUE;
 }
@@ -434,7 +452,7 @@ void floppy_host_step(int dir, uint32_t step_us)
 {
     touch(TRUE);
     step(dir);
-    eng.cyl = phys.cyl;
+    eng.cyl = disc()->head;
     delay_us(step_us);
 }
 
@@ -448,66 +466,123 @@ bool_t floppy_host_protected(void)
     return disc()->protected;
 }
 
-static sector_t *find_sector(unsigned int i)
+static void new_job(void)
 {
-    track_t *track = under_head();
-    unsigned int s;
-
-    for (s = 0; s < track->sectors; s++)
-        if ((track->sector[s].c == job.request.track)
-            && (track->sector[s].r == job.request.sector + i))
-            return &track->sector[s];
-    return NULL;
-}
-
-void floppy_host_job_start(const i8271_request_t *request)
-{
-    unsigned int angle = (clock_us - phys.since) % TURN_US;
-
     touch(TRUE);
     if (job.running)
         violation("two jobs at once");
-    job.request = *request;
     job.running = TRUE;
     job.aborted = FALSE;
-    /* To the first sector's place, and then for all of them */
-    job.done_at = clock_us
-        + (request->sector * 19000 + TURN_US - angle) % TURN_US
-        + (request->count + 1) * 19000;
+}
+
+#define SECTOR_US 19000
+
+void floppy_host_job_start(const i8271_request_t *request, bool_t mfm)
+{
+    unsigned int angle = (td.passed * 32) % TURN_US;
+
+    new_job();
+    job.is_1770 = FALSE;
+    job.request = *request;
+    job.count = (mfm == under_head()->mfm) ? request->count : 0;
+    job.first_at = clock_us
+        + (request->sector * SECTOR_US + TURN_US - angle) % TURN_US;
     if (request->op == I8271_OP_WRITE)
         memcpy(job.data, request->data, request->count * request->size);
 }
 
 unsigned int floppy_host_job_poll(uint8_t *results, bool_t *over)
 {
+    const i8271_request_t *rq = &job.request;
     unsigned int i;
 
     touch(TRUE);
-    if (!job.aborted && ((int32_t)(clock_us - job.done_at) < 0))
+    if (!job.running || job.is_1770)
+        violation("the answer to another job");
+    if ((int32_t)(clock_us - job.first_at - (job.count + 1) * SECTOR_US) < 0)
         return 0;
     *over = TRUE;
     job.running = FALSE;
-    if (job.aborted)
-        return 0;
-    for (i = 0; i < job.request.count; i++) {
-        sector_t *s = find_sector(i);
-        unsigned int size = job.request.size;
-        if (!phys.turning || (s == NULL)) {
-            results[i] = phys.turning ? I8271_NOT_FOUND : I8271_NOT_READY;
+    if (job.count == 0) {
+        results[0] = I8271_NOT_FOUND;
+        return 1;
+    }
+    for (i = 0; i < job.count; i++) {
+        unsigned int r = rq->sector + i, size = rq->size;
+        int32_t at = td_find(under_head(), r);
+        uint8_t data[256];
+
+        if (!turning() || (at < 0)
+            || (under_head()->byte[at - (under_head()->mfm ? 44 : 24)]
+                != rq->track)) {
+            results[i] = turning() ? I8271_NOT_FOUND : I8271_NOT_READY;
             return i + 1;
         }
-        if (job.request.op == I8271_OP_WRITE)
-            memcpy(s->data, &job.data[i * size], size);
-        else if (job.request.data != NULL)
-            memcpy(&job.request.data[i * size], s->data, size);
+        if (rq->op == I8271_OP_WRITE) {
+            (void)td_write(under_head(), r, &job.data[i * size]);
+        } else if ((rq->data != NULL) && !job.aborted) {
+            (void)get_sector(under_head(), r, data);
+            memcpy(&rq->data[i * size], data, size);
+        }
         results[i] = I8271_OK;
     }
     return i;
 }
 
+void floppy_host_1770_start(const wd1770_request_t *request)
+{
+    new_job();
+    job.is_1770 = TRUE;
+    heard.size = heard.arrived = 0;
+    heard.reported = false;
+    heard.result = 0;
+    td.host.start(&td, request);
+}
+
+void floppy_host_1770_poll(unsigned int given,
+                           struct floppy_host_progress *progress)
+{
+    wd1770_op_t op = td.request.op;
+
+    touch(TRUE);
+    if (!job.running || !job.is_1770)
+        violation("the answer to another job");
+    if ((op == WD1770_OP_WRITE) || (op == WD1770_OP_WRITE_TRACK)) {
+        if (given < heard.arrived)
+            violation("bytes to be written have been taken back");
+        heard.arrived = given;
+    } else {
+        progress->arrived = heard.arrived;
+    }
+    progress->size = heard.size;
+    progress->result = heard.result;
+    progress->over = !td.busy;
+    job.running = td.busy;
+}
+
 void floppy_host_job_abort(void)
 {
+    int32_t in = clock_us - job.first_at;
+
     job.aborted = TRUE;
+    if (!job.is_1770) {
+        /* Only what has begun */
+        unsigned int begun = (in < 0) ? 0 : in / SECTOR_US + 1;
+        if ((begun != 0) && (begun < job.count)
+            && (job.request.op == I8271_OP_WRITE))
+            job.whole++;
+        job.count = (begun < job.count) ? begun : job.count;
+        job.first_at = in < 0 ? clock_us - SECTOR_US : job.first_at;
+        return;
+    }
+    if (td.busy && (td.request.op == WD1770_OP_WRITE) && (heard.size != 0)) {
+        if (heard.arrived == heard.size) {
+            job.whole++;
+            return;
+        }
+        job.cut++;
+    }
+    td.busy = false;
 }
 
 /* ---- The PC ---- */
@@ -563,10 +638,11 @@ static void drive_stage(const char *what, int track)
     case 2: send(CMD_SEEK, 3, track, 0); break;
     case 3:
         if (swap) {
-            bool ok = disc_load(disc(), what + 5);
-            if (!ok)
+            uint32_t head = disc()->head;
+            if (!td_load(disc(), what + 5))
                 violation("no such disc");
-            phys.turning = FALSE;
+            disc()->head = head;
+            td.started = 0;
         }
         memset(pc_data, write ? track : 0, sizeof(pc_data));
         send(write ? CMD_WRITE_SECTORS : CMD_READ_SECTORS, 2, 0, 0);
@@ -574,9 +650,12 @@ static void drive_stage(const char *what, int track)
     case 4: send(CMD_MOTOR, 4, UNIT, 0); break;
     case 5: send(CMD_DESELECT, 2, 0, 0); break;
     default:
-        if (!strncmp(what, "read", 4)
-            && memcmp(pc_data, disc()->track[0][track].sector[0].data, 256))
-            violation("the PC has read the wrong track");
+        if (!strncmp(what, "read", 4)) {
+            uint8_t first[256] = { 0 };
+            (void)get_sector(&disc()->track[0][track], 0, first);
+            if (memcmp(pc_data, first, 256))
+                violation("the PC has read the wrong track");
+        }
         line_over(what, "done");
         break;
     }
@@ -622,7 +701,7 @@ static void pc_next(void)
         pc.next = clock_us + 50000;
     } else {
         const char *number = strchr(what, ' ');
-        int track = !strncmp(what, "swap", 4) ? TRACKS - 1
+        int track = !strncmp(what, "swap", 4) ? TD_TRACKS - 1
             : number ? atoi(number) : 0;
         drive_stage(what, track);
     }
@@ -661,29 +740,126 @@ static void pc_run(void)
 
 /* ---- The BBC's hooks ---- */
 
+#define MAX_ROMS 4
+
+static struct {
+    acorn1770_t fdc;
+    const char *save;
+    uint32_t in;         /* when the disc goes in, in us */
+    uint32_t out;
+    uint32_t reset;      /* and when the BBC is reset */
+    struct {
+        int slot;
+        uint8_t rom[0x4000];
+    } next[MAX_ROMS];
+    int nr_next;
+} bbc;
+
+static void load(uint8_t *to, const char *name);
+
 static bool world_option(machine_t *m, int argc, char **argv, int *i)
 {
+    const char *option = argv[*i];
+    bool more = *i + 1 < argc;
+
     (void)m;
-    if (!strcmp(argv[*i], "-usb")) {
+    if (!strcmp(option, "-usb")) {
         pc.connected = TRUE;
-        return true;
-    }
-    if (!strcmp(argv[*i], "-pc") && (*i + 1 < argc)
-        && (pc.length < MAX_SCRIPT)) {
+    } else if (more && !strcmp(option, "-pc") && (pc.length < MAX_SCRIPT)) {
         pc.script[pc.length++] = argv[++*i];
-        return true;
+    } else if (more && !strcmp(option, "-0")) {
+        if (!td_load(disc(), argv[++*i])) {
+            fprintf(stderr, "can't read %s\n", argv[*i]);
+            exit(2);
+        }
+    } else if (more && !strcmp(option, "-save0")) {
+        bbc.save = argv[++*i];
+    } else if (more && !strcmp(option, "-in")) {
+        bbc.in = atoi(argv[++*i]) * 1000u;
+    } else if (more && !strcmp(option, "-out")) {
+        bbc.out = atoi(argv[++*i]) * 1000u;
+    } else if (more && !strcmp(option, "-reset")) {
+        bbc.reset = atoi(argv[++*i]) * 1000u;
+    } else if ((*i + 2 < argc) && !strcmp(option, "-next")
+               && (bbc.nr_next < MAX_ROMS)) {
+        bbc.next[bbc.nr_next].slot = atoi(argv[++*i]) & 15;
+        load(bbc.next[bbc.nr_next++].rom, argv[++*i]);
+    } else {
+        return false;
     }
-    return false;
+    return true;
 }
 
 static void world_start(machine_t *m)
 {
-    bbc = m;
+    disc()->head = 33;
+    if (bbc.in != 0)
+        disc()->present = false;
+    td_init(&td, &heard);
     hostlink_init();
     hostbus_init(UNIT, -1);
     if (pc.connected)
         hostlink_usb_configure();
-    i8271_power_on(&m->chip, &hostbus_chip_host);
+    hostbus_chips_on(&m->chip, &bbc.fdc, ACORN1770_BBC_B);
+}
+
+/* The /RESET line goes low. The operating system tells a BREAK from the
+ * power coming on by the system VIA, which the line doesn't go to. */
+static void reset(machine_t *m, bool power)
+{
+    uint32_t cycle = m->cpu.cycle;
+
+    event(power ? "the BBC is switched off and on" : "the BBC is reset");
+    hostbus_chips_reset(&m->chip, &bbc.fdc);
+    if (power)
+        memset(&m->via, 0, sizeof(m->via));
+    cpu_reset(m);
+    m->cpu.cycle = cycle;
+    m->via.t1_due = m->via.vsync_due = now(m) + 20000;
+}
+
+static void swap_rom(uint8_t *a, uint8_t *b)
+{
+    static uint8_t t[0x4000];
+
+    memcpy(t, a, sizeof(t));
+    memcpy(a, b, sizeof(t));
+    memcpy(b, t, sizeof(t));
+}
+
+static bool world_line(machine_t *m, const char *line)
+{
+    int i;
+
+    if (!strcmp(line, "!RESET")) {
+        reset(m, false);
+        return true;
+    }
+    if (strcmp(line, "!SWITCH"))
+        return false;
+    for (i = 0; i < bbc.nr_next; i++)
+        swap_rom(m->roms[bbc.next[i].slot], bbc.next[i].rom);
+    reset(m, true);
+    return true;
+}
+
+static uint32_t world_bus_read(machine_t *m, uint32_t address)
+{
+    if ((address & 0xfff8) != 0xfc88)
+        return 0xff;
+    return acorn1770_read(&bbc.fdc, now(m), address);
+}
+
+static void world_bus_write(machine_t *m, uint32_t address, uint32_t value)
+{
+    if ((address & 0xfff8) == 0xfc88)
+        acorn1770_write(&bbc.fdc, now(m), address, value);
+}
+
+static bool world_nmi(machine_t *m)
+{
+    (void)m;
+    return acorn1770_nmi(&bbc.fdc);
 }
 
 static void world_run(machine_t *m)
@@ -691,11 +867,28 @@ static void world_run(machine_t *m)
     static uint32_t next;
 
     clock_us = now(m);
-    hostbus_chip_poll(&m->chip);
+    if ((bbc.in != 0) && (clock_us >= bbc.in)) {
+        bbc.in = 0;
+        disc()->present = true;
+    }
+    if ((bbc.out != 0) && (clock_us >= bbc.out)) {
+        bbc.out = 0;
+        disc()->present = false;
+    }
+    if ((bbc.reset != 0) && (clock_us >= bbc.reset)) {
+        bbc.reset = 0;
+        reset(m, false);
+    }
+    td_run(&td, clock_us);
+    if (td.turns != phys.turns) {
+        phys.index += (td.turns != 0);
+        phys.turns = td.turns;
+    }
+    hostbus_chips_poll(&m->chip, &bbc.fdc, clock_us);
+    wd1770_poll(&bbc.fdc.chip, clock_us);
     if ((int32_t)(clock_us - next) < 0)
         return;
     next = clock_us + LOOP_US;
-    turn();
     pc_run();
     if ((int32_t)(clock_us - core0_free) >= 0) {
         hostlink_process();
@@ -709,8 +902,11 @@ static int world_end(machine_t *m)
     (void)m;
     if (pc.at < pc.length)
         violation("the PC's script isn't finished");
-    printf("PC's slowest answer %u us; %u steps, %u homes; %u violations\n",
-           pc.slowest, phys.steps, phys.homes, violations);
+    if ((bbc.save != NULL) && !td_save(disc(), bbc.save))
+        violation("the disc can't be saved");
+    printf("PC's slowest answer %u us; %u steps, %u homes; %u writes cut "
+           "short, %u finished after a reset; %u violations\n",
+           pc.slowest, phys.steps, phys.homes, job.cut, job.whole, violations);
     return violations != 0;
 }
 

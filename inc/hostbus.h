@@ -1,14 +1,20 @@
 /*
  * hostbus.h
  *
- * The host computer's bus: a BBC Micro's 8271 (hardware/next-fdc/i8271),
- * and the one real drive that it shares with USB and RS232 (hostlink.c).
+ * The host computer's bus: a BBC Micro's 8271 (hardware/next-fdc/i8271) and
+ * 1770 (hardware/next-fdc/wd1770), and the one real drive that they share
+ * with each other, and with USB and RS232 (hostlink.c).
  *
- * The 8271 model runs on core 1. Its requests cross to core 0 here, which
- * has the drive and does the work, and the results cross back. hostlink.c
- * decides who has the drive: this bus wants it while the 8271 has its head
- * loaded (a BBC's motor) or a request to be done. Without it, the 8271 sees
- * a drive that is never ready, and Acorn's DFS waits for it.
+ * Both models run on core 1, all the time: the host's software decides which
+ * it uses. Their requests cross to core 0 here, which has the drive and does
+ * the work, and the results cross back. hostlink.c decides who has the drive.
+ * Each controller asks for itself, and wants it while its motor is on (the
+ * 8271's "head loaded") or it has a request to be done. Without the drive,
+ * the 8271 sees one that is never ready, and the 1770 one with no index
+ * pulses, as if no disc were in. Acorn's DFS and ADFS wait for it.
+ *
+ * The host's reset calls off all that they were doing, and frees the drive:
+ * whichever controller, or bus, asks next has it at once.
  *
  * Only for images built with GW_HOSTBUS.
  *
@@ -22,32 +28,52 @@
 #define HOSTBUS_H
 
 #include "i8271.h"
+#include "acorn1770.h"
+
+/* The controllers */
+#define HB_8271  0
+#define HB_1770  1
+#define HB_CHIPS 2
 
 /* ---- Core 1 ---- */
 
-/* The disc for i8271_power_on(). */
-extern const i8271_host_t hostbus_chip_host;
+/* Switch both on, with this file as their disc. After hostbus_init(). */
+void hostbus_chips_on(i8271_t *i8271, acorn1770_t *acorn1770,
+                      acorn1770_wiring_t wiring);
 
-/* Pass on what core 0 has done. Call before each i8271_poll(). */
-void hostbus_chip_poll(i8271_t *chip);
+/* The host's /RESET has gone low. Its next access comes long after. */
+void hostbus_chips_reset(i8271_t *i8271, acorn1770_t *acorn1770);
+
+/* Pass on what core 0 has done, and what the processor has given the 1770.
+ * Call before each i8271_poll() and wd1770_poll(). */
+void hostbus_chips_poll(i8271_t *i8271, acorn1770_t *acorn1770, uint32_t now);
 
 /* ---- Core 0, for hostlink.c ---- */
 
-/* unit0, unit1: the drives that are the 8271's 0 and 1, or -1 for none. */
+/* unit0, unit1: the drives that are the host's 0 and 1, or -1 for none. */
 void hostbus_init(int unit0, int unit1);
 
 /* Every time round the main loop, after hostlink_process(). */
 void hostbus_process(void);
 
-/* Does the 8271 want the drive, or is it using it? */
-bool_t hostbus_in_use(void);
+/* Does this controller want the drive, or is it using it? */
+bool_t hostbus_in_use(unsigned int chip);
 
 /* How many requests it has made: any change is activity. */
-uint32_t hostbus_requests(void);
+uint32_t hostbus_requests(unsigned int chip);
 
-/* The drive changes hands. */
-void hostbus_take(void);
+/* The drive is to change hands: begin nothing new for a moment, and end what
+ * there is. TRUE once it may be released. Ask again until then. */
+bool_t hostbus_wind_up(void);
+
+/* The drive changes hands. Release only when hostbus_wind_up() allows it. */
+void hostbus_take(unsigned int chip);
 void hostbus_release(void);
+
+/* Has the host been reset, since hostbus_reset_done() was last called? No
+ * request from after the reset is begun with the drive before that call. */
+bool_t hostbus_reset_pending(void);
+void hostbus_reset_done(void);
 
 /* ---- From floppy.c, on core 0 ---- */
 
@@ -81,10 +107,30 @@ bool_t floppy_host_protected(void);
 
 /* A READ, WRITE, READ_ID or FORMAT, with the head in place. A WRITE's bytes
  * are copied before _start() returns. _poll() gives how many sectors are
- * done, with their results so far; the job is over when it sets *over. After
- * _abort(), nothing more is written, and _poll() still says when it's over. */
-void floppy_host_job_start(const i8271_request_t *request);
+ * done, with their results so far; the job is over when it sets *over.
+ * mfm: double density, for the READ that looks at a 1770's disc. */
+void floppy_host_job_start(const i8271_request_t *request, bool_t mfm);
 unsigned int floppy_host_job_poll(uint8_t *results, bool_t *over);
+
+/* The same for the 1770: anything but a SEEK. The bytes must cross as they
+ * pass under the head, both ways: ADFS asks for the next sector only just
+ * before its ID comes by. With no disc, the job goes on for ever.
+ * given: how many bytes of a write there are so far, in request->data. */
+struct floppy_host_progress {
+    unsigned int size;    /* of the sector or track, once it is found. 0 for
+                           * a VERIFY and a READ_ID */
+    unsigned int arrived; /* bytes read so far, in request->data */
+    bool_t over;
+    uint8_t result;       /* as for wd1770_report() */
+};
+void floppy_host_1770_start(const wd1770_request_t *request);
+void floppy_host_1770_poll(unsigned int given,
+                           struct floppy_host_progress *progress);
+
+/* End either kind of job. A sector whose writing has begun is finished if
+ * all its bytes are here. Otherwise writing stops, which leaves it with a bad
+ * CRC, as the real chip would. Nothing more is stored in request->data.
+ * _poll() still says when it's over: milliseconds later. */
 void floppy_host_job_abort(void);
 
 #endif

@@ -22,7 +22,12 @@
 
 #define HL_USB   0
 #define HL_RS232 1
-#define HL_HOST  2 /* the host computer's bus (hostbus.h), with GW_HOSTBUS */
+
+/* With GW_HOSTBUS: the host computer's bus (hostbus.h). Each of its disc
+ * controllers counts as a bus of its own: HL_HOST + HB_8271 or HB_1770. After
+ * the host's reset the board is nobody's, and the next to ask has it at once. */
+#define HL_HOST  2
+#define HL_NONE  4
 
 void hostlink_init(void);
 void hostlink_process(void);
