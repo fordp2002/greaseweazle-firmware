@@ -1,6 +1,8 @@
 test_cpu
 test_drive
 test_drive_live
+test_live_pio
+*.pio.h
 test_via
 vice_rom_drive
 *.rom

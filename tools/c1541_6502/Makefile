@@ -4,6 +4,8 @@
 #   make test                       the 6502 against another one: about a second
 #   make test-rom DISC=disc.d64     Commodore's ROM loads every file on the disc
 #   make test-live DISC=disc.d64   the same three, with the disc as on the board
+#   make test-write                 it saves, scratches, validates and formats
+#   make test-pio                   the PIO programs that go with it
 #   make test-via                   the 6522s against VICE's tests of a real 1541
 #
 # ROM is the 1541's 16 KB. It is Commodore's: keep it out of the repository.
@@ -13,9 +15,13 @@ ROM ?= $(VICE_HOME)/share/vice/DRIVES/dos1541-325302-01+901229-05.bin
 VIA_TESTS ?= $(HOME)/fordp2002/vice/testprogs/drive/viavarious
 CFLAGS ?= -O2 -Wall -Wextra
 DOS := ../c1541_dos
+L1 := ../c1541_l1
+FDC := ../../hardware/next-fdc/fdc_engine/src
+PIOASM ?= $(firstword $(wildcard $(HOME)/.pico-sdk/tools/*/pioasm/pioasm) pioasm)
+BLANK ?= ../vice_baseline/golden/blank-after-save.d64
 CPU := mos6502.h mos6502_ops.h mos6502_state.h
 
-all: test_cpu test_drive test_drive_live test_via vice_rom_drive
+all: test_cpu test_drive test_drive_live test_live_pio test_via vice_rom_drive
 
 mos6502_ops.h: gen_ops.py
 	python3 gen_ops.py > $@
@@ -37,6 +43,18 @@ test_drive: test_drive.c $(DRIVE) $(DOS)/bus_test.c $(DOS)/bus_test.h
 test_drive_live: test_drive.c $(DRIVE) $(DOS)/bus_test.c $(DOS)/bus_test.h
 	$(CC) -std=c11 $(CFLAGS) -DD1541_LIVE -o $@ test_drive.c d1541.c d64_disc.c $(DOS)/bus_test.c $(DOS)/dos.c $(DOS)/iec.c
 
+l1_live.pio.h: l1_live.pio
+	$(PIOASM) -o c-sdk $< $@
+
+fdc_flux.pio.h: $(FDC)/fdc_flux.pio
+	$(PIOASM) -o c-sdk $< $@
+
+test_live_pio: test_live_pio.c d1541.h l1_live.pio.h fdc_flux.pio.h $(L1)/pio_sim.c $(L1)/pio_sim.h
+	$(CC) -std=c11 $(CFLAGS) -DD1541_LIVE -DPICO_NO_HARDWARE=1 -o $@ test_live_pio.c $(L1)/pio_sim.c
+
+test-pio: test_live_pio
+	./test_live_pio
+
 test: test_cpu
 	@seq 1 100000 500001 | xargs -P 6 -I{} ./test_cpu {} 100000
 
@@ -49,12 +67,20 @@ test-live: test_drive_live
 	SPEED=0.985 LAG=12 ./test_drive_live "$(ROM)" "$(DISC)" 0 3
 	SPEED=1.015 LAG=12 ./test_drive_live "$(ROM)" "$(DISC)" 0 3
 
+# On a blank disc in memory: as words, then as flux on discs that turn at their
+# own speed. (The ROM itself won't format one that is over 1% too fast.)
+test-write: test_drive test_drive_live
+	@printf '%s\n' "1 0 files test_drive" "1 0 format test_drive" \
+		"1.000 0 files test_drive_live" "0.985 7 files test_drive_live" "1.015 7 files test_drive_live" \
+		"1.000 0 format test_drive_live" "0.993 7 format test_drive_live" "1.015 7 format test_drive_live" \
+		| xargs -P 8 -L 1 sh -c 'got=$$(SPEED=$$0 LAG=$$1 WRITE=$$2 ./$$3 "$(ROM)" "$(BLANK)" 0 0); ok=$$?; echo "$$0 $$1 $$2 $$3: $$(echo "$$got" | grep -a -E "^(FAIL|PASS)" | head -3)"; exit $$ok'
+
 # The 6522s against a real 1541's results. (via20 and via21 need the shift
 # register's mode of timer 2, which isn't done.)
 test-via: test_via
 	./test_via "$(VIA_TESTS)" via1 via2 via3 via3a via4 via5 via9 via10-2 via11-2 via12-2 via13-2 via14-2
 
 clean:
-	rm -f test_cpu test_drive test_drive_live test_via vice_rom_drive
+	rm -f test_cpu test_drive test_drive_live test_live_pio test_via vice_rom_drive *.pio.h
 
-.PHONY: all test test-rom test-live test-via clean
+.PHONY: all test test-rom test-live test-write test-pio test-via clean

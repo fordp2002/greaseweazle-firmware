@@ -55,10 +55,14 @@ static uint16_t *put_gcr(uint16_t *to, const uint8_t *from, unsigned count)
 	return to;
 }
 
+static unsigned length_of(unsigned track)
+{
+	return track < 18 ? 7692 : track < 25 ? 7142 : track < 31 ? 6666 : 6250;
+}
+
 static void make_track(d64_disc_t *disc, d1541_t *drive, unsigned track)
 {
-	static const uint16_t lengths[4] = {6250, 6666, 7142, 7692};
-	unsigned length = lengths[track < 18 ? 3 : track < 25 ? 2 : track < 31 ? 1 : 0];
+	unsigned length = length_of(track);
 	unsigned sectors = sectors_on(track);
 	unsigned gap = length / sectors - 354;
 	const uint8_t *id = d64_sector(disc, 18, 0) + 0xa2;
@@ -96,7 +100,8 @@ bool d64_load(d64_disc_t *disc, const char *name)
 		return false;
 	}
 	/* (Some have an error byte for each sector at the end.) */
-	sectors = fread(disc->image, 1, sizeof(disc->image), f) / 256;
+	disc->bytes = fread(disc->image, 1, sizeof(disc->image), f);
+	sectors = disc->bytes / 256;
 	fclose(f);
 	disc->tracks = sectors >= 802 ? 42 : sectors >= 768 ? 40 : 35;
 	return sectors >= 683;
@@ -108,4 +113,105 @@ void d64_insert(d64_disc_t *disc, d1541_t *drive)
 	{
 		make_track(disc, drive, t);
 	}
+	/* A disc goes on behind the last track in the file: nothing there yet. */
+	for (unsigned t = disc->tracks + 1; t <= D64_TRACKS; t++)
+	{
+		memset(disc->cells[t], 0, sizeof(disc->cells[t]));
+		drive->track[t] = (d1541_track_t){disc->cells[t], length_of(t)};
+	}
+}
+
+/* ---- And back ---- */
+
+/* Decode count bytes from GCR, five in four, from the word at this place on.
+ * False: that isn't GCR. */
+static bool get_gcr(const uint16_t *words, unsigned length, unsigned at, uint8_t *to, unsigned count)
+{
+	static const int8_t nibble[32] =
+	{
+		-1, -1, -1, -1, -1, -1, -1, -1, -1, 8, 0, 1, -1, 12, 4, 5,
+		-1, -1, 2, 3, -1, 15, 6, 7, -1, 9, 10, 11, -1, 13, 14, -1
+	};
+
+	for (unsigned i = 0; i < count; i += 4)
+	{
+		uint64_t bits = 0;
+
+		for (unsigned j = 0; j < 5; j++)
+		{
+			bits = bits << 8 | (words[at++ % length] & 0xff);
+		}
+		for (unsigned j = 0; j < 4 && i + j < count; j++)
+		{
+			int high = nibble[bits >> (35 - 10 * j) & 31];
+			int low = nibble[bits >> (30 - 10 * j) & 31];
+
+			if (high < 0 || low < 0)
+			{
+				return false;
+			}
+			to[i + j] = (uint8_t)(high << 4 | low);
+		}
+	}
+	return true;
+}
+
+uint32_t d64_read_track(d64_disc_t *disc, unsigned track, const uint16_t *words, unsigned length)
+{
+	uint32_t good = 0;
+	unsigned sector = ~0u; /* whose header was the last block */
+
+	for (unsigned n = 1; n < 2 * length; n++)
+	{
+		uint8_t block[260];
+		uint8_t sum = 0;
+
+		/* The first byte after a SYNC */
+		if ((words[n % length] & D1541_SYNC) || !(words[(n - 1) % length] & D1541_SYNC))
+		{
+			continue;
+		}
+		if (get_gcr(words, length, n, block, 8) && block[0] == 8)
+		{
+			bool ok = (block[1] ^ block[2] ^ block[3] ^ block[4] ^ block[5]) == 0;
+
+			sector = ok && block[3] == track && block[2] < sectors_on(track) ? block[2] : ~0u;
+			continue;
+		}
+		if (sector != ~0u && get_gcr(words, length, n, block, 258) && block[0] == 7)
+		{
+			for (unsigned i = 1; i <= 257; i++)
+			{
+				sum ^= block[i];
+			}
+			if (sum == 0)
+			{
+				memcpy(d64_sector(disc, track, sector), block + 1, 256);
+				good |= 1u << sector;
+			}
+		}
+		sector = ~0u;
+	}
+	return good;
+}
+
+unsigned d64_read_back(d64_disc_t *disc)
+{
+	unsigned bad = 0;
+
+	for (unsigned t = 1; t <= disc->tracks; t++)
+	{
+		uint32_t good = d64_read_track(disc, t, disc->cells[t], length_of(t));
+
+		bad += sectors_on(t) - (unsigned)__builtin_popcount(good);
+	}
+	return bad;
+}
+
+bool d64_save(const d64_disc_t *disc, const char *name)
+{
+	FILE *f = fopen(name, "wb");
+	bool ok = f != NULL && fwrite(disc->image, 1, disc->bytes, f) == disc->bytes;
+
+	return f != NULL && fclose(f) == 0 && ok;
 }

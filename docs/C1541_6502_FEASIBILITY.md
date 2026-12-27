@@ -91,7 +91,9 @@ on PB7, a late write to its latch, inputs that nothing drives, and the value lef
 **Known differences:**
 
 - `via20` and `via21` fail: timer 2 in the shift register's mode, which isn't built.
-- `rpm3` can't work yet, as it writes to the disc. (It didn't finish on VICE's own 1541 here either.)
+- `rpm3` fails: it writes track 36, where the ROM picks a density of 28 cycles to a byte, and a track in
+  the PC's memory has a fixed number of bytes, enough for 32. It gives 342.8 rpm, not 300. A real disc has no such
+  limit. (The test doesn't finish on VICE's own 1541 here.)
 - `drive-emu-check` fails on both: neither models a disc that takes time to speed up.
 - Tests that need a `.g64` or `.p64` image weren't run: ours reads `.d64` only.
 
@@ -133,7 +135,7 @@ one program (`SIDPLAY64`), which is corrected.
 
 ### 3.3 On the board (27 December 2026)
 
-The image is `-c1541rom` in `gw-next` (`src/mcu/rp2350/c1541_rom.c`), read only, run from RAM. The PC
+The image is `-c1541rom` in `gw-next` (`src/mcu/rp2350/c1541_rom.c`), run from RAM. (It also writes: §3.4.) The PC
 reaches it through the Pico 2 and the six leads (`docs/C1541_BENCH_WIRING.md`), and the disc is the
 Gotek's slot 400.
 
@@ -150,8 +152,8 @@ Gotek's slot 400.
 
 - **Time.** The 6502's cycle is the board's microsecond timer. It waits for the timer before it
   touches the serial bus, and otherwise may run a little late.
-- **The disc.** DMA stores each byte with the time at which it came. The 6502 sees it 40 µs later,
-  so being late doesn't change what the ROM sees, and the end of a SYNC is known before it is due.
+- **The disc.** DMA stores each byte with the time at which it came. The 6502 sees it 12 µs later (40
+  until writing was added, §3.4), so being late doesn't change what the ROM sees.
 - **ATN.** Five PIO instructions (`iec_gate.pio`) are the 1541's gate. They choose between two sets
   of outputs in 33 ns, and the 6502 sets both.
 - **The same code is tested on the PC** (`make test-live`), with a disc 1.5 % fast or slow and the
@@ -162,10 +164,55 @@ Open:
 
 - One directory read lost bytes from the middle of a line. The cause isn't known, and it hasn't
   happened again. It may be the fault in `docs/C1541_BENCH_WIRING.md` §6.
-- The drive always says "write protected", so the ROM isn't told when the disc is changed. Send `I`
-  after changing it.
+- The ROM isn't told when the disc is changed. Send `I` after changing it.
 - A 1541 that has been left waiting in uploaded code needs a reset, and the leads have no reset
   line. A `z` on the board's serial monitor does it.
+
+### 3.4 Writing (27 December 2026)
+
+The ROM saves, scratches and formats, in VICE and on the board. **Tried only on the Gotek's scratch slot
+941, never on a real disc.** On the board writes are off until a `w` on the serial monitor, whatever the
+drive's own write protect says, and another `w` ends them.
+
+In VICE's C64, compared with VICE's own 1541:
+
+| Test | Result |
+|---|---|
+| `SAVE` of a small program | the disc image is the same, byte for byte, as VICE's and the reference |
+| VICE's `format` test (`N0:`) | passes; the disc image is the same, byte for byte, as VICE's |
+| `sa-check`, `bustakeover` | pass, as on VICE's |
+
+On the board, through the Pico 2 and OpenCBM:
+
+| Test | Result |
+|---|---|
+| Files from 254 to 12,000 bytes, saved and read back (`original`, `serial1`, `serial2`) | 13 of 13 the same |
+| Scratch, save again in the same place, validate | right |
+| `N0:` format | `00, OK`, about 76 s, two writes a track, none repeated |
+| **Whole disc written** by `d64copy`, turbo `serial2` | 683 writes in 2 min 37 s, none repeated |
+| The same disc **read by Greaseweazle Logical**, with none of the 1541's code | **683 of 683 sectors good, the same as the image** |
+| Writes off | `26, WRITE PROTECT ON`, and the disc is unchanged |
+
+- **How it works.** When the ROM sets write mode, `fdc_wr` takes `l1_sep`'s place in PIO2. The 6502's
+  byte clock goes on, and each byte that it takes from the ROM waits in a FIFO until 24 µs after its
+  cycle. The ROM looks at the disc up to 14 cycles late, and the 6502 may be 7 behind.
+- **Where a sector begins matters.** The ROM starts writing at the end of the nine-byte gap after the
+  header, and our delays make that later. If ten ones of the old SYNC have gone by, the join spoils the
+  sector. So a small PIO program (`l1_live.pio`) reports a SYNC's end itself, which cut the reading delay from 40 µs
+  to 12, and the head starts with a few cells of gap filler 8 µs after write mode begins. On the PC it still works
+  with 24 µs more delay, and fails with 40 µs more.
+- **Tested on the PC first** (`make test-write`): the disc is flux at quarter-microsecond places, on a drive up
+  to 1.5 % fast or slow, with the 6502 up to 7 cycles late.
+- **The ROM won't format a disc that turns more than about 1 % too fast.** It measures the track and finds the
+  gaps too small. That is Commodore's own rule, not a fault of ours.
+- **A fault that only the board showed:** the 6522's timer 1 was brought up to date one period at a time. After the
+  format's long writes that took 0.9 ms, and the head ran out of bytes. `t1_skip()` does it at once.
+
+Before a real disc is written:
+
+- The settling time after a step (100 ms, `docs/ISSUES.md` no. 12) isn't enforced here. The ROM waits only as
+  long as a 1541's own drive needs.
+- A 5.25 inch disc, or a 3.5 inch one at these densities, hasn't been tried.
 
 ## 4. What is already there
 
@@ -176,7 +223,7 @@ Open:
 | ATN answered at once | Done, steered by the ROM's own ATN acknowledge bit (§3.3) |
 | CLK and DATA | Simpler than now: the 6502 drives them itself, so `iec.pio`'s bit timing isn't used |
 | Head and motor | Done: a whole step for each two of the ROM's half tracks (§3.3) |
-| Writing | New, and last: the 6502 supplies each byte in time with the disc |
+| Writing | Done, on the Gotek (§3.4) |
 | Memory | Enough: the drive image uses about 200 of 520 KB; the ROM and RAM add 18 KB |
 
 **The ROM is Commodore's copyright.** It stays a local file, git-ignored, added to the image when it
@@ -192,4 +239,4 @@ built with our DOS only.
    turbo mode, which is the first thing our DOS can't do.
 4. **Done in VICE (§3.2); on the board still to do.** A fast loader. The Pico path passes whole bytes, so a C64's own fast loader needs VICE's drive
    socket, or a real C64 with proper 5 V electronics.
-5. Writing, on a Gotek scratch slot.
+5. **Done (§3.4).** Writing, on a Gotek scratch slot. Real discs are still to do.
