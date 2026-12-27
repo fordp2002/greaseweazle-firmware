@@ -7,7 +7,7 @@ drive 8 can be a real one, in a floppy drive (or a Gotek) on the Greaseweazle Ne
 document explains how, and how to use it. No knowledge of the C64 is needed.
 The design notes and full test results are in `VICE_OUR_DOS.md`.
 
-**Status (26 December 2026):** works with the Next and the Gotek. Not yet tried with a
+**Status (27 December 2026):** works with the Next and the Gotek. Not yet tried with a
 real drive.
 
 ## 1. Some background: the C64 and its disc drive
@@ -179,6 +179,12 @@ for a real C64 or a C64 core on the Spectrum Next, with no PC.
 | Serial lines | `iec.c` on the PC | The RP2350's PIO, with `iec.c` |
 | DOS | `dos.c` on the PC | **The same `dos.c`** |
 | Reading the disc | Whole tracks over USB | Sectors straight from the drive, as they pass the head |
+
+**The Next can also be VICE's drive 8 by itself**, with `dos.c` on the board. A Pico 2 running
+pico1541 joins the PC to it by six wires, and VICE reaches it through OpenCBM. Load the Next's
+1541 image, then run the VS Code task "VICE: C64 with the Greaseweazle Next as its 1541 (through
+the Pico 2)", or `tools/c1541_dos/vice_wired_drive.py`. It only reads. See
+`C1541_BENCH_WIRING.md` §5 and §6.
 
 So running under VICE proves the DOS, but not the board's own serial lines or live reading.
 Those have been tested on the Next separately, against a model C64 on its other core
