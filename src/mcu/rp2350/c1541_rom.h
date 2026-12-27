@@ -30,6 +30,8 @@ struct c1541_rom_stats
 	uint32_t writes;        /* times that the head was made to write */
 	uint32_t write_late;    /* the latest start, in microseconds */
 	uint32_t write_faults;  /* it had no byte, or one too many, or no end */
+	uint32_t waited;        /* writes put off until the drive had settled, */
+	uint32_t not_written;   /* and those whose place never came back */
 	bool writable;          /* what the ROM is told */
 	bool motor;
 	bool no_track0;         /* the drive never said that it was there */

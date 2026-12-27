@@ -87,7 +87,7 @@ static void report(void)
 
 	c1541_rom_stats.behind = 0;
 	c1541_rom_stats.behind_bus = 0;
-	printf("ROM: PC %04lx, motor %s, track %u%s, cylinder %u%s, disc word %lu, behind %lu, on the bus %lu, %s, writes %lu, late %lu, faults %lu\n", (unsigned long)s.pc, s.motor ? "on" : "off", s.half / 2 + 1, s.half & 1 ? ".5" : "", s.cylinder, s.no_track0 ? " (NO TRACK 0)" : "", (unsigned long)s.words, (unsigned long)s.behind, (unsigned long)s.behind_bus, !allowed ? "WRITES OFF" : s.writable ? "writable" : "protected", (unsigned long)s.writes, (unsigned long)s.write_late, (unsigned long)s.write_faults);
+	printf("ROM: PC %04lx, motor %s, track %u%s, cylinder %u%s, disc word %lu, behind %lu, on the bus %lu, %s, writes %lu, late %lu, faults %lu, waited %lu, not written %lu\n", (unsigned long)s.pc, s.motor ? "on" : "off", s.half / 2 + 1, s.half & 1 ? ".5" : "", s.cylinder, s.no_track0 ? " (NO TRACK 0)" : "", (unsigned long)s.words, (unsigned long)s.behind, (unsigned long)s.behind_bus, !allowed ? "WRITES OFF" : s.writable ? "writable" : "protected", (unsigned long)s.writes, (unsigned long)s.write_late, (unsigned long)s.write_faults, (unsigned long)s.waited, (unsigned long)s.not_written);
 }
 
 #else

@@ -50,6 +50,13 @@
 #define HOME_STEP_US    10000
 #define SELECT_US       50
 #define HOME_STEPS      90
+/* No writing sooner than this after a step (docs/ISSUES.md no. 12), or after
+ * the motor's start. The ROM alone leaves 105 ms, but not every program that
+ * runs in a 1541 is so patient. */
+#ifndef WRITE_SETTLE_US
+#define WRITE_SETTLE_US 100000
+#endif
+#define WRITE_SPIN_US   750000
 #define PROTECT_US      2000    /* from the select until write protect is right */
 /* The ROM formats a track in under a second. Longer: something is wrong. */
 #define WRITE_LONGEST_US 1500000u
@@ -98,6 +105,7 @@ static unsigned homing;         /* steps out still allowed to find track 0 */
 static step_state_t step_state;
 static uint32_t step_due;
 static uint32_t selected_us;
+static uint32_t stepped_us;
 static unsigned density_now = 3;
 static bool writing;
 static uint32_t writing_us;     /* since */
@@ -469,6 +477,7 @@ static void step_poll(uint32_t now)
 		case STEP_AIMED:
 		{
 			assert_pin(RP2_PIN_STEP, true);
+			stepped_us = now;
 			step_due = now + STEP_PULSE_US;
 			step_state = STEP_PULSED;
 		}
@@ -495,6 +504,20 @@ unsigned d1541_live_written(void)
 unsigned d1541_live_lines(void)
 {
 	return gpio_get_all() >> PIN_ATN & (D1541_ATN | D1541_CLK | D1541_DATA);
+}
+
+uint32_t d1541_live_clock(void)
+{
+	return time_us_32();
+}
+
+bool d1541_live_settled(void)
+{
+	uint32_t now = time_us_32();
+
+	/* The head may still have steps to make. */
+	step_poll(now);
+	return !turning || (step_state == STEP_IDLE && cylinder == target && homing == 0 && now - stepped_us >= WRITE_SETTLE_US && now - selected_us >= WRITE_SPIN_US);
 }
 
 void d1541_live_on_time(uint32_t cycle)
@@ -597,6 +620,8 @@ void c1541_rom_run(int select, volatile uint32_t *beats)
 		poll_writing(now);
 		c1541_rom_stats.pc = drive.cpu.pc;
 		c1541_rom_stats.words = d1541_live_written();
+		c1541_rom_stats.waited = drive.waited;
+		c1541_rom_stats.not_written = drive.not_written;
 		(*beats)++;
 	}
 }

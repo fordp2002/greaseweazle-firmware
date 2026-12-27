@@ -436,12 +436,106 @@ HOT unsigned density_of(const d1541_t *d)
 /* Cycles that the board needs to get the head ready to write */
 #define WRITE_READY 8
 
+/* The place on the track: the bytes of a sector's header, from the SYNC's end. */
+#define PLACE_BYTES 8u
+#define PLACE_BACK 40u    /* words to look back for it */
+#define PLACE_NEAR 2000u  /* us: it is no use if it is older */
+#define PLACE_WAIT 700000u /* us: three turns, and a bit */
+#define HEADER 0x52       /* 08 in GCR */
+
+/* Is there a header at this word, with all its bytes come? */
+static bool header_at(unsigned at, unsigned written)
+{
+	return d1541_live_word[at] == D1541_LIVE_SYNC_END && RING(written - at) > PLACE_BYTES && d1541_live_word[RING(at + 1)] == HEADER;
+}
+
+static bool same_header(unsigned at, const uint32_t *place)
+{
+	for (unsigned i = 0; i < PLACE_BYTES; i++)
+	{
+		if (d1541_live_word[RING(at + 1 + i)] != place[i])
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+/* The ROM begins to write in this cycle. False: not here, after all. */
+static bool settle(d1541_t *d, uint32_t now)
+{
+	uint32_t place[PLACE_BYTES];
+	uint32_t place_time = 0;
+	uint32_t began = d1541_live_clock();
+	unsigned at = d1541_live_written();
+	bool placed = false;
+
+	if (d1541_live_settled())
+	{
+		return true;
+	}
+	d->waited++;
+	for (unsigned back = 1; back <= PLACE_BACK && !placed; back++)
+	{
+		unsigned word = RING(at - back);
+
+		if (header_at(word, at) && now + d1541_live_start - d1541_live_time[word] < PLACE_NEAR)
+		{
+			for (unsigned i = 0; i < PLACE_BYTES; i++)
+			{
+				place[i] = d1541_live_word[RING(word + 1 + i)];
+			}
+			place_time = d1541_live_time[word];
+			placed = true;
+		}
+	}
+	while (!d1541_live_settled())
+	{
+		if (d1541_live_clock() - began > 2 * PLACE_WAIT)
+		{
+			d->not_written++;
+			return false;
+		}
+	}
+	if (!placed)
+	{
+		/* No header just before: a whole track, which may begin anywhere */
+		d1541_live_start += d1541_live_clock() - d1541_live_start - now;
+		return true;
+	}
+	began = d1541_live_clock();
+	at = d1541_live_written();
+	while (d1541_live_clock() - began < PLACE_WAIT)
+	{
+		unsigned written;
+
+		(void)d1541_live_settled(); /* (on the PC, time passes in there) */
+		written = d1541_live_written();
+		while (RING(written - at) > PLACE_BYTES)
+		{
+			uint32_t shift = d1541_live_time[at] - place_time;
+
+			/* Its bytes are there: is there still time to begin? */
+			if (header_at(at, written) && same_header(at, place) && (int32_t)(d1541_live_clock() - d1541_live_start - shift - now) <= 0)
+			{
+				d1541_live_start += shift;
+				return true;
+			}
+			at = RING(at + 1);
+		}
+	}
+	d->not_written++;
+	return false;
+}
+
 static void write_mode(d1541_t *d, bool on, uint32_t now)
 {
 	d->writing = on;
 	if (on)
 	{
 		uint32_t cycles = byte_cycles[density_of(d)];
+
+		d->storing = d->writable && settle(d, now);
 
 		/* The bit counter goes on from where it is. A SYNC holds it at 0. */
 		d->byte_due = d->sync || now - d->last_ready > 1000 ? now : d->last_ready;
@@ -451,7 +545,7 @@ static void write_mode(d1541_t *d, bool on, uint32_t now)
 		}
 		d->loaded = -1;
 	}
-	if (d->writable)
+	if (d->storing)
 	{
 		if (on)
 		{
@@ -471,6 +565,7 @@ static void write_mode(d1541_t *d, bool on, uint32_t now)
 	d->sync = false;
 	if (!on)
 	{
+		d->storing = false;
 		d->position = d1541_live_written();
 		d->byte_due = now;
 	}
@@ -486,7 +581,7 @@ static void disc_write(d1541_t *d, uint32_t now)
 		d->byte_due += byte_cycles[density_of(d)];
 		d->loaded = to_write(d);
 		d->written++;
-		if (d->writable)
+		if (d->storing)
 		{
 			d1541_live_byte((uint8_t)d->loaded);
 		}

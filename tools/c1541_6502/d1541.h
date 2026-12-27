@@ -89,6 +89,9 @@ struct d1541
 	uint32_t written;  /* bytes the ROM has given to write */
 #ifdef D1541_LIVE
 	uint32_t last_ready; /* the last BYTE READY */
+	bool storing;        /* the head really writes what the ROM gives */
+	uint32_t waited;     /* times that the 6502 stood still for the spindle, */
+	uint32_t not_written; /* and that its place on the track didn't return */
 #endif
 	d1541_track_t track[D1541_TRACKS + 1];
 	uint8_t ram[2048];
@@ -143,6 +146,16 @@ void d1541_live_on_time(uint32_t cycle);
 void d1541_live_out(unsigned atn_high, unsigned atn_low);
 /* The ROM has changed the motor, the head (half) or the density (0 to 3). */
 void d1541_live_drive(bool motor, unsigned half, unsigned density);
+/* A drive's spindle is uneven for a while after the head has moved, and nothing
+ * may be written then. But the ROM has its place on the track by the time it
+ * begins to write. So the 6502 stands still, until the drive has settled and
+ * the same sector header has come round again, and then goes on as if no time
+ * had passed: d1541_live_start moves.
+ *
+ * Asked again and again meanwhile: has it settled? True if the motor is off. */
+bool d1541_live_settled(void);
+/* The microsecond that it is */
+uint32_t d1541_live_clock(void);
 /* Only if the disc is writable: have the head write from this cycle on, first
  * so many cells (up to 15) of the gap's filler, 0101 and so on, and then the
  * bytes that d1541_live_byte() gives. They come at the rate at which they are
