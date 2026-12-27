@@ -5,9 +5,12 @@
  *
  *    test_drive ROM DISC.D64 [first [count]]    program files, from 0
  *
- * With D1541_LIVE the disc comes as a real one does (test_drive_live): a ring
- * of words with their times, from a drive that turns at its own speed, while
- * the 6502 runs behind by up to LAG cycles.
+ * With WRITE=files it saves and scratches files too, and with WRITE=format it
+ * formats the disc (in memory: the file stays as it is).
+ *
+ * With D1541_LIVE the disc is as a real one (test_drive_live): flux on a disc
+ * that turns at its own SPEED, read into a ring of words with their times,
+ * while the 6502 runs behind by up to LAG cycles.
  *
  * The ROM is Commodore's: it is not in this repository. VICE has it.
  *
@@ -41,8 +44,6 @@ volatile uint32_t d1541_live_time[D1541_LIVE_WORDS];
 static unsigned written;
 static unsigned head;          /* half tracks */
 static bool turning;
-static uint32_t cell;          /* the word of the track under the head */
-static double next_byte;
 static double speed = 1.0;     /* of the drive's motor */
 static unsigned gate_high = 7;
 static unsigned gate_low = 7;
@@ -70,13 +71,6 @@ void d1541_live_out(unsigned atn_high, unsigned atn_low)
 	gate_low = atn_low;
 }
 
-void d1541_live_drive(bool motor, unsigned half, unsigned density)
-{
-	(void)density;
-	turning = motor;
-	head = half;
-}
-
 static void live_put(uint32_t word)
 {
 	d1541_live_word[written] = word;
@@ -84,28 +78,251 @@ static void live_put(uint32_t word)
 	written = (written + 1) % D1541_LIVE_WORDS;
 }
 
+/* The disc as flux: a byte for each quarter of a microsecond of a turn at the
+ * right speed, 1 where the flux changes. The read electronics are the 1541's
+ * in outline: a cell timer that each change sets right, ten ones for a SYNC,
+ * and a bit counter that a SYNC holds. */
+#define PLACES 800000u
+#define WRITE_BYTES 8u
+
+static uint8_t *flux[D1541_TRACKS + 1];
+static const uint8_t byte_us[4] = {32, 30, 28, 26};
+static unsigned density = 3;
+static double place;           /* of the head */
+static double cell_clock;      /* since the last cell began, in us */
+static bool cell_flux;
+static unsigned shifted;
+static unsigned bits_in;
+static bool in_sync;
+static bool write_on;
+static uint32_t write_off_at;
+static bool write_ends;
+static uint8_t write_byte[WRITE_BYTES];
+static unsigned bytes_put;
+static unsigned bytes_taken;
+static uint32_t byte_at;       /* the first byte's time at the head */
+static bool byte_begun;
+static double write_clock;
+static unsigned write_bit;
+static bool change;            /* to be put at the head's next place */
+static unsigned underruns;
+static unsigned writes_done;
+
+void d1541_live_drive(bool motor, unsigned half, unsigned bits)
+{
+	density = bits;
+	turning = motor;
+	head = half;
+}
+
+static void flux_from_cells(unsigned t)
+{
+	const d1541_track_t *track = &drive.track[t];
+
+	flux[t] = calloc(PLACES, 1);
+	for (unsigned i = 0; i < 8 * track->length; i++)
+	{
+		if (track->bytes[i / 8] >> (7 - i % 8) & 1)
+		{
+			flux[t][(unsigned)((i + 0.5) * PLACES / (8 * track->length))] = 1;
+		}
+	}
+}
+
+/* The next cell has gone by. */
+static void read_cell(bool one)
+{
+	shifted = (shifted << 1 | one) & 0x3ff;
+	if (shifted == 0x3ff)
+	{
+		if (!in_sync)
+		{
+			live_put(D1541_LIVE_SYNC);
+		}
+		in_sync = true;
+		bits_in = 0;
+		return;
+	}
+	if (in_sync)
+	{
+		live_put(D1541_LIVE_SYNC_END);
+	}
+	in_sync = false;
+	if (++bits_in == 8)
+	{
+		bits_in = 0;
+		live_put(shifted & 0xff);
+	}
+}
+
+void d1541_live_write_on(uint32_t cycle, unsigned fill)
+{
+	check(fill <= 15, "the filler fits", __LINE__);
+	write_on = true;
+	write_ends = byte_begun = change = false;
+	bytes_put = 2; /* the filler, less the bits that are too many */
+	write_byte[0] = write_byte[1] = 0x55;
+	bytes_taken = fill > 8 ? 0 : 1;
+	write_bit = (16 - fill) % 8;
+	if (fill == 0)
+	{
+		bytes_taken = 2;
+	}
+	byte_at = cycle;
+	writes_done++;
+}
+
+void d1541_live_write_off(uint32_t cycle)
+{
+	write_ends = true;
+	write_off_at = cycle;
+}
+
+void d1541_live_byte(uint8_t byte)
+{
+	check(bytes_put - bytes_taken < WRITE_BYTES, "bytes come faster than they are written", __LINE__);
+	write_byte[bytes_put++ % WRITE_BYTES] = byte;
+}
+
+/* A quarter of a microsecond at the head: true if the flux changes there */
+static bool write_step(void)
+{
+	double cell = byte_us[density] / 8.0;
+	double was = write_clock;
+
+	write_clock += 0.25;
+	if (was < cell / 2 && write_clock >= cell / 2)
+	{
+		if (bytes_taken == bytes_put)
+		{
+			if (underruns++ == 0)
+			{
+				printf("no byte in cycle %u, the 6502 at %u, PC %04x, byte %u, ends %d\n", now, drive.cpu.cycle, drive.cpu.pc, bytes_put, write_ends);
+			}
+			return false;
+		}
+		return write_byte[bytes_taken % WRITE_BYTES] >> (7 - write_bit) & 1;
+	}
+	if (write_clock >= cell)
+	{
+		write_clock -= cell;
+		if (++write_bit == 8)
+		{
+			write_bit = 0;
+			bytes_taken++;
+		}
+	}
+	return false;
+}
+
 static void live_disc(void)
 {
-	static const uint8_t cycles[4] = {26, 28, 30, 32};
 	unsigned t = head / 2 + 1;
-	const d1541_track_t *track = &drive.track[t];
-	bool was_sync;
 
-	if (!turning || track->length == 0 || now < next_byte)
+	if (write_on && write_ends && (int32_t)(now - write_off_at) >= 0)
+	{
+		write_on = false;
+		cell_clock = shifted = bits_in = 0;
+		in_sync = false;
+	}
+	if (!turning || flux[t] == NULL)
 	{
 		return;
 	}
-	next_byte = (next_byte + 100 < now ? now : next_byte) + cycles[t < 18 ? 0 : t < 25 ? 1 : t < 31 ? 2 : 3] * speed;
-	was_sync = cell < track->length && (track->bytes[cell] & D1541_SYNC);
-	cell = cell + 1 < track->length ? cell + 1 : 0;
-	if (!(track->bytes[cell] & D1541_SYNC))
+	if (write_on && !byte_begun && (int32_t)(now - byte_at) >= 0)
 	{
-		live_put(track->bytes[cell]);
+		byte_begun = true;
+		write_clock = 0;
 	}
-	else if (!was_sync)
+	for (unsigned i = 0; i < 4; i++)
 	{
-		live_put(D1541_LIVE_SYNC);
+		unsigned from = (unsigned)place;
+		unsigned to;
+
+		change |= write_on && byte_begun && write_step();
+		place += 1 / speed;
+		to = (unsigned)place;
+		for (unsigned p = from; p < to; p++)
+		{
+			if (write_on && byte_begun)
+			{
+				flux[t][p % PLACES] = change;
+				change = false;
+			}
+			else if (flux[t][p % PLACES])
+			{
+				cell_flux = true;
+				cell_clock = byte_us[density] / 16.0;
+			}
+		}
+		if (place >= PLACES)
+		{
+			place -= PLACES;
+		}
+		if (!write_on)
+		{
+			cell_clock += 0.25;
+			if (cell_clock >= byte_us[density] / 8.0)
+			{
+				cell_clock -= byte_us[density] / 8.0;
+				read_cell(cell_flux);
+				cell_flux = false;
+			}
+		}
 	}
+}
+
+/* Every track, read off the flux without the ROM. Returns the bad sectors. */
+static unsigned disc_to_image(void)
+{
+	static uint16_t words[2 * D64_LONGEST];
+	unsigned bad = 0;
+
+	for (unsigned t = 1; t <= disc.tracks; t++)
+	{
+		double cell = byte_us[t < 18 ? 3 : t < 25 ? 2 : t < 31 ? 1 : 0] / 2.0; /* in places */
+		double clock = 0;
+		bool one = false;
+		unsigned bits = 0;
+		unsigned ones = 0;
+		unsigned count = 0;
+		unsigned n = 0;
+		unsigned sectors = t < 18 ? 21 : t < 25 ? 19 : t < 31 ? 18 : 17;
+
+		words[n++] = 0;
+		for (unsigned p = 0; p < PLACES * 11 / 10; p++)
+		{
+			if (flux[t][p % PLACES])
+			{
+				one = true;
+				clock = cell / 2;
+			}
+			clock += 1;
+			if (clock < cell)
+			{
+				continue;
+			}
+			clock -= cell;
+			bits = bits << 1 | one;
+			ones = one ? ones + 1 : 0;
+			one = false;
+			if (ones >= 10)
+			{
+				count = 0;
+				if (!(words[n - 1] & D1541_SYNC))
+				{
+					words[n++] = D1541_SYNC | 0xff;
+				}
+			}
+			else if (++count == 8)
+			{
+				count = 0;
+				words[n++] = bits & 0xff;
+			}
+		}
+		bad += sectors - (unsigned)__builtin_popcount(d64_read_track(&disc, t, words, n));
+	}
+	return bad;
 }
 
 static unsigned ours(void)
@@ -129,6 +346,11 @@ static unsigned ours(void)
 static uint32_t lag(void)
 {
 	return 0;
+}
+
+static unsigned disc_to_image(void)
+{
+	return d64_read_back(&disc);
 }
 
 #endif
@@ -244,7 +466,7 @@ static unsigned file_in_image(unsigned track, unsigned sector, uint32_t *crc)
 	unsigned length = 0;
 
 	*crc = 0xffffffffu;
-	while (track != 0 && length < 200000)
+	while (track != 0 && track <= disc.tracks && sector < 21 && length < 200000)
 	{
 		const uint8_t *s = d64_sector(&disc, track, sector);
 		unsigned n = s[0] != 0 ? 254 : s[1] - 1u;
@@ -299,9 +521,105 @@ static void load_each(unsigned first, unsigned count)
 	}
 }
 
+/* ---- Writing ---- */
+
+static void expect(const char *what, const char *text)
+{
+	char status[64];
+
+	bus_status(status, sizeof(status));
+	check(strncmp(status, text, strlen(text)) == 0, status, __LINE__);
+	printf("%-24s %8.1f s  %s\n", what, now / 1e6, status);
+}
+
+/* Save it, load it, and find it in the disc read without the ROM. */
+static void save_one(const char *name, unsigned length)
+{
+	static uint8_t data[60000];
+	uint32_t want;
+	uint32_t got;
+	uint32_t in_image = 0;
+	unsigned loaded;
+	unsigned found = 0;
+	unsigned bad;
+	unsigned track = 18;
+	unsigned sector = 1;
+
+	for (unsigned i = 0; i < length; i++)
+	{
+		data[i] = (uint8_t)(i * 7 + (i >> 8) * 31 + length);
+	}
+	want = ~bus_crc32(0xffffffffu, data, length);
+	bus_save(name, data, length);
+	expect(name, "00, OK");
+	loaded = bus_load(name, &got, NULL, 0);
+	check(loaded == length && got == want, "it loads as it was saved", __LINE__);
+
+	port_run(1500000);
+	bad = disc_to_image();
+	check(bad == 0, "every sector of the disc is good", __LINE__);
+	while (track == 18 && sector < 19)
+	{
+		const uint8_t *s = d64_sector(&disc, track, sector);
+
+		for (unsigned e = 0; e < 256; e += 32)
+		{
+			if (s[e + 2] == 0x82 && memcmp(s + e + 5, name, strlen(name)) == 0 && s[e + 5 + strlen(name)] == 0xa0)
+			{
+				found = file_in_image(s[e + 3], s[e + 4], &in_image);
+			}
+		}
+		track = s[0];
+		sector = s[1];
+	}
+	check(found == length && in_image == want, "it is on the disc", __LINE__);
+	printf("  %u bytes back, %u on the disc, %u bad sectors\n", loaded, found, bad);
+}
+
+static void write_tests(bool format)
+{
+	/* A drive that is busy answers ATN with DATA, but leaves CLK for later. */
+	bus_clk_late = 1000;
+	drive.writable = true;
+	port_run(100000);
+	bus_command("I0");
+	expect("initialise", "00, OK");
+	if (format)
+	{
+		bus_command("N0:NEW DISC,ZQ");
+		expect("format", "00, OK");
+		save_one("AFTER", 9000);
+	}
+	else
+	{
+		save_one("SHORT", 300);
+		save_one("LONGER", 12000);
+		bus_command("S0:SHORT");
+		expect("scratch", "01, FILES SCRATCHED,01");
+		save_one("AGAIN", 5000);
+		for (unsigned i = 0; i < 5; i++)
+		{
+			bus_command("S0:AGAIN"); /* the same sectors again and again */
+			expect("scratch", "01, FILES SCRATCHED,01");
+			save_one("AGAIN", 700 + i);
+		}
+		bus_command("V0");
+		expect("validate", "00, OK");
+	}
+	drive.writable = false;
+	port_run(100000);
+	bus_command("S0:A*");
+	expect("write protected", "26, WRITE PROTECT ON");
+#ifdef D1541_LIVE
+	check(underruns == 0, "the head always had a byte to write", __LINE__);
+	printf("%u writes, %u cells with no byte\n", writes_done, underruns);
+#endif
+}
+
 int main(int argc, char **argv)
 {
 	char status[64];
+	const char *write = getenv("WRITE");
 
 	if (argc < 3)
 	{
@@ -322,6 +640,12 @@ int main(int argc, char **argv)
 #endif
 	d1541_init(&drive, rom);
 	d64_insert(&disc, &drive);
+#ifdef D1541_LIVE
+	for (unsigned t = 1; t <= disc.tracks; t++)
+	{
+		flux_from_cells(t);
+	}
+#endif
 	if (getenv("RECORD") != NULL)
 	{
 		record = fopen(getenv("RECORD"), "wb");
@@ -344,6 +668,11 @@ int main(int argc, char **argv)
 	load_each(argc > 3 ? (unsigned)atoi(argv[3]) : 0, argc > 4 ? (unsigned)atoi(argv[4]) : 1000);
 	bus_status(status, sizeof(status));
 	check(strcmp(status, "00, OK,00,00\r") == 0, status, __LINE__);
+	if (write != NULL)
+	{
+		bus_patience = 200000000; /* a format takes more than a minute */
+		write_tests(strcmp(write, "format") == 0);
+	}
 	printf("%s: %d failures, %u cycles, outputs %08x\n", failures == 0 ? "PASS" : "FAIL", failures, now, outputs);
 	if (record != NULL)
 	{

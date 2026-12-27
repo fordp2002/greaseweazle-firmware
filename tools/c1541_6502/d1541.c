@@ -97,11 +97,30 @@ static void via_clear(via_t *via, uint32_t flags, uint32_t when)
 	via_irq(via, when);
 }
 
+/* Timer 1 has run out many times since anybody looked: pass over all but the
+ * last few at once. The ROM's format looks at no 6522 for a third of a second,
+ * with a timer of 100 cycles, and a real disc doesn't wait meanwhile. */
+static void t1_skip(via_t *via, uint32_t now)
+{
+	uint32_t period = via->t1_latch + 2;
+	uint32_t times = (now - via->t1_due) / period;
+
+	via->t1_due += times * period;
+	if (via->t1_armed && (via->acr & ACR_T1_OUT) && (times & 1))
+	{
+		via->t1_out = !via->t1_out;
+	}
+}
+
 /* Up to this cycle, and with it */
 static void via_timers(via_t *via, uint32_t now)
 {
-	while (reached(now, via->t1_due))
+	for (unsigned n = 0; reached(now, via->t1_due); n++)
 	{
+		if (n == 2)
+		{
+			t1_skip(via, now);
+		}
 		if (via->t1_armed)
 		{
 			via->t1_armed = (via->acr & ACR_T1_FREE) != 0;
@@ -396,6 +415,17 @@ HOT void byte_ready(d1541_t *d, uint8_t byte, uint32_t when)
 	}
 }
 
+/* What the write electronics take from port A at each BYTE READY */
+HOT uint8_t to_write(const d1541_t *d)
+{
+	return (uint8_t)(d->via2.ora | ~d->via2.ddra);
+}
+
+HOT unsigned density_of(const d1541_t *d)
+{
+	return port_b(&d->via2, 0xff) >> 5 & 3;
+}
+
 #ifdef D1541_LIVE
 
 #define RING(n) ((n) & (D1541_LIVE_WORDS - 1))
@@ -403,13 +433,71 @@ HOT void byte_ready(d1541_t *d, uint8_t byte, uint32_t when)
  * the last of them matter. At least those still within the delay. */
 #define MANY 16u
 #define KEEP 8u
+/* Cycles that the board needs to get the head ready to write */
+#define WRITE_READY 8
+
+static void write_mode(d1541_t *d, bool on, uint32_t now)
+{
+	d->writing = on;
+	if (on)
+	{
+		uint32_t cycles = byte_cycles[density_of(d)];
+
+		/* The bit counter goes on from where it is. A SYNC holds it at 0. */
+		d->byte_due = d->sync || now - d->last_ready > 1000 ? now : d->last_ready;
+		while (reached(now, d->byte_due))
+		{
+			d->byte_due += cycles;
+		}
+		d->loaded = -1;
+	}
+	if (d->writable)
+	{
+		if (on)
+		{
+			/* The first byte's time at the head, and the time until then in
+			 * cells, each an eighth of a byte: the 1541's shift register is
+			 * part of the way through something. */
+			uint32_t first = d->byte_due + D1541_LIVE_WRITE_LATE;
+			uint32_t fill = (first - now - WRITE_READY) * 8 / byte_cycles[density_of(d)];
+
+			d1541_live_write_on(first - (fill * byte_cycles[density_of(d)] + 7) / 8, fill);
+		}
+		else
+		{
+			d1541_live_write_off(now + D1541_LIVE_WRITE_LATE);
+		}
+	}
+	d->sync = false;
+	if (!on)
+	{
+		d->position = d1541_live_written();
+		d->byte_due = now;
+	}
+}
+
+/* The bytes that have been taken, up to this cycle and with it */
+static void disc_write(d1541_t *d, uint32_t now)
+{
+	while (reached(now, d->byte_due))
+	{
+		uint32_t when = d->byte_due;
+
+		d->byte_due += byte_cycles[density_of(d)];
+		d->loaded = to_write(d);
+		d->written++;
+		if (d->writable)
+		{
+			d1541_live_byte((uint8_t)d->loaded);
+		}
+		byte_ready(d, (uint8_t)d->loaded, when);
+	}
+}
 
 /* What the disc has given, up to this cycle and with it */
-static void disc_pass(d1541_t *d, uint32_t now)
+static void disc_read(d1541_t *d, uint32_t now)
 {
 	unsigned written = d1541_live_written();
-	/* A SYNC ends with the first of the next byte's eight bits. */
-	uint32_t lead = byte_cycles[port_b(&d->via2, 0xff) >> 5 & 3] * 7u / 8u;
 
 	if (RING(written - d->position) > MANY)
 	{
@@ -417,7 +505,10 @@ static void disc_pass(d1541_t *d, uint32_t now)
 
 		d->position = RING(written - KEEP);
 		word = d1541_live_word[RING(d->position - 1)];
-		byte_ready(d, (uint8_t)word, now);
+		if (word <= 0xff)
+		{
+			byte_ready(d, (uint8_t)word, now);
+		}
 		d->sync = word == D1541_LIVE_SYNC;
 	}
 	while (d->position != written)
@@ -425,15 +516,6 @@ static void disc_pass(d1541_t *d, uint32_t now)
 		uint32_t word = d1541_live_word[d->position];
 		uint32_t when = d1541_live_time[d->position] - d1541_live_start + D1541_LIVE_DELAY;
 
-		if (d->sync && word != D1541_LIVE_SYNC)
-		{
-			if (!reached(now, when - lead))
-			{
-				d->byte_due = when - lead;
-				return;
-			}
-			d->sync = false;
-		}
 		if (!reached(now, when))
 		{
 			d->byte_due = when;
@@ -444,17 +526,61 @@ static void disc_pass(d1541_t *d, uint32_t now)
 			d->sync = true;
 			d->byte = 0xff;
 		}
+		else if (word == D1541_LIVE_SYNC_END)
+		{
+			d->sync = false;
+		}
 		else
 		{
+			d->sync = false;
 			byte_ready(d, (uint8_t)word, when);
+			d->last_ready = when;
 		}
 		d->position = RING(d->position + 1);
 	}
 	/* Whatever comes next can't matter sooner than this. */
-	d->byte_due = now + D1541_LIVE_DELAY - 32;
+	d->byte_due = now + D1541_LIVE_DELAY - 8;
+}
+
+static void disc_pass(d1541_t *d, uint32_t now)
+{
+	if (d->writing)
+	{
+		disc_write(d, now);
+	}
+	else
+	{
+		disc_read(d, now);
+	}
 }
 
 #else
+
+static void write_mode(d1541_t *d, bool on, uint32_t now)
+{
+	(void)now;
+	d->writing = on;
+	d->loaded = -1;
+}
+
+/* The byte that has been written, at the head. Ones for longer than a byte
+ * are a SYNC. */
+static void store(d1541_t *d, const d1541_track_t *track)
+{
+	uint16_t *at = &track->bytes[d->position];
+	uint16_t *before = d->position > 0 ? at - 1 : &track->bytes[track->length - 1];
+
+	if (d->loaded < 0 || !d->writable || d->dry)
+	{
+		return;
+	}
+	*at = (uint16_t)d->loaded;
+	if (*at == 0xff && (*before & 0xff) == 0xff)
+	{
+		*at |= D1541_SYNC;
+		*before |= D1541_SYNC;
+	}
+}
 
 /* The bytes that have gone by, up to this cycle and with it */
 static void disc_pass(d1541_t *d, uint32_t now)
@@ -469,8 +595,8 @@ static void disc_pass(d1541_t *d, uint32_t now)
 			d->byte_due = now + 1;
 			return;
 		}
-		d->byte_due += byte_cycles[port_b(&d->via2, 0xff) >> 5 & 3];
-		if (track->length == 0)
+		d->byte_due += byte_cycles[density_of(d)];
+		if (track->length == 0 && !d->writing)
 		{
 			d->sync = false;
 			continue;
@@ -479,13 +605,24 @@ static void disc_pass(d1541_t *d, uint32_t now)
 		{
 			d->position = 0;
 		}
+		if (d->writing)
+		{
+			if (track->length != 0)
+			{
+				store(d, track);
+			}
+			d->loaded = to_write(d);
+			d->written++;
+			d->sync = false;
+			byte_ready(d, (uint8_t)d->loaded, when);
+			continue;
+		}
 		d->byte = (uint8_t)track->bytes[d->position];
 		d->sync = (track->bytes[d->position] & D1541_SYNC) != 0;
-		if (d->sync && !V2_WRITING(&d->via2))
+		if (d->sync)
 		{
 			continue; /* the bit counter is held: no BYTE READY */
 		}
-		d->written += V2_WRITING(&d->via2);
 		byte_ready(d, d->byte, when);
 	}
 }
@@ -680,6 +817,10 @@ static __attribute__((noinline)) void io_write(d1541_t *d, uint32_t address, uin
 		if (step == 3 && d->half > 0)
 		{
 			d->half--;
+		}
+		if (V2_WRITING(&d->via2) != d->writing)
+		{
+			write_mode(d, !d->writing, now);
 		}
 		if (!was_on && motor_on(d))
 		{

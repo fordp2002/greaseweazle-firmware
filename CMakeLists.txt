@@ -457,9 +457,12 @@ if(GW_BOARD STREQUAL "gw_next")
             OBJECT_DEPENDS ${C1541_ROM_FILE})
         pico_generate_pio_header(c1541_rom ${C1541_6502}/iec_gate.pio)
         pico_generate_pio_header(c1541_rom ${C1541_L1}/l1.pio)
+        pico_generate_pio_header(c1541_rom ${C1541_6502}/l1_live.pio)
+        pico_generate_pio_header(c1541_rom ${GW}/hardware/next-fdc/fdc_engine/src/fdc_flux.pio)
         target_include_directories(c1541_rom PRIVATE
             ${GW}/src/mcu/rp2350
             ${GW}/inc/mcu/rp2
+            ${GW}/hardware/next-fdc/fdc_engine/src
             ${C1541_6502}
             ${C1541_DOS}
             ${C1541_L1})
@@ -478,6 +481,6 @@ if(GW_BOARD STREQUAL "gw_next")
         pico_set_binary_type(c1541_rom no_flash)
         pico_add_extra_outputs(c1541_rom)
         set_target_properties(c1541_rom PROPERTIES OUTPUT_NAME ${GW_IMAGE}-c1541rom)
-        pico_set_program_name(c1541_rom "1541 with its own ROM, read only (${GW_BOARD})")
+        pico_set_program_name(c1541_rom "1541 with its own ROM (${GW_BOARD})")
     endif()
 endif()
