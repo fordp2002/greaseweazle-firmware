@@ -106,6 +106,24 @@ static bool world_nmi(machine_t *m)
 }
 #endif
 
+/* Another controller in the 8271's place, &FE80 to &FE9F */
+#ifdef BBC_WORLD_FDC
+static uint32_t world_fdc_read(machine_t *m, uint32_t address);
+static void world_fdc_write(machine_t *m, uint32_t address, uint32_t value);
+#endif
+
+/* A line of the text that is not to be typed, but done */
+#ifdef BBC_WORLD_LINES
+static bool world_line(machine_t *m, const char *line);
+#else
+static bool world_line(machine_t *m, const char *line)
+{
+	(void)m;
+	(void)line;
+	return false;
+}
+#endif
+
 static uint32_t now(const machine_t *m)
 {
 	return m->cpu.cycle / 2;
@@ -228,6 +246,7 @@ static void stretch(machine_t *m, uint32_t address)
 	}
 }
 
+#ifndef BBC_WORLD_FDC
 static void data_moved(machine_t *m, uint32_t address)
 {
 	if ((address & 4) && (m->chip.status & I8271_DATA_REQUEST))
@@ -238,6 +257,7 @@ static void data_moved(machine_t *m, uint32_t address)
 		m->bytes++;
 	}
 }
+#endif
 
 static uint32_t io_read(machine_t *m, uint32_t address)
 {
@@ -260,8 +280,12 @@ static uint32_t io_read(machine_t *m, uint32_t address)
 		}
 		case 4:
 		{
+#ifdef BBC_WORLD_FDC
+			return world_fdc_read(m, address);
+#else
 			data_moved(m, address);
 			return i8271_read(&m->chip, now(m), address);
+#endif
 		}
 		default:
 		{
@@ -292,8 +316,12 @@ static void io_write(machine_t *m, uint32_t address, uint32_t value)
 		break;
 		case 4:
 		{
+#ifdef BBC_WORLD_FDC
+			world_fdc_write(m, address, value);
+#else
 			data_moved(m, address);
 			i8271_write(&m->chip, now(m), address, value);
+#endif
 		}
 		break;
 		default:
@@ -386,6 +414,11 @@ static bool next_character(machine_t *m, char **text, uint32_t *at, int count)
 	if (line == count)
 	{
 		return false;
+	}
+	if (*at == 0 && world_line(m, text[line]))
+	{
+		line++;
+		return true;
 	}
 	if (text[line][*at] == 0)
 	{
@@ -527,7 +560,11 @@ int main(int argc, char **argv)
 	{
 		const char *option = argv[i] + 1;
 
-		if (strcmp(option, "p") == 0)
+		if (world_option(m, argc, argv, &i))
+		{
+			/* It has dealt with it. */
+		}
+		else if (strcmp(option, "p") == 0)
 		{
 			protected = true;
 		}
@@ -577,7 +614,7 @@ int main(int argc, char **argv)
 		{
 			save[option[4] == '1'] = argv[++i];
 		}
-		else if (!world_option(m, argc, argv, &i))
+		else
 		{
 			fprintf(stderr, "%s: see the top of bbc_b.c\n", argv[i]);
 			return 2;
