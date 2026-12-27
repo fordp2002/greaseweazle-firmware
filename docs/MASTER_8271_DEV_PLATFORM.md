@@ -199,7 +199,7 @@ Here "the 8271" stands for whichever chip the active filing system uses; the 177
 |---|---|---|
 | **Takes the drive when** | A command needs it: seek, read, write, verify, format, read ID, or loading the head through special register &23 | A command needs it: select, motor, seek, read, write, or any logical, preset or Gotek command |
 | **Is idle when** | No 8271 command for 10 s **and** the head unloaded (DFS unloads it a few revolutions after its last command, by SPECIFY's unload count) | No drive command for 10 s **and** the drive deselected with the motor off (the gw tools do this at the end of each run) |
-| **If the other side has the drive** | **The drive looks empty.** READ DRIVE STATUS shows it not ready, and a command that needs the disc ends with *drive not ready* (result &10), so DFS gives its usual error and nothing waits. (The 1770 half: no index pulses, as with no disc in.) | The command gets a new ACK, **`ACK_DRIVE_BUSY` (28)**, at once. The PC retries; the kit and gwl_image would wait and retry for themselves |
+| **If the other side has the drive** | **The drive looks empty.** READ DRIVE STATUS shows it not ready, and a command that needs the disc ends with *drive not ready* (result &10), and DFS 1.20 **waits**, until the drive is free or ESCAPE is pressed, then carries on (see below). (The 1770 half: no index pulses, as with no disc in.) | The command gets a new ACK, **`ACK_DRIVE_BUSY` (28)**, at once. The PC retries; the kit and gwl_image would wait and retry for themselves |
 
 **At each hand-over:**
 
@@ -215,7 +215,7 @@ Here "the 8271" stands for whichever chip the active filing system uses; the 177
 
 **The rule on stock flux** (owner, third round: "we need to come up with something that works"): in this rig image a stock Greaseweazle command can be refused with `ACK_DRIVE_BUSY` while the 8271 has the drive, which stock firmware never does. It is a separate rig image, so the normal images stay exactly as they are. `ACK_DRIVE_BUSY` (28) is the next free number after `ACK_DISC_CHANGED` (27), and goes into `inc/cdc_acm_protocol.h` with the rig.
 
-⚠ **What DFS says.** Check on the rig which message DFS 1.20 and DFS 2.24 give for the empty drive ("Drive fault" or "Not ready"), and that a retry after the PC lets go just works.
+**What DFS does** (measured on the PC, 27 December 2026, with Acorn's unchanged ROMs on the 8271 model): every DFS from 0.90 to 1.22 polls READ DRIVE STATUS until the drive is ready, with no message and no time limit. ESCAPE ends the wait (in 0.90, only once the drive is ready). When the drive becomes ready the command goes on as if nothing had happened. So a `*CAT` typed while the PC has the drive simply takes longer, which is better than the error this plan expected. ⚠ DFS 2.24, on the 1770, is still to be checked.
 
 ## 6. The patched ROMs
 
@@ -261,7 +261,7 @@ The 1770's ROM needs its low bytes moved as well as &FE to &FC, so each access i
   - Chris Evans' write-up of the chip's internals (scarybeastsecurity blog, November 2020);
   - beebjit's test ROM results on a real Model B, used as facts;
   - Robert Smallshire's study in Beebium (`~/fordp2002/beebium/docs/discussion/intel-8271-study.md`): the best map of behaviour and sources, but Beebium is GPL-3, so it is read for facts only, and none of its text or code is copied;
-  - ⚠ MAME's `i8271.cpp`: check its licence. If it is BSD-3-Clause it can be a reference, with credit;
+  - (not used so far) MAME's `i8271.cpp`: check its licence. If it is BSD-3-Clause it can be a reference, with credit;
   - never B-em's, BeebEm's, jsbeeb's or beebjit's code.
 
 ## 8. Order of work, each with what proves it
@@ -273,7 +273,7 @@ The 1770's ROM needs its low bytes moved as well as &FE to &FC, so each access i
    - A logic analyser shows the cycle: /RD and /WR against 1MHzE, data set-up on reads and hold on writes.
    - NMI: a BASIC program with an NMI handler counts the pulses the firmware sends.
    - Driven from the PC over the serial cable (§3.5), so the soak test runs unattended, overnight.
-3. **The 8271 model on the PC.** Tests like the FDC engine's (`tests/ctrl_host`): the model on a model disc, driven by DFS 1.20's register sequences.
+3. **The 8271 model on the PC. Done, 27 December 2026** (`hardware/next-fdc/i8271` in `gw-next`; its README has the results and what is left out). Acorn's DFS 0.90, 0.98, 1.00, 1.20 and 1.22 run on it unchanged, on a small BBC Micro built round our own 6502: `*CAT`, load, save, copy, a whole-disc backup, compact, format, faults and protected discs, 14 of 14 tests with each. The slowest byte is collected 21 µs after its interrupt, of 64, on the 1 MHz bus too. The original plan: tests like the FDC engine's (`tests/ctrl_host`): the model on a model disc, driven by DFS 1.20's register sequences.
 4. **The drive switch (§5.3) on the PC:** both sides asking at once, the 10 s hand-overs, the head restored, and the slot-change check.
 5. **Reading on the rig,** with the Gotek and the tests stick's DFS images:
    - our test ROM's register-level checks;
@@ -299,7 +299,7 @@ The 1770's ROM needs its low bytes moved as well as &FE to &FC, so each access i
 | The serial link loses characters, or the Master hangs in a test | Handshake on; the fixture times out, reports, and presses Break by DTR (§3.6) |
 | Dupont leads: noise and loose contacts on a 1 MHz bus | Short, twisted with 0 V where possible; the bus test in step 2 runs long |
 | DFS 1.20 doesn't run on the Master | Our test ROM first; patch DFS further |
-| DFS's error on the empty drive is unhelpful | Check its message; a retry once the PC lets go must just work |
+| DFS waits with no message while the PC has the drive (§5.3) | ESCAPE ends the wait; 1770 DFS still to be checked |
 | Read data too late, or write data held too briefly | Register shadow in PIO; sample mid-/WR; measure in step 2 |
 | Phase 1's lost revolution upsets software that times the disc | Phase 2, streaming |
 | The 1770 in MFM wants a byte every 32 µs, with FRED's stretched cycles in DFS's NMI handler | Count the handler's cycles; phase 2 serves bytes from a ready buffer, so only the handler's own time matters |
