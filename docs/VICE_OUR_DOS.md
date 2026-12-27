@@ -373,6 +373,8 @@ holds DATA down.
 
 ## 12. VICE on a real disc
 
+A plain introduction, with how to use it: `VICE_AND_THE_NEXT.md`.
+
 **Status (26 December 2026):** works on the Gotek, with the Greaseweazle Next. **Not yet run on
 a real drive.**
 
