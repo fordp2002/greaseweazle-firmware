@@ -22,6 +22,7 @@
 
 #define HL_USB   0
 #define HL_RS232 1
+#define HL_HOST  2 /* the host computer's bus (hostbus.h), with GW_HOSTBUS */
 
 void hostlink_init(void);
 void hostlink_process(void);

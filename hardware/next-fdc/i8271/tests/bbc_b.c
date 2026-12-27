@@ -14,10 +14,11 @@
  *     -escape MS     ESCAPE is pressed then
  *     -bad T S CODE  that sector of drive 0 gives that 8271 result
  *     -slow          the 8271 is on the 1 MHz bus, as in the Master rig
+ *     -minutes N     give up after so many minutes of its own time (10)
  *     -stats         say how fast the interrupts were dealt with
  *
  * Each text is a line, and RETURN is typed after it. It stops when it would
- * wait for more (0), or after ten minutes of its own time (1).
+ * wait for more (0), or gives up (1).
  *
  * The ROMs are Acorn's, and are not in the repository.
  *
@@ -56,6 +57,7 @@ struct machine
 	bool nmi_was;
 	uint32_t disc_in;  /* the cycle that the discs go in, */
 	uint32_t escape;   /* and that ESCAPE is pressed, or 0 */
+	uint32_t minutes;
 	uint32_t rom;
 	uint32_t raised;   /* the cycle that INT came on */
 	uint32_t slowest;  /* cycles from there to the data register */
@@ -392,6 +394,37 @@ static void load(uint8_t *to, const char *name)
 	fclose(f);
 }
 
+/* What the 8271 is joined to: the model disc, unless another test has more of
+ * the world to put here. */
+#ifdef BBC_WORLD
+#include BBC_WORLD
+#else
+static bool world_option(machine_t *m, int argc, char **argv, int *i)
+{
+	(void)m;
+	(void)argc;
+	(void)argv;
+	(void)i;
+	return false;
+}
+
+static void world_start(machine_t *m)
+{
+	i8271_power_on(&m->chip, &m->disc.host);
+}
+
+static void world_run(machine_t *m)
+{
+	disc_run(&m->disc, now(m));
+}
+
+static int world_end(machine_t *m)
+{
+	(void)m;
+	return 0;
+}
+#endif
+
 static void people(machine_t *m)
 {
 	if (m->disc_in != 0 && m->cpu.cycle >= m->disc_in)
@@ -413,7 +446,7 @@ static int run(machine_t *m, char **text, int count)
 	uint32_t waited = 0;  /* and got nothing for so many instructions */
 
 	cpu_reset(m);
-	while (m->cpu.cycle < 600u * 2000000u)
+	while (m->cpu.cycle < m->minutes * 120000000u)
 	{
 		uint32_t pc = m->cpu.pc;
 
@@ -441,7 +474,7 @@ static int run(machine_t *m, char **text, int count)
 		}
 		cpu_step(m);
 		people(m);
-		disc_run(&m->disc, now(m));
+		world_run(m);
 		i8271_poll(&m->chip, now(m));
 		look_at_nmi(m);
 	}
@@ -460,6 +493,7 @@ int main(int argc, char **argv)
 	int result;
 
 	disc_init(&m->disc, &m->chip);
+	m->minutes = 10;
 	for (i = 1; i < argc && argv[i][0] == '-'; i++)
 	{
 		const char *option = argv[i] + 1;
@@ -475,6 +509,10 @@ int main(int argc, char **argv)
 		else if (strcmp(option, "stats") == 0)
 		{
 			stats = true;
+		}
+		else if (i + 1 < argc && strcmp(option, "minutes") == 0)
+		{
+			m->minutes = atoi(argv[++i]);
 		}
 		else if (i + 1 < argc && strcmp(option, "in") == 0)
 		{
@@ -510,7 +548,7 @@ int main(int argc, char **argv)
 		{
 			save[option[4] == '1'] = argv[++i];
 		}
-		else
+		else if (!world_option(m, argc, argv, &i))
 		{
 			fprintf(stderr, "%s: see the top of bbc_b.c\n", argv[i]);
 			return 2;
@@ -522,8 +560,9 @@ int main(int argc, char **argv)
 	}
 	m->disc.drive[0].protected = protected;
 	m->disc.drive[1].protected = protected;
-	i8271_power_on(&m->chip, &m->disc.host);
+	world_start(m);
 	result = run(m, argv + i, argc - i);
+	result = world_end(m) ? 3 : result;
 	for (i = 0; i < 2; i++)
 	{
 		if (save[i] != NULL && !disc_save(&m->disc.drive[i], save[i]))

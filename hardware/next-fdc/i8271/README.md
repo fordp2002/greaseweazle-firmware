@@ -4,7 +4,7 @@
 
 A model of the 8271 floppy disc controller as a BBC Micro sees it: eight addresses and an interrupt. It is for the Master 128 test rig (`docs/MASTER_8271_DEV_PLATFORM.md`, on the `test-code` branch), and later for a dual FDC board. It has no hardware access, so the same code runs on the board and on the PC. MIT.
 
-**Status:** it runs Acorn's own DFS, unchanged, on the PC. It has not run on a board yet: the bus, the drive and the FDC engine still have to be joined to it.
+**Status:** it runs Acorn's own DFS, unchanged, on the PC. The switch that shares the drive with the PC is built round it (`src/hostbus.c`, tested in `tests/hostbus`). It has not run on a board yet: the bus, and the drive code in `floppy.c`, still have to be joined to it.
 
 ## Using it
 
