@@ -403,4 +403,41 @@ if(GW_BOARD STREQUAL "gw_next")
         target_compile_definitions(${target} PRIVATE C1541_LIVE GW_BOARD_NEXT=1)
         target_link_libraries(${target} hardware_dma)
     endforeach()
+
+    # <image>-c1541drive: the board as a 1541, read only, on a serial bus
+    # wired to its edge connector (c1541_main.c). From RAM too.
+    add_executable(c1541_drive
+        ${GW}/src/mcu/rp2350/c1541_main.c
+        ${GW}/src/mcu/rp2350/c1541_drive.c
+        ${GW}/src/mcu/rp2350/iec_rp2350.c
+        ${C1541_DOS}/dos.c
+        ${C1541_DOS}/gcr.c
+        ${C1541_DOS}/iec.c
+        ${C1541_DOS}/iec_pio.c
+        ${C1541_L1}/l1.c)
+    pico_generate_pio_header(c1541_drive ${C1541_DOS}/iec.pio)
+    pico_generate_pio_header(c1541_drive ${C1541_L1}/l1.pio)
+    pico_generate_pio_header(c1541_drive ${GW}/hardware/next-fdc/fdc_engine/src/fdc_flux.pio)
+    target_include_directories(c1541_drive PRIVATE
+        ${GW}/src/mcu/rp2350
+        ${GW}/inc/mcu/rp2
+        ${GW}/hardware/next-fdc/fdc_engine/src
+        ${C1541_DOS}
+        ${C1541_L1})
+    target_compile_definitions(c1541_drive PRIVATE C1541_LIVE GW_BOARD_NEXT=1)
+    target_compile_options(c1541_drive PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(c1541_drive
+        pico_stdlib
+        pico_multicore
+        hardware_clocks
+        hardware_dma
+        hardware_pio
+        hardware_timer
+        hardware_watchdog)
+    pico_enable_stdio_usb(c1541_drive 1)
+    pico_enable_stdio_uart(c1541_drive 0)
+    pico_set_binary_type(c1541_drive no_flash)
+    pico_add_extra_outputs(c1541_drive)
+    set_target_properties(c1541_drive PROPERTIES OUTPUT_NAME ${GW_IMAGE}-c1541drive)
+    pico_set_program_name(c1541_drive "1541 drive, read only (${GW_BOARD})")
 endif()
