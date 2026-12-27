@@ -38,7 +38,13 @@ static uint32_t outputs = 2166136261u;
 
 /* ---- The board, as d1541.c sees it ---- */
 
-uint32_t d1541_live_start = 1000000000u;
+#define WALL 1000000000u /* the board's clock in cycle 0 */
+#define SETTLE 100000u
+
+uint32_t d1541_live_start = WALL;
+static uint32_t moved;         /* the head, last */
+static uint32_t settle_time = SETTLE;
+static uint32_t earliest = ~0u; /* that the head wrote after that */
 volatile uint32_t d1541_live_word[D1541_LIVE_WORDS];
 volatile uint32_t d1541_live_time[D1541_LIVE_WORDS];
 static unsigned written;
@@ -74,7 +80,7 @@ void d1541_live_out(unsigned atn_high, unsigned atn_low)
 static void live_put(uint32_t word)
 {
 	d1541_live_word[written] = word;
-	d1541_live_time[written] = now + d1541_live_start;
+	d1541_live_time[written] = now + WALL;
 	written = (written + 1) % D1541_LIVE_WORDS;
 }
 
@@ -112,6 +118,7 @@ void d1541_live_drive(bool motor, unsigned half, unsigned bits)
 {
 	density = bits;
 	turning = motor;
+	moved = half / 2 != head / 2 ? now : moved;
 	head = half;
 }
 
@@ -168,14 +175,16 @@ void d1541_live_write_on(uint32_t cycle, unsigned fill)
 	{
 		bytes_taken = 2;
 	}
-	byte_at = cycle;
+	byte_at = cycle + d1541_live_start - WALL;
+	check((int32_t)(byte_at - now) >= -(int32_t)lag_most, "the head begins in time", __LINE__);
+	earliest = byte_at - moved < earliest ? byte_at - moved : earliest;
 	writes_done++;
 }
 
 void d1541_live_write_off(uint32_t cycle)
 {
 	write_ends = true;
-	write_off_at = cycle;
+	write_off_at = cycle + d1541_live_start - WALL;
 }
 
 void d1541_live_byte(uint8_t byte)
@@ -218,6 +227,9 @@ static bool write_step(void)
 static void live_disc(void)
 {
 	unsigned t = head / 2 + 1;
+	/* The spindle after a step: up to 2 %, and gone after 80 ms */
+	uint32_t since = now - moved;
+	double swing = since >= 80000 ? 0 : 0.02 * (1 - since / 80000.0) * (since / 5000 % 4 < 2 ? 1 : -1);
 
 	if (write_on && write_ends && (int32_t)(now - write_off_at) >= 0)
 	{
@@ -240,7 +252,7 @@ static void live_disc(void)
 		unsigned to;
 
 		change |= write_on && byte_begun && write_step();
-		place += 1 / speed;
+		place += (1 + swing) / speed;
 		to = (unsigned)place;
 		for (unsigned p = from; p < to; p++)
 		{
@@ -270,6 +282,18 @@ static void live_disc(void)
 			}
 		}
 	}
+}
+
+uint32_t d1541_live_clock(void)
+{
+	return now + WALL;
+}
+
+bool d1541_live_settled(void)
+{
+	now++;
+	live_disc();
+	return !turning || now - moved >= settle_time;
 }
 
 /* Every track, read off the flux without the ROM. Returns the bad sectors. */
@@ -330,6 +354,12 @@ static unsigned ours(void)
 	return (c64 & D1541_ATN) ? gate_high : gate_low;
 }
 
+/* The 6502's cycle: it has stood still at times. */
+static uint32_t cycle_now(void)
+{
+	return now + WALL - d1541_live_start;
+}
+
 static uint32_t lag(void)
 {
 	lag_seed = lag_seed * 1664525 + 1013904223;
@@ -341,6 +371,11 @@ static uint32_t lag(void)
 static unsigned ours(void)
 {
 	return drive.out;
+}
+
+static uint32_t cycle_now(void)
+{
+	return now;
 }
 
 static uint32_t lag(void)
@@ -372,7 +407,8 @@ static void one_cycle(void)
 		recorded = c64;
 	}
 	d1541_lines(&drive, c64);
-	d1541_run(&drive, ++now - behind);
+	now++;
+	d1541_run(&drive, cycle_now() - behind);
 	outputs = (outputs ^ drive.out) * 16777619u;
 }
 
@@ -612,7 +648,9 @@ static void write_tests(bool format)
 	expect("write protected", "26, WRITE PROTECT ON");
 #ifdef D1541_LIVE
 	check(underruns == 0, "the head always had a byte to write", __LINE__);
-	printf("%u writes, %u cells with no byte\n", writes_done, underruns);
+	check(drive.not_written == 0, "every place came round again", __LINE__);
+	check(earliest >= settle_time, "nothing is written before the drive has settled", __LINE__);
+	printf("%u writes, %u waited for the spindle, the soonest %u us after a step\n", writes_done, drive.waited, earliest);
 #endif
 }
 
@@ -636,6 +674,7 @@ int main(int argc, char **argv)
 	bus_clk_late = 400;
 #ifdef D1541_LIVE
 	speed = getenv("SPEED") != NULL ? atof(getenv("SPEED")) : 1.0;
+	settle_time = getenv("SETTLE") != NULL ? (uint32_t)atoi(getenv("SETTLE")) : SETTLE;
 	lag_most = getenv("LAG") != NULL ? (unsigned)atoi(getenv("LAG")) : 0;
 #endif
 	d1541_init(&drive, rom);

@@ -69,11 +69,14 @@ test-live: test_drive_live
 
 # On a blank disc in memory: as words, then as flux on discs that turn at their
 # own speed. (The ROM itself won't format one that is over 1% too fast.)
+# The last three want a longer settling time after a step than the ROM leaves, so
+# that the 6502 has to stand still until its place on the track comes round.
 test-write: test_drive test_drive_live
-	@printf '%s\n' "1 0 files test_drive" "1 0 format test_drive" \
-		"1.000 0 files test_drive_live" "0.985 7 files test_drive_live" "1.015 7 files test_drive_live" \
-		"1.000 0 format test_drive_live" "0.993 7 format test_drive_live" "1.015 7 format test_drive_live" \
-		| xargs -P 8 -L 1 sh -c 'got=$$(SPEED=$$0 LAG=$$1 WRITE=$$2 ./$$3 "$(ROM)" "$(BLANK)" 0 0); ok=$$?; echo "$$0 $$1 $$2 $$3: $$(echo "$$got" | grep -a -E "^(FAIL|PASS)" | head -3)"; exit $$ok'
+	@printf '%s\n' "1 0 0 files test_drive" "1 0 0 format test_drive" \
+		"1.000 0 100000 files test_drive_live" "0.985 7 100000 files test_drive_live" "1.015 7 100000 files test_drive_live" \
+		"1.000 0 100000 format test_drive_live" "0.993 7 100000 format test_drive_live" "1.015 7 100000 format test_drive_live" \
+		"1.000 0 400000 files test_drive_live" "0.985 7 700000 files test_drive_live" "1.015 7 400000 format test_drive_live" \
+		| xargs -P 8 -L 1 sh -c 'got=$$(SPEED=$$0 LAG=$$1 SETTLE=$$2 WRITE=$$3 ./$$4 "$(ROM)" "$(BLANK)" 0 0); ok=$$?; echo "$$0 $$1 $$2 $$3 $$4: $$(echo "$$got" | grep -a -E "^(FAIL|PASS)|waited" | head -4)"; exit $$ok'
 
 # The 6522s against a real 1541's results. (via20 and via21 need the shift
 # register's mode of timer 2, which isn't done.)

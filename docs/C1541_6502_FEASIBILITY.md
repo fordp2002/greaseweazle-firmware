@@ -210,8 +210,14 @@ On the board, through the Pico 2 and OpenCBM:
 
 Before a real disc is written:
 
-- The settling time after a step (100 ms, `docs/ISSUES.md` no. 12) isn't enforced here. The ROM waits only as
-  long as a 1541's own drive needs.
+- **The settling time is in** (100 ms after a step, `docs/ISSUES.md` no. 12, and 750 ms after the motor starts;
+  added later the same day). The ROM has its place on the track by the time it begins to write, so if the drive
+  hasn't settled the 6502 stands still until the same sector header comes round again. It then goes on as if no
+  time had passed. If the header doesn't return, nothing is written, and the ROM's own verify reports it.
+  - Commodore's ROM never needed it in the tests: it leaves at least 105 ms by itself. A turbo writer might not.
+  - So it was tested with longer times. On the PC, 400 and 700 ms with a spindle up to 2 % uneven after each step:
+    94 waits. On the board, 600 ms on slot 941: a format, files and nine turbo tracks with 54 waits. Every
+    sector was good.
 - A 5.25 inch disc, or a 3.5 inch one at these densities, hasn't been tried.
 
 ## 4. What is already there
