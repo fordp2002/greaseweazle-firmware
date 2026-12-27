@@ -78,6 +78,34 @@ static bool machine_irq(machine_t *m);
 #define CPU_SO_SYNC(m) (void)(m)
 #include "mos6502.h"
 
+/* Something on the 1 MHz bus, if a test has it: world_bus_read,
+ * world_bus_write and world_nmi are in BBC_WORLD's file. */
+#ifdef BBC_WORLD_BUS
+static uint32_t world_bus_read(machine_t *m, uint32_t address);
+static void world_bus_write(machine_t *m, uint32_t address, uint32_t value);
+static bool world_nmi(machine_t *m);
+#else
+static uint32_t world_bus_read(machine_t *m, uint32_t address)
+{
+	(void)m;
+	(void)address;
+	return 0xff;
+}
+
+static void world_bus_write(machine_t *m, uint32_t address, uint32_t value)
+{
+	(void)m;
+	(void)address;
+	(void)value;
+}
+
+static bool world_nmi(machine_t *m)
+{
+	(void)m;
+	return false;
+}
+#endif
+
 static uint32_t now(const machine_t *m)
 {
 	return m->cpu.cycle / 2;
@@ -216,7 +244,7 @@ static uint32_t io_read(machine_t *m, uint32_t address)
 	stretch(m, address);
 	if (address < 0xfe00)
 	{
-		return 0xff;
+		return world_bus_read(m, address);
 	}
 	switch (address >> 5 & 7)
 	{
@@ -247,6 +275,7 @@ static void io_write(machine_t *m, uint32_t address, uint32_t value)
 	stretch(m, address);
 	if (address < 0xfe00)
 	{
+		world_bus_write(m, address, value);
 		return;
 	}
 	switch (address >> 5 & 7)
@@ -314,7 +343,7 @@ static void machine_write(machine_t *m, uint32_t address, uint32_t value)
 /* The core has no /NMI, because a 1541 hasn't. */
 static void look_at_nmi(machine_t *m)
 {
-	bool is = i8271_int(&m->chip);
+	bool is = i8271_int(&m->chip) || world_nmi(m);
 
 	if (is && !m->nmi_was)
 	{

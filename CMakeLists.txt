@@ -483,4 +483,32 @@ if(GW_BOARD STREQUAL "gw_next")
         set_target_properties(c1541_rom PROPERTIES OUTPUT_NAME ${GW_IMAGE}-c1541rom)
         pico_set_program_name(c1541_rom "1541 with its own ROM (${GW_BOARD})")
     endif()
+
+    # <image>-bustest: 16 registers on a BBC Master's 1 MHz bus, to prove the
+    # Master rig's leads and timing (hardware/next-fdc/bus1mhz). From RAM too.
+    set(BUS1MHZ ${GW}/hardware/next-fdc/bus1mhz)
+    add_executable(bustest
+        ${BUS1MHZ}/bustest_main.c
+        ${BUS1MHZ}/bustest_self.c
+        ${BUS1MHZ}/bustest_script.c
+        ${BUS1MHZ}/bustest.c
+        ${BUS1MHZ}/bus1mhz.c)
+    pico_generate_pio_header(bustest ${BUS1MHZ}/bus1mhz.pio)
+    pico_generate_pio_header(bustest ${BUS1MHZ}/bus_master.pio)
+    target_include_directories(bustest PRIVATE ${BUS1MHZ})
+    target_compile_options(bustest PRIVATE -O2 -Wall -Wextra -Werror)
+    target_link_libraries(bustest
+        pico_bootrom
+        pico_multicore
+        pico_stdlib
+        hardware_clocks
+        hardware_dma
+        hardware_pio
+        hardware_watchdog)
+    pico_enable_stdio_usb(bustest 1)
+    pico_enable_stdio_uart(bustest 0)
+    pico_set_binary_type(bustest no_flash)
+    pico_add_extra_outputs(bustest)
+    set_target_properties(bustest PROPERTIES OUTPUT_NAME ${GW_IMAGE}-bustest)
+    pico_set_program_name(bustest "1 MHz bus test (${GW_BOARD})")
 endif()
