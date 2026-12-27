@@ -193,7 +193,9 @@ One drive (the Gotek) serves both the Acorn DFS, through the 8271, and the PC, t
 
 **The minimum, which every case below keeps:** the drive never changes hands during a command, and never during a run of commands, because the 10 s idle time spans the gaps between them. A write is never cut short. A request from the side without the drive is answered at once, without touching the drive lines.
 
-Here "the 8271" stands for whichever chip the active filing system uses; the 1770 follows the same rules.
+Here "the 8271" stands for whichever chip the active filing system uses; the 1770 follows the same rules. The two chips also wait 10 s for each other.
+
+**A Reset ends the waiting** (owner, 27 December 2026). When the Master is reset, the drive belongs to nobody at once, and the first to ask has it. So: change the ROM, press Reset, and use the other controller straight away. A PC command or run that is under way isn't cut off: the drive is freed when it ends, without the 10 s (`docs/BUS_SHARING.md` rule 10).
 
 | | The 8271 (DFS) | The PC (Greaseweazle USB) |
 |---|---|---|
@@ -220,11 +222,13 @@ Here "the 8271" stands for whichever chip the active filing system uses; the 177
   - A BBC that waits for a disc that isn't there keeps the drive for 10 minutes, and then the PC may have it.
   - Pressing ESCAPE while DFS waits gives up the BBC's place.
   - The first time the BBC uses the head after a hand-over, it goes to track 0 and then to where the 8271 left it.
+  - **The 1770** (added the same day) has no "not ready". Without the drive it gets no index pulses, so its command waits, and goes on when the drive comes. A write into a swapped disc gets *not found*. ADFS's free space map is in the same two sectors as DFS's catalogue, so the same check covers it, and a write to side 1 is checked by side 0's map.
+  - If the disc is taken out in the middle of a 1770 read, the chip waits for ever, as a real one does. The PC can have the drive after 10 minutes, and a Reset frees it at once.
   - Note: a step, or the return to track 0, holds up the answers to the PC while it lasts: 41 ms at most in the tests, and up to a second or so for a real drive's first return from the inner tracks.
 
 **The rule on stock flux** (owner, third round: "we need to come up with something that works"): in this rig image a stock Greaseweazle command can be refused with `ACK_DRIVE_BUSY` while the 8271 has the drive, which stock firmware never does. It is a separate rig image, so the normal images stay exactly as they are. `ACK_DRIVE_BUSY` (28) is the next free number after `ACK_DISC_CHANGED` (27), and goes into `inc/cdc_acm_protocol.h` with the rig.
 
-**What DFS does** (measured on the PC, 27 December 2026, with Acorn's unchanged ROMs on the 8271 model): every DFS from 0.90 to 1.22 polls READ DRIVE STATUS until the drive is ready, with no message and no time limit. ESCAPE ends the wait (in 0.90, only once the drive is ready). When the drive becomes ready the command goes on as if nothing had happened. So a `*CAT` typed while the PC has the drive simply takes longer, which is better than the error this plan expected. ⚠ DFS 2.24, on the 1770, is still to be checked.
+**What DFS does** (measured on the PC, 27 December 2026, with Acorn's unchanged ROMs on the 8271 model): every DFS from 0.90 to 1.22 polls READ DRIVE STATUS until the drive is ready, with no message and no time limit. ESCAPE ends the wait (in 0.90, only once the drive is ready). When the drive becomes ready the command goes on as if nothing had happened. So a `*CAT` typed while the PC has the drive simply takes longer, which is better than the error this plan expected. DFS 2.26 and ADFS 1.30, on the 1770, wait in the same way (tested on the PC). ⚠ The Master's DFS 2.24 is still to be checked.
 
 ## 6. The patched ROMs
 
@@ -283,7 +287,7 @@ The 1770's ROM needs its low bytes moved as well as &FE to &FC, so each access i
    - NMI: a BASIC program with an NMI handler counts the pulses the firmware sends.
    - Driven from the PC over the serial cable (§3.5), so the soak test runs unattended, overnight.
 3. **The 8271 model on the PC. Done, 27 December 2026** (`hardware/next-fdc/i8271` in `gw-next`; its README has the results and what is left out). Acorn's DFS 0.90, 0.98, 1.00, 1.20 and 1.22 run on it unchanged, on a small BBC Micro built round our own 6502: `*CAT`, load, save, copy, a whole-disc backup, compact, format, faults and protected discs, 14 of 14 tests with each. The slowest byte is collected 21 µs after its interrupt, of 64, on the 1 MHz bus too. The original plan: tests like the FDC engine's (`tests/ctrl_host`): the model on a model disc, driven by DFS 1.20's register sequences.
-4. **The drive switch (§5.3) on the PC. Done, 27 December 2026** (`src/hostbus.c`, `src/hostlink.c` and `tests/hostbus` in `gw-next`). Acorn's DFS 1.20 and a scripted PC share one model drive: 25 of 25 tests, 12 of them random, and neither side ever touches the drive in the other's time. A refused PC command is answered at once, or after the head's step if one is under way (longest: §5.3's note). Not built yet: the calls into `floppy.c` that work the real drive (`inc/hostbus.h` lists them), and the status reply that says who has it. The original plan: both sides asking at once, the 10 s hand-overs, the head restored, and the slot-change check.
+4. **The drive switch (§5.3) on the PC. Done, 27 December 2026** (`src/hostbus.c`, `src/hostlink.c` and `tests/hostbus` in `gw-next`). Acorn's DFS 1.20 on the 8271, DFS 2.26 and ADFS 1.30 on the 1770, and a scripted PC share one model drive: 105 of 105 runs, 24 of them random and 45 with a reset at a chosen moment, and nobody ever touches the drive in another's time. A second test (`test_moments`) stops at the brief moments that the ROMs seldom hit. A Reset frees the drive at once (§5.3). A refused PC command is answered at once, or after the head's step if one is under way (longest: §5.3's note). Not built yet: the calls into `floppy.c` that work the real drive (`inc/hostbus.h` lists them), and the status reply that says who has it. The original plan: both sides asking at once, the 10 s hand-overs, the head restored, and the slot-change check.
 5. **Reading on the rig,** with the Gotek and the tests stick's DFS images:
    - our test ROM's register-level checks;
    - then the patched DFS 1.20: `*CAT`, `*LOAD`, a whole disc read and compared on the PC with the image;
@@ -291,7 +295,7 @@ The 1770's ROM needs its low bytes moved as well as &FE to &FC, so each access i
 6. **Writing on the rig**, to scratch slots only (910–915), checked on the PC with the kit: `*SAVE`, `*DELETE`, `*COMPACT`, and a whole disc copied.
 7. **The rest of the 8271:** format, deleted data, READ ID, bad tracks and errors, then phase 2 (streaming).
 8. **Real discs:** only after the Gotek passes, with the real-disc rules.
-9. **The 1770 half**, at &FC88–&FC8F, with the Master's DFS 2.24 and then ADFS 1.50 patched (§6.2), switching between DFS 1.20 and DFS 2.24 by `*UNPLUG` to show both halves live in one image.
+9. **The 1770 half. The model is done on the PC, 27 December 2026** (`hardware/next-fdc/wd1770` in `gw-next`; its README has the results and what is left out). It was moved up because it needs no hardware. Acorn's DFS 2.26 and ADFS 1.30 for the BBC B run on it, unchanged at &FE80, and patched at &FC88 on the 1 MHz bus: 16 of 16 and 12 of 12 tests. **Double density fits the 1 MHz bus:** the slowest byte takes 15.5 µs of 32, and the firmware may add up to 12 µs to each interrupt. The disc side has to pass bytes on as they come, not whole sectors: ADFS loads 16 KB in 1.8 s that way, and 13.8 s the other. The drive switch knows the 1770 (step 4). The Master's own ROMs haven't been run on the model. Still to do on the rig: the chip at &FC88–&FC8F, with the Master's DFS 2.24 and then ADFS 1.50 patched (§6.2), switching between DFS 1.20 and DFS 2.24 by `*UNPLUG` to show both halves live in one image.
 10. **Then the dual FDC PCB:** its own study (§9).
 
 ## 9. On to the Improved Solidisk Dual FDC
@@ -311,7 +315,7 @@ The 1770's ROM needs its low bytes moved as well as &FE to &FC, so each access i
 | DFS waits with no message while the PC has the drive (§5.3) | ESCAPE ends the wait; 1770 DFS still to be checked |
 | Read data too late, or write data held too briefly | Register shadow in PIO; sample mid-/WR; measure in step 2 |
 | Phase 1's lost revolution upsets software that times the disc | Phase 2, streaming |
-| The 1770 in MFM wants a byte every 32 µs, with FRED's stretched cycles in DFS's NMI handler | Count the handler's cycles; phase 2 serves bytes from a ready buffer, so only the handler's own time matters |
+| The 1770 in MFM wants a byte every 32 µs, with FRED's stretched cycles in DFS's NMI handler | Measured on the PC with ADFS 1.30: 15.5 µs of the 32 (§8 step 9); phase 2 serves bytes from a ready buffer, so only the handler's own time matters |
 
 ## 11. Questions
 
