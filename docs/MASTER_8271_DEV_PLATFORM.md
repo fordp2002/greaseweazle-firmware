@@ -276,7 +276,7 @@ The 1770's ROM needs its low bytes moved as well as &FE to &FC, so each access i
 ## 8. Order of work, each with what proves it
 
 1. **Paper and parts:** this plan agreed, the new PLD written and simulated, and the Dupont wiring list made from §3.2.
-2. **Bus bring-up.** A firmware image that presents only 16 bytes of RAM at &FC80–&FC8F.
+2. **Bus bring-up. The image is written and simulated, 27 December 2026; it has not run on a board** (`hardware/next-fdc/bus1mhz` in `gw-next`; its README has the registers and what to do on the rig). The PIO programs pass 600,000 cycles of the bus with Acorn's worst timings, and the BASIC test runs on a small BBC Micro over them. The board can also test itself, with nothing on its edge connector: that measures how long the DMA takes, which the simulator can't. Three of the 16 registers aren't memory: a read counter, and two for the interrupts. The original plan: a firmware image that presents only 16 bytes of RAM at &FC80–&FC8F.
    - From BASIC: write and read back every value at every offset, millions of times, with no errors.
    - One offset counts its own reads, so an access that the board sees twice shows at once (`hardware/master-rig/README.md`).
    - A logic analyser shows the cycle: /RD and /WR against 1MHzE, data set-up on reads and hold on writes.
