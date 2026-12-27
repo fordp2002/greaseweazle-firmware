@@ -125,7 +125,7 @@ $PY -m pytest --hw -k ibm_1440             # one format
 
 | Level | Use it for | What runs | Time |
 |---|---|---|---|
-| **1. Confidence check** | Is the bench and firmware basically working? | Offline checks; firmware and Direct Access; one image of each format selected and sampled; rate limits; a missing sector; Write Sector refused; a cache hit; one write (DFS scratch) | 3–4 min |
+| **1. Confidence check** | Is the bench and firmware basically working? | Offline checks; firmware and Direct Access; one image of each format selected and sampled; rate limits; a missing sector; Write Sector refused; a cache hit; one write (DFS scratch) | 10–11 min |
 | **2. Quick test** (default) | Everyday regression | Level 1, plus every test and scratch image, side-1 head IDs, all error paths and `max_revs`, the cache rules, writes in every format | 25–30 min |
 | **3. Full test** | Before a release, or after big changes | Level 2, plus whole-disc reads (logical and stock flux) for each format, and a soak per format (`GW_HWTEST_SOAK_MINUTES`, default 10) | several hours |
 
