@@ -35,6 +35,9 @@ extern int protect;
 /* How long the C64 waits, in microseconds, where a real one waits for ever:
  * a real disc needs more than one in RAM. */
 extern uint32_t bus_patience;
+/* How long after ATN the drive may go on pulling CLK, in microseconds. Our
+ * own DOS lets go at once; the 1541's ROM has to notice first. */
+extern uint32_t bus_clk_late;
 extern uint8_t disc_data[DOS_TRACKS + 1][21][256];
 extern const dos_disc_t test_disc;
 
