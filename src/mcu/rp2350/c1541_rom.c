@@ -57,6 +57,11 @@
 #define WRITE_SETTLE_US 100000
 #endif
 #define WRITE_SPIN_US   750000
+/* The project's rule for a disc that has been taken out (src/floppy_disc.c,
+ * docs/DISC_CHANGE.md): it was turning, and no index pulse has come for this
+ * long. With the motor off there is no telling. */
+#define DISC_GONE_US    1000000
+#define FLICKER_US      200000  /* the ROM looks every 15 ms or so */
 #define PROTECT_US      2000    /* from the select until write protect is right */
 /* The ROM formats a track in under a second. Longer: something is wrong. */
 #define WRITE_LONGEST_US 1500000u
@@ -110,6 +115,11 @@ static unsigned density_now = 3;
 static bool writing;
 static uint32_t writing_us;     /* since */
 static volatile bool writes_allowed;
+static bool disc_turning;       /* an index pulse since the motor's start */
+static uint32_t index_us;       /* the last one */
+static bool disc_changed;       /* and nothing is written until the motor stops */
+static uint32_t changed_us;
+static bool protected_disc = true; /* what the drive and the monitor said last */
 
 /* --- The pins ------------------------------------------------------------- */
 
@@ -174,6 +184,7 @@ static void set_motor(bool on)
 		selected_us = time_us_32();
 	}
 	turning = on;
+	disc_turning = false;
 	c1541_rom_stats.motor = on;
 }
 
@@ -274,9 +285,43 @@ static void start_disc(void)
 
 /* --- Writing -------------------------------------------------------------- */
 
+static void write_stop(void);
+
+static void poll_index(void)
+{
+	uint32_t now = time_us_32();
+
+	if (turning && !gpio_get(RP2_PIN_INDEX))
+	{
+		disc_turning = true;
+		index_us = now;
+	}
+	else if (disc_turning && now - index_us > DISC_GONE_US)
+	{
+		disc_turning = false;
+		disc_changed = true;
+		changed_us = now;
+		c1541_rom_stats.changes++;
+		if (writing)
+		{
+			write_stop();
+		}
+	}
+}
+
 static uint32_t live_now(void)
 {
 	return time_us_32() - d1541_live_start;
+}
+
+static void put_byte(uint8_t byte)
+{
+	if (pio_sm_is_tx_fifo_full(pio2, write_sm))
+	{
+		c1541_rom_stats.write_faults++;
+		return;
+	}
+	pio2->txf[write_sm] = (uint32_t)byte << 24;
 }
 
 void d1541_live_write_on(uint32_t cycle, unsigned fill)
@@ -286,6 +331,10 @@ void d1541_live_write_on(uint32_t cycle, unsigned fill)
 	uint16_t patch[FDC_WR_NR_PATCHED];
 	uint32_t late;
 
+	if (disc_changed)
+	{
+		return; /* while the 6502 stood still for the spindle */
+	}
 	pio_sm_set_enabled(pio2, sep_sm, false);
 	for (uint i = 0; i < FDC_WR_NR_PATCHED; i++)
 	{
@@ -301,7 +350,7 @@ void d1541_live_write_on(uint32_t cycle, unsigned fill)
 	pio_sm_exec(pio2, write_sm, pio_encode_jmp(sep_offset));
 	for (unsigned n = 0; n < fill; n += 8)
 	{
-		d1541_live_byte(0x55);
+		put_byte(0x55);
 	}
 	if (fill % 8 != 0)
 	{
@@ -325,12 +374,10 @@ void d1541_live_write_on(uint32_t cycle, unsigned fill)
 
 void d1541_live_byte(uint8_t byte)
 {
-	if (pio_sm_is_tx_fifo_full(pio2, write_sm))
+	if (writing) /* or it has been stopped */
 	{
-		c1541_rom_stats.write_faults++;
-		return;
+		put_byte(byte);
 	}
-	pio2->txf[write_sm] = (uint32_t)byte << 24;
 }
 
 static void write_stop(void)
@@ -350,7 +397,7 @@ void d1541_live_write_off(uint32_t cycle)
 {
 	if (!writing)
 	{
-		return; /* stopped already, in poll_writing() */
+		return; /* stopped already, or never begun */
 	}
 	while ((int32_t)(live_now() - cycle) < 0)
 	{
@@ -363,16 +410,38 @@ void d1541_live_write_off(uint32_t cycle)
  * before the 6502 began to write, or switched the motor on. */
 static void poll_writing(uint32_t now)
 {
+	static bool told;
+	static bool flicker;
+
+	poll_index();
 	if (writing && (int32_t)(now - writing_us) > (int32_t)WRITE_LONGEST_US)
 	{
 		write_stop();
 		c1541_rom_stats.write_faults++;
 	}
-	if (turning && (int32_t)(now - selected_us) > PROTECT_US && !drive.writing)
+	if (drive.writing)
 	{
-		drive.writable = writes_allowed && gpio_get(RP2_PIN_WRPROT);
-		c1541_rom_stats.writable = drive.writable;
+		return;
 	}
+	if (turning && (int32_t)(now - selected_us) > PROTECT_US)
+	{
+		protected_disc = !gpio_get(RP2_PIN_WRPROT);
+	}
+	/* Another disc: the ROM sees it as protected until the motor stops, which
+	 * is a change if it wasn't. If it was, the sensor flickers. */
+	if (disc_changed && !turning && (int32_t)(now - changed_us) > FLICKER_US)
+	{
+		disc_changed = false;
+	}
+	if (disc_changed && !drive.writable && !told)
+	{
+		flicker = true;
+	}
+	told = disc_changed;
+	flicker = flicker && (int32_t)(now - changed_us) < FLICKER_US;
+	drive.flicker = flicker;
+	drive.writable = writes_allowed && !protected_disc && !disc_changed;
+	c1541_rom_stats.writable = drive.writable;
 }
 
 static void start_gate(void)
@@ -515,6 +584,7 @@ bool d1541_live_settled(void)
 {
 	uint32_t now = time_us_32();
 
+	poll_index();
 	/* The head may still have steps to make. */
 	step_poll(now);
 	return !turning || (step_state == STEP_IDLE && cylinder == target && homing == 0 && now - stepped_us >= WRITE_SETTLE_US && now - selected_us >= WRITE_SPIN_US);

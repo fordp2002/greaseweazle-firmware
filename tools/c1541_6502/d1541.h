@@ -80,7 +80,9 @@ struct d1541
 	uint32_t half;     /* the head: 0 is track 1, 2 is track 2 */
 	uint8_t byte;      /* under the head */
 	bool sync;
-	bool writable;     /* what the write protect sensor says */
+	bool writable;     /* the disc isn't write protected */
+	bool flicker;      /* the sensor says the opposite: a disc on its way in or
+	                    * out. That is how the ROM notices another disc. */
 	bool writing;      /* the ROM has the head write */
 	bool dry;          /* a copy that looks ahead: leave the disc alone */
 	int loaded;        /* the byte that the head is writing, or -1 */

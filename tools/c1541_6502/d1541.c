@@ -854,7 +854,7 @@ static __attribute__((noinline)) uint32_t io_read(d1541_t *d, uint32_t address, 
 
 		if (reg == ORB)
 		{
-			unsigned pins = 0x6f | (d->writable ? V2_WRITABLE : 0) | (d->sync ? 0 : V2_NO_SYNC);
+			unsigned pins = 0x6f | (d->writable != d->flicker ? V2_WRITABLE : 0) | (d->sync ? 0 : V2_NO_SYNC);
 
 			value = port_b(via, pins);
 			via_clear(via, F_CB1 | F_CB2, now);

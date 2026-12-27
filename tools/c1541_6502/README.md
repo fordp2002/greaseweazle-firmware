@@ -29,7 +29,7 @@ copy of this folder is kept the same). It reads and writes. Why, how, and what c
     make test
     make test-rom DISC=disc.d64
     make test-live DISC=disc.d64
-    make test-write                     saves, scratches, validates and formats, in memory
+    make test-write                     saves, scratches, validates, formats and disc changes, in memory
     make test-pio
     make test-via                       needs VICE's testprogs
     ./vice_tests.py --only scanner      needs the private VICE build and testprogs

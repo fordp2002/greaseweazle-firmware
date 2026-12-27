@@ -72,7 +72,7 @@ test-live: test_drive_live
 # The last three want a longer settling time after a step than the ROM leaves, so
 # that the 6502 has to stand still until its place on the track comes round.
 test-write: test_drive test_drive_live
-	@printf '%s\n' "1 0 0 files test_drive" "1 0 0 format test_drive" \
+	@printf '%s\n' "1 0 0 files test_drive" "1 0 0 format test_drive" "1 0 0 swap test_drive" "1 0 0 swap-untold test_drive" \
 		"1.000 0 100000 files test_drive_live" "0.985 7 100000 files test_drive_live" "1.015 7 100000 files test_drive_live" \
 		"1.000 0 100000 format test_drive_live" "0.993 7 100000 format test_drive_live" "1.015 7 100000 format test_drive_live" \
 		"1.000 0 400000 files test_drive_live" "0.985 7 700000 files test_drive_live" "1.015 7 400000 format test_drive_live" \

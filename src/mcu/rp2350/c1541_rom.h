@@ -32,6 +32,7 @@ struct c1541_rom_stats
 	uint32_t write_faults;  /* it had no byte, or one too many, or no end */
 	uint32_t waited;        /* writes put off until the drive had settled, */
 	uint32_t not_written;   /* and those whose place never came back */
+	uint32_t changes;       /* times that the disc was taken out as it turned */
 	bool writable;          /* what the ROM is told */
 	bool motor;
 	bool no_track0;         /* the drive never said that it was there */
