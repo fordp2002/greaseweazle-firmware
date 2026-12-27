@@ -26,6 +26,7 @@ __pycache__/
 /hardware/next-fdc/fdc_engine/tests/bench/
 /hardware/next-fdc/fdc_engine/tests/build/
 /hardware/next-fdc/fdc_engine/tests/ctrl_host/build/
+/hardware/next-fdc/i8271/tests/build/
 # Handover packages
 /greaseweazle-handover*.zip
 # Generated: demo build, routing logs, 3D assemblies (tools/make_3d.sh)
