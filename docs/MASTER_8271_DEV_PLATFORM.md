@@ -81,16 +81,18 @@ The Next board end is **J6's pads**, from the board generator's pin map (`hardwa
 IC7's inputs are already 1MHzE (on the CLK pin, IC7.1), A0–A7, /PGFC (IC7.10) and R/W (IC7.11). Only the equations change:
 
 ```text
-CNPGFC.R = PGFC                                         ; as now: /PGFC cleaned on 1MHzE
+/CNPGFC  = /CLK * /PGFC  +  /PGFC * /CNPGFC             ; Acorn's clean page select (note 003, figure 3)
 SEL      = A7 * /A6 * /A5 * /A4 * /CNPGFC               ; &FC80–&FC8F (A3 goes to the board)
 /CSID    = SEL                                          ; IC7.16 → /IORQ
-/RWB     = SEL *  RW * CLK                              ; IC7.21 → /RD (1MHzE high, a read)
-/Y3      = SEL * /RW * CLK                              ; IC7.20 → /WR (1MHzE high, a write)
+/RD      = SEL *  RW * CLK                              ; IC7.21 → /RD (1MHzE high, a read)
+/WR      = SEL * /RW * CLK                              ; IC7.20 → /WR (1MHzE high, a write)
 ```
+
+**Written and simulated** (27 December 2026) with Acorn's published timings: `hardware/master-rig/`. No chip has been programmed yet.
 
 - **No mode code at reset.** A0–A3 come straight from the bus, not through the GAL, so the rig's firmware image is fixed: both chips in one page. /RESET from the Master resets both.
 - **One PLD build serves both chips.** The 1770 needs no second build.
-- ⚠ **Write data hold.** The Master's data may not stay valid long after 1MHzE falls, so the PIO should take write data partway through /WR, not at its end. Measure in step 2 (§8).
+- **Data timing** (Acorn's Application Note 003, page 8): write data is steady from 150 ns after 1MHzE rises until 50 ns after it falls, so the PIO takes it partway through /WR. **Read data must stay on the bus for 30 ns after 1MHzE falls,** so the PIO keeps driving for a moment after /RD rises. Check both in step 2 (§8).
 
 ### 3.4 Levels and power (the owner's choice: rely on 5 V tolerance)
 
@@ -267,6 +269,7 @@ The 1770's ROM needs its low bytes moved as well as &FE to &FC, so each access i
 1. **Paper and parts:** this plan agreed, the new PLD written and simulated, and the Dupont wiring list made from §3.2.
 2. **Bus bring-up.** A firmware image that presents only 16 bytes of RAM at &FC80–&FC8F.
    - From BASIC: write and read back every value at every offset, millions of times, with no errors.
+   - One offset counts its own reads, so an access that the board sees twice shows at once (`hardware/master-rig/README.md`).
    - A logic analyser shows the cycle: /RD and /WR against 1MHzE, data set-up on reads and hold on writes.
    - NMI: a BASIC program with an NMI handler counts the pulses the firmware sends.
    - Driven from the PC over the serial cable (§3.5), so the soak test runs unattended, overnight.
