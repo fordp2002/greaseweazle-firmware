@@ -308,7 +308,7 @@ The 6502 subsystem stays in the core, where it already is.
 ### 13.5 Questions for the owner ⚠
 
 1. ~~Our own DOS or the translated ROM?~~ **Decided (owner, 19 December 2026): our own code in Thumb-2** (§13.2 A), MIT.
-2. **The core (owner, 19 December 2026):** the Next has one official C64 core, under active development. ⚠ Still to find out: whether it can send CIA2's serial-bus bits to the expansion bus; a request to its developer at the right time.
+2. **The core (owner, 19 December 2026):** the Next has one official C64 core, under active development. ⚠ Still to find out: whether it can send CIA2's serial-bus bits to the expansion bus; a request to its developer at the right time. **27 December 2026:** one core for the Next already sends the serial bus to the expansion port, on other pins than mode 5: `PI1541_STUDY.md` §5.
 3. **The drive (owner): start with a synthetic drive, the Gotek.** FlashFloppy plays HFE v3, which has bit-rate changes, and stock `gw convert --format commodore.1541 disc.d64 disc.hfe::version=3` makes one: tried on 19 December 2026 with a D64 from the owner's files, the HFE decoded back to the same 35 tracks, with the rate changing at the zone boundaries (tracks 17, 24, 30). The Gotek turns at 300 rpm, its timing is clean, and the bench Greaseweazle can read the same playback with `gw read --format commodore.1541` as the reference. ⚠ On the bench: that FlashFloppy plays the rate changes right (a test-stick image, then a read back). Half tracks later, from an 80-cylinder image. A real 300 rpm drive comes after.
 4. **The personality (owner):** this is the same personality, mode 5. Full 1541 emulation (the 6502 and VIAs, for fast loaders) stays a stretch goal for a future phase, perhaps by another developer.
 

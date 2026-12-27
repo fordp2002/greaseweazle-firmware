@@ -4,6 +4,7 @@
 
 ## 1. Decisions (owner, 23 December 2026)
 
+- **This is the first controller emulation to be built** (owner, 27 December 2026), ahead of the Spectrum Next's C64 core.
 - **Aim:** emulation of the Intel 8271, and then the WD1770, at register level, as a BBC Micro sees them. The 8271 comes first.
 - **Functional first, not faithful** (second round): the first aim is that **Acorn's own filing system ROMs work**, unchanged apart from their addresses. Exact timings, undocumented registers and quirks that Acorn's ROMs don't rely on come later, if at all (§7).
 - **Where it ends up:** a future BBC Micro dual FDC PCB, an *Improved Solidisk Dual FDC*, with an emulated 8271 and 1770. This rig is where the 8271 is developed until then.
