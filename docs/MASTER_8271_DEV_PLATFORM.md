@@ -209,9 +209,18 @@ Here "the 8271" stands for whichever chip the active filing system uses; the 177
 - **To the PC:** the drive is deselected, the motor is off and the step rate is the Greaseweazle's own. Everything looks to the PC as it would after any other gw command.
 - **The disc may have changed** (the owner's issue no. 1). While the PC has the drive, it may load another image on the Gotek. The 8271 has no disc-change signal, and DFS trusts its catalogue while files are open.
   - **Rule:** the PC puts back the image it found before it lets go. The kit's `ensure`/`leave` already does this.
-  - **Check (proposed):** the firmware reads the Gotek's loaded slot by Direct Access each time it hands the drive back to the 8271. If the slot has changed, the 8271 reports *not ready* once (result &10) and logs it. DFS then gives "Drive fault", and a fresh `*CAT` reads the new disc's catalogue.
+  - **DFS can't be trusted to notice.** Measured on the PC, 27 December 2026: with a file open for writing, DFS 1.20 went on after a swap, wrote two sectors into the wrong disc, and only said "Disk changed" when it closed the file. With a file open for reading it said nothing at all. An original BBC does the same if the disc is changed by hand. With no file open there is no trouble: DFS reads the new catalogue.
+  - **Check (built, in place of the one proposed here, which read the Gotek's slot):** the firmware remembers DFS's catalogue (track 0, sectors 0 and 1) as the BBC reads and writes it. Before the BBC's first write after the PC has had the drive, it reads the catalogue again. If it differs, writes get *not ready* (&10, "Drive fault 10") until the BBC has read the catalogue for itself, by `*CAT` for one. The wrong disc isn't touched. It works for real discs too, and costs a read only before that first write.
+  - **What it can't catch:** reads from a file that was open on the other disc, and discs without a DFS catalogue. Formatting is always allowed.
 - **Seeing who has it:** a small status reply (a GETINFO subindex): owner, seconds idle, and the 8271's last command. The window and the kit can show it, and the debug log records every hand-over.
-- **The 10 s** is a parameter (`PARAMS_LOGICAL`, or the rig's own).
+- **The 10 s** is the one in `hostlink.c`, the same for USB, RS232 and the BBC. It is not a parameter yet.
+- **As built** (27 December 2026), by the rules in `docs/BUS_SHARING.md`:
+  - The BBC wants the drive while the 8271 has its head loaded or a request to be done. It gets it 10 s after the PC has finished, or at once if no USB host is connected.
+  - A PC that stops with the motor on loses the drive after 20 s: its own 10 s watchdog, then the 10 s.
+  - A BBC that waits for a disc that isn't there keeps the drive for 10 minutes, and then the PC may have it.
+  - Pressing ESCAPE while DFS waits gives up the BBC's place.
+  - The first time the BBC uses the head after a hand-over, it goes to track 0 and then to where the 8271 left it.
+  - Note: a step, or the return to track 0, holds up the answers to the PC while it lasts: 41 ms at most in the tests, and up to a second or so for a real drive's first return from the inner tracks.
 
 **The rule on stock flux** (owner, third round: "we need to come up with something that works"): in this rig image a stock Greaseweazle command can be refused with `ACK_DRIVE_BUSY` while the 8271 has the drive, which stock firmware never does. It is a separate rig image, so the normal images stay exactly as they are. `ACK_DRIVE_BUSY` (28) is the next free number after `ACK_DISC_CHANGED` (27), and goes into `inc/cdc_acm_protocol.h` with the rig.
 
@@ -274,7 +283,7 @@ The 1770's ROM needs its low bytes moved as well as &FE to &FC, so each access i
    - NMI: a BASIC program with an NMI handler counts the pulses the firmware sends.
    - Driven from the PC over the serial cable (§3.5), so the soak test runs unattended, overnight.
 3. **The 8271 model on the PC. Done, 27 December 2026** (`hardware/next-fdc/i8271` in `gw-next`; its README has the results and what is left out). Acorn's DFS 0.90, 0.98, 1.00, 1.20 and 1.22 run on it unchanged, on a small BBC Micro built round our own 6502: `*CAT`, load, save, copy, a whole-disc backup, compact, format, faults and protected discs, 14 of 14 tests with each. The slowest byte is collected 21 µs after its interrupt, of 64, on the 1 MHz bus too. The original plan: tests like the FDC engine's (`tests/ctrl_host`): the model on a model disc, driven by DFS 1.20's register sequences.
-4. **The drive switch (§5.3) on the PC:** both sides asking at once, the 10 s hand-overs, the head restored, and the slot-change check.
+4. **The drive switch (§5.3) on the PC. Done, 27 December 2026** (`src/hostbus.c`, `src/hostlink.c` and `tests/hostbus` in `gw-next`). Acorn's DFS 1.20 and a scripted PC share one model drive: 25 of 25 tests, 12 of them random, and neither side ever touches the drive in the other's time. A refused PC command is answered at once, or after the head's step if one is under way (longest: §5.3's note). Not built yet: the calls into `floppy.c` that work the real drive (`inc/hostbus.h` lists them), and the status reply that says who has it. The original plan: both sides asking at once, the 10 s hand-overs, the head restored, and the slot-change check.
 5. **Reading on the rig,** with the Gotek and the tests stick's DFS images:
    - our test ROM's register-level checks;
    - then the patched DFS 1.20: `*CAT`, `*LOAD`, a whole disc read and compared on the PC with the image;

@@ -95,7 +95,7 @@ So a bus without the board can still:
 2. **What GETINFO_CURRENT_DRIVE (7) and GETINFO_DRIVE (8+) show** to a bus without the board. The draft has them answered with the real drive state, since that is only information.
 3. **SOURCE_BYTES and SINK_BYTES** (`gw bandwidth`) touch no drive, but hold the command engine while they run. The draft refuses them. The alternative is to answer them and accept that the owner's next command waits a few seconds.
 4. **Define Format (79), when built.** User formats live in RAM shared by all buses. The draft refuses it, so one bus can't change or delete a format another is using. Reading formats (Get Preset, Find Preset) stays answered.
-5. **The host computer's bus** has no commands in this sense. While another bus has the board, its drive looks empty. When it has the board itself, the controller's own state counts as "in progress": a command running, the WD1770's motor-on time, the 8271's head loaded. The full rules for it belong with the Master rig and the Next personalities.
+5. **The host computer's bus** has no commands in this sense. While another bus has the board, its drive looks empty. When it has the board itself, the controller's own state counts as "in progress": a command running, the WD1770's motor-on time, the 8271's head loaded. The full rules for it belong with the Master rig and the Next personalities. **Built for the 8271, 27 Dec 2026** (`src/hostbus.c` in `gw-next`, only with `GW_HOSTBUS`): rules 1 to 7 hold for it, tested on the PC; `docs/MASTER_8271_DEV_PLATFORM.md` §5.3.
 6. **The boot loader** is a separate program, with no buses but USB, so none of this applies to it.
 
 ## 6. The first build (24 Dec 2026, in `gw-next`, `1641996`)
