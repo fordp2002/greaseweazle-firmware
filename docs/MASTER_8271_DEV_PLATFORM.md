@@ -121,7 +121,7 @@ The owner's own project, [acorn-one-rom](https://github.com/fordp2002/acorn-one-
   | What DFS did when something goes wrong | `onerom_trace.py`: records each instruction |
 
 - **On the PC:** a pytest fixture beside the Gotek's runs these tools **as separate programs**. They are GPL-3.0, so none of their code comes in here (`docs/LICENSING.md`). Files and whole discs are compared by reading the Gotek's slot with the kit, once the drive switch (§5.3) has handed the drive to the PC.
-- **⚠ Banks 6 and 7 are taken.** This One ROM's socket covers both, and a link on the Master's board gives them to the socket or to sideways RAM. So ADFS 1.50 can't be in bank 6, where `rig_roms.py` puts it. Banks 4 and 5 are free: enough for any two of the three patched ROMs.
+- **Which banks.** The patched ROMs go in RAM banks 4, 5 and 6 (§6), so those banks must be RAM: `*ROMS` says `RAM` for each. On the owner's Master (28 December 2026) this One ROM is in bank 7, and banks 6 and 7 say `ROM`, probably because of the link that turns both from RAM into a socket. To get bank 6 back, move the One ROM to the socket for **bank 8**, which is empty, and set the link to RAM. ⚠ Not tried: check the socket and the link in the Master's manual. Until then, banks 4 and 5 hold two of the three.
 - **⚠ MOS 3.50.** The Master that project was proven on has it. Our test machine has only MOS 3.20, so the patched ROMs haven't been tried with 3.50.
 - **⚠ The Greaseweazle Next is a One ROM too.** Unplug it from the PC before using `onerom program` by hand. The project's own tools find the right One ROM by its serial number.
 - **What it gives:** the bus soak test, the DFS commands and the disc copies run unattended, and can run overnight.
@@ -136,10 +136,10 @@ The owner's own project, [acorn-one-rom](https://github.com/fordp2002/acorn-one-
 | Ctrl-Break, on a crashed Master or any other | `onerom_remote.py rescue --clean` (`--anyway` if it hasn't crashed) | Through the One ROM that serves the **MegaROM**, with the RESET lead. Proven on a real Master with MOS 3.50; it refuses MOS 3.20 |
 
 - The wiring is in that project's `plugin/README.md`, *The RESET lead on a Master*.
-- **⚠ Only `rescue` and `rescue --clean` are real resets.** `break` and `power-on` make the 65C12 jump through its reset vector, so the 1 MHz bus's /RST doesn't move and our board doesn't let go of the drive (`docs/BUS_SHARING.md` rule 10). **So change filing systems with `rescue --clean --anyway`.** That its reset reaches our board is still to be checked on the rig: the bus test counts resets.
+- **⚠ Only `rescue` and `rescue --clean` are real resets.** `break` and `power-on` make the 65C12 jump through its reset vector, so the 1 MHz bus's /RST doesn't move and our board doesn't let go of the drive (`docs/BUS_SHARING.md` rule 10). That its reset reaches our board is still to be checked on the rig: the bus test counts resets.
 - `rescue --clean` wants exactly one other One ROM on USB, the MegaROM's. Leave a third one, such as the one for the patched ROMs, off USB. The Next doesn't count while it runs our firmware.
-- **Nothing needs a hand on the Master**, with a One ROM as the MegaROM (owner, 28 December 2026).
-- **⚠ Both Ctrl-Break commands act as a power-on, and MOS 3.50 then clears sideways RAM banks 4 to 7.** The Ctrl-Break key doesn't. So patched ROMs in sideways RAM (§6) would have to be loaded again after each one. A ROM in a One ROM isn't cleared, so the owner's plan of a second One ROM for the patched ROMs (§6) removes the problem. The One ROM that serves the MegaROM could hold them too: `change_megarom.py NEW.rom 13` puts ADFS 1.50 in ADFS's own bank until that One ROM loses power, though the tool refuses DFS's bank, 9. That hasn't been tried with our patched ROMs.
+- The PC can do a Ctrl-Break without a hand on the Master, with a One ROM as the MegaROM (owner, 28 December 2026).
+- **To change filing systems with the ROMs in RAM banks:** type `*UNPLUG` and `*INSERT` from the PC, then press **Ctrl-Break on the keyboard**, which keeps the RAM banks. `rescue --clean` and `power-on` act as a power-on, and MOS 3.50 then clears banks 4 to 7, so all three would have to be loaded again. With the ROMs in a One ROM later (§6), `rescue --clean` does it all from the PC.
 
 ## 4. The page: &FC80–&FC8F
 
@@ -235,7 +235,7 @@ Here "the 8271" stands for whichever chip the active filing system uses; the 177
 
 - **Source:** the dumps in jsbeeb's `public/roms` (Acorn's, not GPL: jsbeeb's README says so and asks that users own the ROMs). Only our patch script and patch list go into git.
 - **Where they live (third round):** in **a second One ROM in the Master's special high socket**, which holds the patched DFS 1.20 and, later, the patched DFS 2.24 and ADFS 1.50. The MegaROM is not touched: its own DFS and ADFS are `*UNPLUG`ged while the rig is in use. **Only one filing system is active at a time**, chosen with `*UNPLUG`/`*INSERT` and a Ctrl-Break. The owner: anything that works is fine.
-- **During development: sideways RAM** (owner, 28 December 2026). The Master has four banks, 4 to 7: room for all three patched ROMs, with nothing to program. Tested on the PC with those banks writable: all three pass their tests from there, so none of them writes over itself in those tests, and Acorn's own `*SRLOAD DFS120 8000 4` loads them whole from a disc in the Master's own drive. In that order, because `*SRLOAD` is in the MegaROM's DFS bank:
+- **During development: all three in sideways RAM, and only the one wanted enabled** (owner, 28 December 2026). The Master has four banks, 4 to 7: room for all three patched ROMs, with nothing to program. Tested on the PC with those banks writable: all three pass their tests from there, so none of them writes over itself in those tests, and Acorn's own `*SRLOAD DFS120 8000 4` loads them whole from a disc in the Master's own drive. In that order, because `*SRLOAD` is in the MegaROM's DFS bank:
   1. `*SRLOAD` each file, from the Master's own drive.
   2. Leave **one** filing system plugged in, and unplug all the others, the other patched ones in RAM too (owner, 28 December 2026: best unless two are really needed at once, above all for floppy disc ROMs). With DFS 1.20 in bank 4, DFS 2.24 in 5 and ADFS 1.50 in 6, and all of them plugged in to begin with:
 
@@ -245,7 +245,7 @@ Here "the 8271" stands for whichever chip the active filing system uses; the 177
      | DFS 2.24 (1770) | `*UNPLUG` 4, 6, 9 and 13; `*CONFIGURE FILE 5` |
      | ADFS 1.50 (1770) | `*UNPLUG` 4, 5, 9 and 13; `*CONFIGURE FILE 6` |
 
-     With the PC's One ROM in banks 6 and 7 (§3.5), put ADFS 1.50 in bank 4 or 5 in place of one of the others.
+     If `*ROMS` says `ROM 6`, not `RAM 6` (§3.5), put ADFS 1.50 in bank 4 or 5 in place of one of the others.
 
      `*UNPLUG` takes one bank at a time. To change over later, `*INSERT` the one wanted and `*UNPLUG` the one in use.
 

@@ -187,4 +187,4 @@ The time may differ. On the PC, `wrong`, `both`, `no-select`, `unread-nmis` and 
 
 The disc controller image comes next (`hardware/next-fdc/bus1mhz/README.md` in `gw-next`, *The rig's image*). It has to be told once that it is on the 1 MHz bus: `gwl_image.py host 1mhz`. Start with the Gotek, and give the drive its own supply, not the Master's user port.
 
-How the tests will drive the Master by themselves is in `MASTER_8271_DEV_PLATFORM.md` §3.5 and §3.6. **Note that the One ROM takes banks 6 and 7,** so ADFS 1.50 has to go in sideways RAM bank 4 or 5, not 6.
+How the tests will drive the Master by themselves is in `MASTER_8271_DEV_PLATFORM.md` §3.5 and §3.6. All three patched filing systems go in the Master's RAM banks, 4, 5 and 6, and you enable the one you want (§6 there). `*ROMS` should say `RAM` for those banks; if it says `ROM 6`, see §3.5 there.
