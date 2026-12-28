@@ -62,7 +62,7 @@ The first bus test still wants a register that counts its own reads: it would sh
 
 ## Programming the chip
 
-    minipro -p ATF22V10C -w RIG8271.jed
+    minipro -p 'ATF22V10C(UES)' -w RIG8271.jed
 
-`ATF22V10C` is the device that the UMI4M's own notes use. IC7 is the low-voltage ATF22LV10C, so check the name
-against the chip before writing it, and let minipro verify it.
+That name matches the file's 5,892 fuses, the label text included. IC7 is the low-voltage ATF22LV10C, which
+minipro has no name for, so let it verify the chip. More in `docs/MASTER_RIG_BUILD.md` §2.

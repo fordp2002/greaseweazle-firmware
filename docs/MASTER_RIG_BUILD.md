@@ -34,11 +34,11 @@ The owner fitted the parts and the leads, and sent a photo. Then we stopped, to 
 1. **Unplug the Next's USB.** IC7 stays out, and both Master cables stay unplugged.
 2. **Do all the meter checks in §6**, and the two at the end of §2. +5 V to 0 V matters most: with a steady beep, stop.
 3. **USB back in, and nothing else. Run the self-test (§4) with the leads on.** §4 wants J6 empty because the board drives those pins. Here nothing else can: IC7 is out, IC5 is only leads, and USB doesn't power the UMI4M. The test first checks that nothing drives the pins, and it may find shorts between leads. If it fails, take the leads off J6 and run it again before blaming the board.
-4. **Program IC7** with `RIG8271` if that isn't done yet (§2). Keep it out of its socket.
+4. **Program IC7** with `RIG8271` on the owner's XGecu T48 (§2). It isn't done yet. Keep it out of its socket.
 5. **USB unplugged. Plug in both Master cables and switch on, with IC7 still out.** The Master should start as usual. Measure IC5 pin 20 against pin 10: 4.75 to 5.25 V. This takes the place of §3's first power-up. Switch off.
 6. **Fit IC7, and go on from §7.** Load the bus test over USB before the Master is switched on.
 
-**Questions for next time:** is IC7 programmed? Which MOS has the Master that the rig goes on, 3.50 or 3.20? (It doesn't matter for the bus test.)
+**A question for next time:** which MOS has the Master that the rig goes on, 3.50 or 3.20? (It doesn't matter for the bus test.)
 
 ## 1. What you need
 
@@ -62,9 +62,9 @@ The owner fitted the parts and the leads, and sent a photo. Then we stopped, to 
 
 **Program IC7** (from the top folder of this repository):
 
-    minipro -p ATF22V10C -w hardware/master-rig/pld/RIG8271.jed
+    minipro -p 'ATF22V10C(UES)' -w hardware/master-rig/pld/RIG8271.jed
 
-`ATF22V10C` is the name in the UMI4M's own notes. Check it against the chip before you write. minipro should finish by verifying it. Label the chip **RIG8271**, as it won't work in an ordinary UMI4M, and keep it out of its socket for now.
+The quotes are needed. It should end with `Verification OK`. The owner's programmer is an XGecu T48: minipro 0.7.2 lists this chip for it, and says `T48 support is experimental`. The plain name `ATF22V10C`, in the UMI4M's notes, only adds a warning that the file doesn't match the device, because the file also holds the chip's label text. minipro has no name for the low-voltage ATF22LV10C. ⚠ This one should do, but nobody has tried it for this chip. Label the chip **RIG8271**, as it won't work in an ordinary UMI4M, and keep it out of its socket for now.
 
 **Check, with IC7 out and nothing connected:**
 
