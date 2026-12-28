@@ -16,6 +16,7 @@ timing and /NMI before the 8271 goes there. The bus part (`bus1mhz.*`) is meant 
 | `bustest.c`, `.h` | What the 16 registers do. No hardware in it |
 | `bustest_main.c` | The image: runs from RAM, and touches no floppy drive pin |
 | `bustest.bas` | The test for the Master, in BASIC with some assembler |
+| `bustest_disc.py` | Makes a DFS disc of it for the Master's own drive: SHIFT-BREAK, then `RUN` |
 | `bustest_self.c`, `bustest_script.c`, `bus_master.pio` | The board's self-test: a spare PIO is the computer |
 | `bbcfdc.c`, `.h` | The 8271 and the 1770 behind this bus, for the rig's real image (last section) |
 | `rig_roms.py` | Makes the patched DFS and ADFS, and a disc that loads them into a Master (last section) |
@@ -73,7 +74,7 @@ how soon read data is there on the real chip, quiet and with other DMA running f
 ## On the rig
 
 1. `scripts/rp2350/bustest.py SERIAL --watch` on the PC. It should say `bus on` once the Master is on.
-2. On the Master, load `bustest.bas` and `RUN` it. It prints the board's name first.
+2. On the Master, load `bustest.bas` (`bustest_disc.py` makes a disc of it) and `RUN` it. It prints the board's name first.
 3. 0 rounds goes on until a key is pressed. Each round is 66,560 memory accesses, 4,096 counted reads
    and 200 interrupts.
 
