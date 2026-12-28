@@ -179,14 +179,14 @@ def cmd_host(args, opener):
         if host is None or host.plugged is None:
             raise UsageError("this board's firmware does nothing on its edge connector, so it "
                              "has no such setting")
-        if args.setting is None:
+        if args.setting is None and args.double_step is None:
             _print_plugged(host_status.describe_plugged(host.plugged))
             return 0
-        number, name = host_status.HOSTS[args.setting]
-        if number == host.plugged.setting == host.plugged.in_use:
+        number, name, options, same = host_status.choose(host.plugged, args.setting, args.double_step)
+        if same:
             print(f"It is set to that already: {name}")
             return 0
-        gw.set_host_setting(number)
+        gw.set_host_setting(number, options)
         print(f"Set to: {name}. The board is restarting.")
     except gl.GwError as exc:
         if exc.code == gl.ACK_DRIVE_BUSY:
@@ -450,6 +450,12 @@ def build_parser():
     p.add_argument("setting", nargs="?", choices=list(host_status.HOSTS),
                    help="; ".join(f"{key}: {name}" for key, (_, name) in host_status.HOSTS.items())
                    + ". The board keeps it, and restarts")
+    steps = p.add_mutually_exclusive_group()
+    steps.add_argument("--double-step", dest="double_step", action="store_true", default=None,
+                       help="two steps for each track of the computer there, for 40-track discs "
+                       "(or a 1541's) in an 80-track drive. The board keeps this too")
+    steps.add_argument("--single-step", dest="double_step", action="store_false",
+                       help="one step for each track, as it comes")
     link_options(p)
     p.set_defaults(run=cmd_host)
 

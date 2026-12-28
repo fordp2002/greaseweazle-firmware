@@ -92,7 +92,9 @@ The Next is a Spectrum platform, so the +D and +3 come first in priority, testin
 |---|---|---|
 | **Next** (as it comes) | Spectrum Next | The code on A0–A3 at reset, below |
 | **1 MHz bus** | BBC Master, through the UMI4M (`docs/MASTER_8271_DEV_PLATFORM.md`) | Fixed: the 8271 and the 1770, both in one page |
-| **1541** | A Commodore serial bus: a Pico 2 on the bench, later a real C64 through a 5 V board | Fixed: a 1541. Not in the main image yet: the board stays idle, and the separate `-c1541…` images are used |
+| **1541** | A Commodore serial bus: a Pico 2 on the bench, later a real C64 through a 5 V board | Fixed: a 1541, which reads discs (our own DOS; checked on the PC only, 28 Dec 2026). It lets go of the bus if /RESET is high, as that is a running Next. The separate `-c1541…` images stay for bench work |
+
+One option is kept with the setting: **two steps for each track**, for 40-track discs in an 80-track drive (owner, 28 Dec 2026). It is off as it comes, and works alike for every controller that the host gets.
 
 - **How the pins differ:**
 

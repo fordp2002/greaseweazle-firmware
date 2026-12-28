@@ -102,10 +102,13 @@ ACK_DRIVE_BUSY = 28    # another bus (USB, RS232 or the host computer) has the b
 
 # GETINFO_HOSTBUS: who has the drive (HBO_*), flags (HBF_*), and how a disc
 # controller's last request is going (HBS_*).
-HBO_USB, HBO_RS232, HBO_8271, HBO_1770, HBO_NOBODY = range(5)
+HBO_USB, HBO_RS232, HBO_8271, HBO_1770, HBO_1541, HBO_NOBODY = range(6)
 HBF_IN_USE = 1 << 0
 HBF_8271_WANTS = 1 << 1       # the drive, or is using it
 HBF_1770_WANTS = 1 << 2
+HBF_1541 = 1 << 3             # the board is a 1541: chip_8271 is about that
+HBF_1541_WANTS = 1 << 4
+HBF_TOO_FAST = 1 << 5         # FAULT: the drive turns at 360 rpm
 HBS_NONE, HBS_WAITING, HBS_UNDER_WAY, HBS_DONE, HBS_CALLED_OFF = range(5)
 
 # PARAMS_HOST: the setting (HOST_*), how it stands, and the Next's code.
@@ -113,6 +116,7 @@ HOST_NEXT, HOST_BUS1MHZ, HOST_1541 = range(3)
 (HOST_IN_RESET, HOST_RUNNING, HOST_NO_CODE, HOST_TOLD_IDLE, HOST_NOT_BUILT,
  HOST_WRONG) = range(6)
 HOST_CODE_NONE = 255
+HOST_DOUBLE_STEP = 1 << 0     # an option: discs of 40 tracks in drives of 80
 
 # Hardware model and submodel, as `gw info` names them; 0x23 is the RP2350
 # port (a placeholder number until one is agreed upstream).
@@ -302,7 +306,7 @@ class HostChip:
     """The 8271's or the 1770's last request (struct gw_hostbus_chip)."""
     state: int           # HBS_*
     op: int
-    drive: int           # the BBC's number for it; 255: none
+    drive: int           # the computer's number for it, + 16 x its place; 255: none
     side: int
     cylinder: int
     sector: int
@@ -316,6 +320,8 @@ class HostSetting:
     in_use: int          # HOST_*: since the last one
     state: int
     code: int            # the Next's; HOST_CODE_NONE: none
+    options: int = 0     # HOST_DOUBLE_STEP: for the next power-up
+    options_in_use: int = 0
 
 
 @dataclass
@@ -642,7 +648,7 @@ class Greaseweazle:
         try:
             info = HostbusInfo.unpack(self.command(CMD_GET_INFO, [GETINFO_HOSTBUS], reply=32,
                                                    timeout=_STATUS_TIMEOUT))
-            info.plugged = HostSetting(*self.command(CMD_GET_PARAMS, [PARAMS_HOST, 4], reply=4,
+            info.plugged = HostSetting(*self.command(CMD_GET_PARAMS, [PARAMS_HOST, 6], reply=6,
                                                      timeout=_STATUS_TIMEOUT))
         except GwError as exc:
             if exc.code != ACK_BAD_COMMAND:
@@ -654,10 +660,11 @@ class Greaseweazle:
                     trace(entry)
         return info
 
-    def set_host_setting(self, setting):
-        """Say what the board's edge connector is plugged into (HOST_*). The
-        board keeps it in flash and restarts, so this link is over: close it."""
-        self.command(CMD_SET_PARAMS, [PARAMS_HOST, setting, 1])
+    def set_host_setting(self, setting, options=0):
+        """Say what the board's edge connector is plugged into (HOST_*), with the
+        options (HOST_DOUBLE_STEP). The board keeps both in flash and restarts,
+        so this link is over: close it."""
+        self.command(CMD_SET_PARAMS, [PARAMS_HOST, setting, 1, options])
 
     def set_bus_type(self, bus):
         self.command(CMD_SET_BUS_TYPE, [bus])
@@ -853,6 +860,8 @@ def describe_request(cmd, args):
             fields = [("index", "0x42 (what the board is plugged into)")]
             if cmd == CMD_SET_PARAMS:
                 fields += [("setting", str(args[1])), ("restart", str(args[2]))]
+                if len(args) > 3:
+                    fields.append(("options", f"0x{args[3]:02x}"))
             return fields
         if cmd in (CMD_READ_TRACK, CMD_READ_SECTOR):
             enc, flags, rate, c, h, first, nr, n, revs = _LOGICAL_REQ.unpack(args)

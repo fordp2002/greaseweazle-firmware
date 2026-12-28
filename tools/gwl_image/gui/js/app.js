@@ -476,6 +476,7 @@ function wire()
 	$("btn-check").addEventListener("click", () => findDrives());
 	$("btn-plug").addEventListener("click", () => guarded(setPlugged, "gw-banner"));
 	$("sel-plug").addEventListener("change", updateButtons);
+	$("chk-plug-double").addEventListener("change", updateButtons);
 	$("btn-read").addEventListener("click", () => guarded(() => startRead(null), "read-banner"));
 	$("btn-reread").addEventListener("click", () => guarded(() => startRead(GWL.selected), "read-banner"));
 	$("btn-stop").addEventListener("click", () => guarded(() => call("stop")));
@@ -793,18 +794,25 @@ function showPlugged(plugged)
 		return;
 	}
 	$("plug-text").textContent = plugged.text;
-	if (GWL.pluggedShown !== plugged.setting) // or a choice not set yet would be lost
+	const now = plugged.setting + (plugged.double_step ? " double" : "");
+	if (GWL.pluggedShown !== now) // or a choice not set yet would be lost
 	{
-		GWL.pluggedShown = plugged.setting;
+		GWL.pluggedShown = now;
 		$("sel-plug").value = plugged.setting;
+		$("chk-plug-double").checked = plugged.double_step;
 	}
 	updateButtons();
+}
+
+function pluggedChosen()
+{
+	return $("sel-plug").value + ($("chk-plug-double").checked ? " double" : "");
 }
 
 async function setPlugged()
 {
 	const id = GWL.device;
-	const r = await call("set_plugged", $("sel-plug").value);
+	const r = await call("set_plugged", $("sel-plug").value, $("chk-plug-double").checked);
 	if (r.same)
 	{
 		status("The board is set to that already: " + r.name);
@@ -1336,7 +1344,7 @@ function updateButtons()
 	$("btn-refresh").disabled = reading;
 	$("btn-rs232").disabled = reading || !$("sel-rs232-port").value;
 	$("btn-check").disabled = !GWL.info || reading || GWL.checking;
-	$("btn-plug").disabled = !GWL.info || reading || GWL.checking || $("sel-plug").value === GWL.pluggedShown;
+	$("btn-plug").disabled = !GWL.info || reading || GWL.checking || pluggedChosen() === GWL.pluggedShown;
 	$("btn-read").disabled = !logical || reading || GWL.checking;
 	$("btn-stop").disabled = GWL.state !== "reading";
 	const have = GWL.jobKind === "read" && GWL.tracks.size > 0 && !reading;

@@ -95,12 +95,15 @@ class SimHost:
         self.resets = 0
         self.overruns = 0
         self.setting = self.in_use_as = gl.HOST_BUS1MHZ   # PARAMS_HOST
+        self.options = self.options_in_use = 0
 
     def plugged(self):
-        """How the setting stands: a Next that gives no code, or a BBC"""
-        state = {gl.HOST_NEXT: gl.HOST_NO_CODE, gl.HOST_BUS1MHZ: gl.HOST_RUNNING}.get(
-            self.in_use_as, gl.HOST_NOT_BUILT)
-        return bytes([self.setting, self.in_use_as, state, gl.HOST_CODE_NONE])
+        """How the setting stands: a Next that gives no code, a BBC, or a
+        Commodore that asks for nothing"""
+        state = {gl.HOST_NEXT: gl.HOST_NO_CODE, gl.HOST_BUS1MHZ: gl.HOST_RUNNING,
+                 gl.HOST_1541: gl.HOST_RUNNING}[self.in_use_as]
+        return bytes([self.setting, self.in_use_as, state, gl.HOST_CODE_NONE,
+                      self.options, self.options_in_use])
 
     def _take(self, owner, now):
         if self.owner != owner:
@@ -149,7 +152,7 @@ class SimHost:
             state = gl.HBS_WAITING
         else:
             state = gl.HBS_DONE if self.has_run else gl.HBS_NONE
-        chip = (state, 1, 0, 0, 12, 3, 0) if state != gl.HBS_NONE else (0,) * 7
+        chip = (state, 1, 0x20, 0, 12, 3, 0) if state != gl.HBS_NONE else (0,) * 7
         return gl._HOSTBUS.pack(1, self.owner, self.asker, flags, int(idle * 1000),
                                 int(free * 1000), self.handovers, self.resets, self.overruns,
                                 *chip, *(0,) * 7)
@@ -328,9 +331,12 @@ class FakeSerial:
                 args[0] == gl.PARAMS_HOST):
             if cmd == gl.CMD_GET_PARAMS:
                 return gl.ACK_OKAY, self.host.plugged()[:args[1]]
-            if len(args) != 3 or args[1] > gl.HOST_1541 or args[2] > 1:
+            if len(args) not in (3, 4) or args[1] > gl.HOST_1541 or args[2] > 1 or (
+                    args[3:] > bytes([gl.HOST_DOUBLE_STEP])):
                 return gl.ACK_BAD_COMMAND, b""
             self.host.setting = args[1]
+            if len(args) > 3:
+                self.host.options = args[3]
             return gl.ACK_OKAY, b""
         if cmd == gl.CMD_GET_INFO:
             return self.get_info(args[0])

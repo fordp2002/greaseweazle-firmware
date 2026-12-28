@@ -28,7 +28,7 @@ import sim_gw  # noqa: E402
 from disc_formats import FORMATS  # noqa: E402
 
 NONE = (0,) * 7
-READING = (gl.HBS_UNDER_WAY, 1, 0, 1, 12, 3, 0)
+READING = (gl.HBS_UNDER_WAY, 1, 0x20, 1, 12, 3, 0)
 RIG = app.SIMULATED + "-rig"
 SELECT_H = Path(HERE).parents[3] / "gw-next/hardware/next-fdc/host_select/host_select.h"
 HEADER = Path(HERE).parents[3] / "gw-next/inc/cdc_acm_protocol.h"
@@ -97,6 +97,8 @@ PARAMS = {"format": "acorn.dfs.ss80", "drive": "1", "commands": ["track"], "retr
     ({"owner": gl.HBO_RS232, "asker": gl.HBO_RS232, "free": 9001},
      "mine", "Drive: this computer", "in 10 s"),
     ({"owner": gl.HBO_8271, "overruns": 3}, "fault", "Drive free", "FAULT"),
+    ({"owner": gl.HBO_1770, "flags": gl.HBF_IN_USE | gl.HBF_TOO_FAST},
+     "fault", "Drive: the BBC (1770)", "turns too fast (360 rpm)"),
 ])
 def test_words(kw, level, short, words):
     shown = host_status.describe(status(**kw))
@@ -113,12 +115,25 @@ def test_chips():
     done = (gl.HBS_DONE, 2, 0, 0, 5, 9, 0x18)
     shown = host_status.describe(status(c8271=READING, c1770=done))
     assert [c["text"] for c in shown["chips"]] == [
-        "read (drive 0, side 1, track 12, sector 3): under way",
+        "read (drive 0 at select 1, side 1, track 12, sector 3): under way",
         "write (drive 0, side 0, track 5, sector 9): done, result &18"]
     no_drive = (gl.HBS_WAITING, 0, 255, 0, 0, 0, 0)
     assert host_status.describe_chip(gl.HostChip(*no_drive)) == "seek (no drive): waiting"
     unknown = (9, 77, 0, 0, 0, 0, 0)
     assert "number 77" in host_status.describe_chip(gl.HostChip(*unknown))
+
+
+def test_a_1541():
+    bad = (gl.HBS_DONE, 1, 0x40, 0, 17, 4, 74)
+    s = status(gl.HBO_1541, gl.HBF_IN_USE | gl.HBF_1541 | gl.HBF_1541_WANTS, c8271=bad)
+    s.plugged = gl.HostSetting(2, 2, gl.HOST_RUNNING, 255)
+    shown = host_status.describe(s)
+    assert shown["title"] == "The Commodore (1541) is using the drive" and "BBC" not in str(shown)
+    assert "Waiting" not in shown["text"]
+    assert shown["chips"] == [{"name": "1541", "text": "read (drive 0 at PC drive A, side 0, track 17, sector 4): "
+                                                       "done, result 74"}]
+    waits = status(gl.HBO_USB, gl.HBF_IN_USE | gl.HBF_1541 | gl.HBF_1541_WANTS)
+    assert "Waiting for it: the Commodore (1541)." in host_status.describe(waits)["text"]
 
 
 def test_the_same_but_for_time():
@@ -131,10 +146,10 @@ def test_the_same_but_for_time():
 @pytest.mark.skipif(not HEADER.exists(), reason="no gw-next worktree beside this one")
 def test_numbers_are_the_firmwares():
     text = HEADER.read_text()
-    for name in ("HBO_USB", "HBO_RS232", "HBO_8271", "HBO_1770", "HBO_NOBODY", "HBS_NONE",
-                 "HBS_WAITING", "HBS_UNDER_WAY", "HBS_DONE", "HBS_CALLED_OFF", "GETINFO_HOSTBUS"):
+    for name in ("HBO_USB", "HBO_RS232", "HBO_8271", "HBO_1770", "HBO_1541", "HBO_NOBODY",
+                 "HBS_NONE", "HBS_WAITING", "HBS_UNDER_WAY", "HBS_DONE", "HBS_CALLED_OFF", "GETINFO_HOSTBUS"):
         assert int(re.search(rf"#define {name}\s+(\d+)", text)[1]) == getattr(gl, name), name
-    for name in ("HBF_IN_USE", "HBF_8271_WANTS", "HBF_1770_WANTS"):
+    for name in ("HBF_IN_USE", "HBF_8271_WANTS", "HBF_1770_WANTS", "HBF_1541", "HBF_1541_WANTS"):
         assert 1 << int(re.search(rf"#define {name}\s+\(1u<<(\d+)\)", text)[1]) == getattr(gl, name)
     ops = {int(n): op for op, n in re.findall(r"#define HBOP_(\w+)\s+(\d+)", text)}
     assert [ops[i] for i in range(len(ops))] == [
@@ -145,8 +160,9 @@ def test_numbers_are_the_firmwares():
 def test_the_settings_numbers_are_the_firmwares():
     text = SELECT_H.read_text()
     for name in ("HOST_NEXT", "HOST_BUS1MHZ", "HOST_1541", "HOST_IN_RESET", "HOST_RUNNING",
-                 "HOST_NO_CODE", "HOST_TOLD_IDLE", "HOST_NOT_BUILT", "HOST_WRONG", "HOST_CODE_NONE"):
-        assert int(re.search(rf"#define {name}\s+(\d+)", text)[1]) == getattr(gl, name), name
+                 "HOST_NO_CODE", "HOST_TOLD_IDLE", "HOST_NOT_BUILT", "HOST_WRONG", "HOST_CODE_NONE",
+                 "HOST_DOUBLE_STEP"):
+        assert int(re.search(rf"#define {name}\s+(\w+)", text)[1], 0) == getattr(gl, name), name
     assert int(re.search(r"#define PARAMS_HOST (0x\w+)", HEADER.read_text())[1], 16) == gl.PARAMS_HOST
 
 
@@ -157,8 +173,15 @@ def test_the_settings_numbers_are_the_firmwares():
     ((0, 0, gl.HOST_TOLD_IDLE, 15), "Spectrum Next", "wants no"),
     ((1, 1, gl.HOST_IN_RESET, 255), "BBC Master, 1 MHz bus", "off, or being reset"),
     ((1, 1, gl.HOST_WRONG, 255), "BBC Master, 1 MHz bus", "FAULT"),
+    ((0, 0, gl.HOST_RUNNING, 5), "Spectrum Next", "asked for a 1541, and has it. It reads"),
+    ((2, 2, gl.HOST_RUNNING, 255), "Commodore serial bus, as a 1541", "device 8. It reads discs"),
+    ((2, 2, gl.HOST_WRONG, 255), "Commodore serial bus, as a 1541", "FAULT: this looks like a Sp"),
     ((2, 2, gl.HOST_NOT_BUILT, 255), "Commodore serial bus, as a 1541", "no 1541 yet"),
     ((1, 0, gl.HOST_NO_CODE, 255), "Spectrum Next", "From the next restart: BBC Master"),
+    ((2, 2, gl.HOST_RUNNING, 255, 1, 1), "Commodore serial bus, as a 1541", "Steps twice for each track"),
+    ((1, 1, gl.HOST_RUNNING, 255, 1, 0), "BBC Master, 1 MHz bus",
+     "bus. From the next restart: BBC Master, 1 MHz bus, two steps for each track."),
+    ((1, 1, gl.HOST_RUNNING, 255, 0, 1), "BBC Master, 1 MHz bus", "MHz bus, one step for each track."),
     ((77, 77, 77, 255), "host 77", "State 77")])
 def test_what_it_is_plugged_into(raw, name, text):
     shown = host_status.describe_plugged(gl.HostSetting(*raw))
@@ -318,6 +341,23 @@ def test_setting_what_it_is_plugged_into(rig):
     assert s.host_status()["host"]["level"] == "free"
 
 
+def test_setting_double_step(rig):
+    s, host, clock = rig
+    assert s.set_plugged("1mhz", False)["same"]
+    clock.now += 7
+    assert "is using the drive" in s.set_plugged("1mhz", True)["error"] and host.options == 0
+    clock.now += 20
+    r = s.set_plugged("1mhz", True)
+    assert r == {"name": "BBC Master, 1 MHz bus, two steps for each track"}
+    assert (host.setting, host.options) == (gl.HOST_BUS1MHZ, gl.HOST_DOUBLE_STEP)
+    shown = s.connect(RIG)["host"]["plugged"]
+    assert shown["double_step"] and "Steps twice" in shown["text"]
+    s.set_plugged("next")  # the BBC may have the drive again
+    clock.now += 20
+    s.connect(RIG)
+    assert s.host_status()["host"]["plugged"]["double_step"]  # it stays
+
+
 def test_older_firmware_has_no_setting(rig, monkeypatch):
     s, host, clock = rig
     handle = s._gw.ser.handle
@@ -337,7 +377,7 @@ def test_info_says_who_has_the_drive(capsys):
     assert gwl_image.main(["info"], opener=lambda args: gl.Greaseweazle(ser)) == 0
     out = capsys.readouterr().out
     assert "The drive:  The BBC (8271) is using the drive." in out
-    assert "BBC's 8271: read (drive 0, side 0, track 12, sector 3): under way" in out
+    assert "BBC's 8271: read (drive 0 at select 1, side 0, track 12, sector 3): under way" in out
 
 
 def test_info_without_a_bbc(capsys):
@@ -362,6 +402,12 @@ def test_the_host_command(capsys):
     code, out = run("next")
     assert code == 0 and "Set to: Spectrum Next" in out and host.setting == gl.HOST_NEXT
     assert "From the next restart: Spectrum Next" in run()[1]
+    code, out = run("--double-step")
+    assert code == 0 and "Set to: Spectrum Next, two steps for each track" in out
+    assert (host.setting, host.options) == (gl.HOST_NEXT, gl.HOST_DOUBLE_STEP)
+    assert "two steps" in run()[1]
+    code, out = run("1541", "--single-step")
+    assert code == 0 and (host.setting, host.options) == (gl.HOST_1541, 0)
     host.wants_at = 0
     host.setting = gl.HOST_BUS1MHZ
     host.last_used -= 100

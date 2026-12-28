@@ -32,6 +32,9 @@ struct iec_hw
 	int wired;              /* the inputs see our own pulls too (a real bus) */
 	uint32_t latency;       /* the CPU acts up to this many cycles late */
 	int fixed;              /* always that late, not at random */
+	uint32_t pause;         /* and now and then goes away for up to so long, if iec_can_wait() */
+	uint64_t away;          /* until then */
+	uint32_t pauses;
 	int races;              /* the state machines step between register reads */
 	uint32_t random;
 	uint64_t cpu_at;        /* when the CPU next looks; UINT64_MAX: nothing to do */

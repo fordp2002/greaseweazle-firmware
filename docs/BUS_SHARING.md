@@ -14,7 +14,7 @@ This draft lists which commands one bus gets answered while another bus has the 
 
 1. **The bus that has the board keeps it.** Another bus can take it over only after the first has been idle for **10 s**.
 2. **The 10 s start when nothing is in progress** that the other buses would have to be refused for: a command still running, a drive still selected, a motor still on. A command already running always finishes.
-3. **A bus without the board is still answered.** Commands that leave alone what the owning bus is using get their normal reply. Only the commands that would be refused get `ACK_DRIVE_BUSY` (28), over USB and RS232. On the host computer's bus, the drive looks empty, as in the Master rig.
+3. **A bus without the board is still answered.** Commands that leave alone what the owning bus is using get their normal reply. Only the commands that would be refused get `ACK_DRIVE_BUSY` (28), over USB and RS232. On the host computer's bus, the drive looks empty, as in the Master rig. A Commodore gets `74, DRIVE NOT READY` after 2 s.
 4. **A BREAK always resets the RS232 link:** back to 9600, with any half-finished command dropped. It hands the board to RS232 only under rule 1.
 5. **While RS232 and the host computer's bus are never used, USB is exactly stock.** Nothing below changes that case.
 6. **Polling doesn't hold the board** (owner, 24 Dec 2026). Only refused-class commands (§2) count as activity and restart the 10 s. A host that keeps asking GET_INFO doesn't keep the board.

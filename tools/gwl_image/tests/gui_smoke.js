@@ -98,7 +98,7 @@ async function main()
 		}
 		await page.waitForFunction(() => document.querySelector("#host-pill").classList.contains("other"), null, { timeout: 30000 });
 		check("then the BBC has it", (await page.textContent("#host-title")) === "The BBC (8271) is using the drive", await page.textContent("#host-title"));
-		check("and what it does with it", (await page.textContent("#host-chips")).includes("read (drive 0, side 0, track 12, sector 3): under way"), await page.textContent("#host-chips"));
+		check("and what it does with it", (await page.textContent("#host-chips")).includes("read (drive 0 at select 1, side 0, track 12, sector 3): under way"), await page.textContent("#host-chips"));
 		await page.click("#btn-read");
 		await page.waitForFunction(() => /good|warn|bad/.test(document.querySelector("#read-banner").className));
 		check("a read says who has the drive", (await page.textContent("#read-banner")).includes("The BBC (8271) is using the drive"), await page.textContent("#read-banner"));
@@ -120,6 +120,15 @@ async function main()
 		await page.click("#btn-connect");
 		await page.waitForFunction(() => /^The Next/.test(document.querySelector("#plug-text").textContent));
 		check("set, and no BBC", (await page.textContent("#plug-text")).includes("does nothing on its bus") && (await page.textContent("#host-chips")) === "");
+		await page.waitForFunction(() => /good|warn|bad/.test(document.querySelector("#drive-banner").className));
+		check("one step for each track, as it comes", !(await page.isChecked("#chk-plug-double")) && await page.isDisabled("#btn-plug"));
+		await page.check("#chk-plug-double");
+		await page.waitForFunction(() => !document.querySelector("#btn-plug").disabled, null, { timeout: 30000 });
+		await page.click("#btn-plug");
+		await page.waitForFunction(() => /two steps for each track/.test(document.querySelector("#gw-banner").textContent), null, { timeout: 30000 });
+		await page.click("#btn-connect");
+		await page.waitForFunction(() => /Steps twice/.test(document.querySelector("#plug-text").textContent));
+		check("and two when asked", await page.isChecked("#chk-plug-double"));
 		await page.waitForFunction(() => /good|warn|bad/.test(document.querySelector("#drive-banner").className));
 		if (process.env.GWL_SHOT)
 		{

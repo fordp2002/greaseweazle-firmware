@@ -115,6 +115,36 @@ void iec_init(iec_t *dev, const iec_ops_t *ops, void *ctx, unsigned device, uint
 	go_idle(dev);
 }
 
+int iec_idle(const iec_t *dev)
+{
+	return dev->state == S_IDLE;
+}
+
+int iec_can_wait(const iec_t *dev)
+{
+	if (dev->phy == 0)
+	{
+		return 0;
+	}
+	switch (dev->state)
+	{
+		case S_RX_START:
+		case S_RX_EOI:
+		case S_RX_LOW:
+		case S_RX_HIGH:
+		case S_RX_ACK:
+		case S_RX_TAKE:
+		{
+			return 0;
+		}
+
+		default:
+		{
+			return 1;
+		}
+	}
+}
+
 unsigned iec_out(const iec_t *dev, int atn)
 {
 	unsigned out = IEC_ATN;

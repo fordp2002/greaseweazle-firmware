@@ -40,7 +40,7 @@ When writing, steps 1 and 2 are the same, except that the drive check also looks
 - A read, write or drive search that is refused says who has the drive.
 - The window asks twice a second (GET_INFO, index 66), and about once a second between tracks during a read or write. Asking doesn't count as using the drive. The protocol log shows it only when the answer has changed.
 - Other firmware shows none of this. `gwl_image.py info` gives the same on the command line.
-- **What the board is plugged into** is a setting in the board: a Spectrum Next (as it comes), a BBC Master's 1 MHz bus, or a Commodore serial bus. Step 1 shows it. To change it, choose another and press **Set**: the board keeps the setting and restarts, and then you press **Connect** again. The board's MODE button changes it too, in short presses: the front LED shows it with 1, 2 or 3 blinks. It can't be changed while the drive is in use. The board does nothing on its edge connector until the setting fits what is there.
+- **What the board is plugged into** is a setting in the board: a Spectrum Next (as it comes), a BBC Master's 1 MHz bus, or a Commodore serial bus. Step 1 shows it. To change it, choose another and press **Set**: the board keeps the setting and restarts, and then you press **Connect** again. The board's MODE button changes it too, in short presses: the front LED shows it with 1, 2 or 3 blinks. It can't be changed while the drive is in use. Tick **It has 40-track discs in an 80-track drive** (`--double-step`) if that is so (step 2 has a box of its own, for what this program reads and writes): the board then takes two steps for each track that the other computer asks for, as an old drive did with its 40/80 switch at 40. It is off as it comes, holds for all of that computer's drives, and changes nothing for USB or RS232. The board does nothing on its edge connector until the setting fits what is there. As a 1541 it reads discs, and doesn't write them yet.
 - **Tried only against the simulation,** as the rig isn't built yet: *demo disc, in a drive shared with a BBC*, with `--simulate`. ⚠ While the window asks, the firmware's 10 s watchdog doesn't turn off a drive that another program left on (`docs/BUS_SHARING.md` §6).
 
 **Show details for developers** (top right) adds the parts for writing a client:
@@ -93,6 +93,7 @@ $PY gwl_image.py formats                         # the formats it knows
 $PY gwl_image.py info --serial GW00002350        # what the firmware offers
 $PY gwl_image.py host --serial GW00002350        # what the board is plugged into
 $PY gwl_image.py host 1mhz --serial GW00002350   # set it: next, 1mhz or 1541
+$PY gwl_image.py host --double-step --serial GW00002350   # 40-track discs in an 80-track drive; --single-step: off
 $PY gwl_image.py read acorn.dfs.ss80 game.ssd --drive 1
 $PY gwl_image.py read ibm.1440 dos.img --drive 1 --command sectors
 $PY gwl_image.py read acorn.dfs.ds both.dsd --drive 1 --command track,sectors

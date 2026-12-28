@@ -283,7 +283,7 @@ The 1770's ROM needs its low bytes moved as well as &FE to &FC, so each access i
   - the status bits &80, &20, &10, &08 and &04, with bits 1 and 0 always 0, which DFS checks to find the chip;
   - the reset at &FC82.
 - **Then the rest:** deleted data, READ ID, FORMAT, the parameter-count rule, bad tracks, the result codes and the special-register mirror. SCAN needs DMA, which the BBC doesn't wire, so it comes last.
-- **Drive control:** special register &23 (select 0 and 1, side, load head, which is the motor on the BBC, direction, step, write enable) drives the real lines through the FDC engine. 8271 drive 0 maps to the Gotek's select (Shugart 1 on the bench), as a setting.
+- **Drive control:** special register &23 (select 0 and 1, side, load head, which is the motor on the BBC, direction, step, write enable) drives the real lines through the FDC engine. The board finds the drives itself, however they are connected (28 December 2026; `hardware/next-fdc/bus1mhz/README.md` in `gw-next`): the first is drive 0.
 - **References, clean-room** (`docs/LICENSING.md`). With no working 8271 to hand, and the aim functional, these fill in what DFS 1.20's own code doesn't show:
   - Intel's 8271 data sheet;
   - Chris Evans' write-up of the chip's internals (scarybeastsecurity blog, November 2020);
