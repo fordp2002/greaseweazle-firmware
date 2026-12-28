@@ -926,8 +926,10 @@ static void test_status(void)
         CHECK((hi.owner == HBO_USB) && (hi.flags == HBF_IN_USE));
         CHECK((hi.idle_ms == 0) && (hi.free_in_ms / 100 == 5980));
     }
+    CHECK(hostlink_in_use());
     usb_send(c_deselect, sizeof(c_deselect));
     run(3);
+    CHECK(!hostlink_in_use());
     /* Asking doesn't count, whoever asks. */
     for (i = 1; i <= 9; i++) {
         wait_ms(1000);
@@ -956,6 +958,7 @@ static void test_status(void)
     run(2);
     hi = ask_status(FALSE);
     CHECK((hi.owner == HBO_1770) && (hi.handovers == 2));
+    CHECK(hostlink_in_use());
     chip_wants[HB_1770] = FALSE;
     host_reset = TRUE;
     run(2);

@@ -57,6 +57,9 @@ void hostlink_usb_configure(void);
 #ifdef GW_HOSTBUS
 /* floppy.c: GETINFO_HOSTBUS, who has the drive. */
 void hostlink_get_info(struct gw_hostbus_info *info);
+
+/* Is any bus using the drive, or a command running? */
+bool_t hostlink_in_use(void);
 #endif
 
 /* From floppy.c. */

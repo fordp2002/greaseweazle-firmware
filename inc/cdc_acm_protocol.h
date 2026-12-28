@@ -370,6 +370,22 @@ struct packed gw_params_logical {
 #define SERIAL_BAUD_MIN   1200
 #define SERIAL_BAUD_RESET 9600
 
+/* CMD_{GET,SET}_PARAMS, index 0x42 (the Greaseweazle Next's image with a host
+ * bus, -bbcfdc; the others answer ACK_BAD_COMMAND): what the board's edge
+ * connector is plugged into. It is kept in flash, and read at power-up only.
+ * GET_PARAMS returns struct gw_params_host. SET_PARAMS sends 2 bytes: the
+ * setting, and 1 to restart the board when the answer has gone (USB goes
+ * away and comes back) or 0 not to. ACK_OUT_OF_FLASH: it couldn't be written.
+ * SET_PARAMS needs the board, so it can be answered ACK_DRIVE_BUSY.
+ * The numbers are those of hardware/next-fdc/host_select/host_select.h. */
+#define PARAMS_HOST 0x42
+struct packed gw_params_host {
+    uint8_t setting;       /* HOST_*: for the next power-up */
+    uint8_t in_use;        /* HOST_*: since the last one */
+    uint8_t state;         /* HOST_IN_RESET and so on */
+    uint8_t code;          /* the Next's, from its last reset. 255: none */
+};
+
 /* CMD_{GET,SET}_PARAMS, index 0 */
 #define PARAMS_DELAYS 0
 struct packed gw_delay {

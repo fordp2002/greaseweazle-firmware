@@ -23,7 +23,7 @@ typedef struct bus1mhz bus1mhz_t;
 
 struct bus1mhz
 {
-	PIO pio;                /* GPIO base 0, with 26 instructions free */
+	PIO pio;                /* GPIO base 0, with 31 instructions free */
 	uint sm_read;
 	uint sm_watch;
 	uint read_at;

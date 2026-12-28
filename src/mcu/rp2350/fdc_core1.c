@@ -55,6 +55,7 @@
 #endif
 #ifdef GW_HOSTBUS
 #include "bbcfdc_core1.h"
+#include "host_setting.h"
 #endif
 
 #define FDC_PIO	pio1
@@ -125,7 +126,7 @@ static void __not_in_flash_func(core1_main)(void)
 	echo_test_init();
 #endif
 #ifdef GW_HOSTBUS
-	bbcfdc_core1_start();
+	bbcfdc_core1_start(host_setting_in_use());
 #endif
 
 	for (;;)

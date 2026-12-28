@@ -172,6 +172,10 @@ static struct index {
 #define INDEX_TIMER_PERIOD time_ms(5000)
 static void index_timer(void *unused);
 
+#ifdef GW_HOSTBUS
+#include "host_setting.h"
+#include "host_select.h"
+#endif
 #include "floppy_disc.c"
 #include "floppy_settle.c"
 
@@ -1782,6 +1786,17 @@ static void process_command(void)
             break;
         }
 #endif
+#ifdef GW_HOSTBUS
+        if (idx == PARAMS_HOST) {
+            if ((len != 5) || (u_buf[3] >= HOST_KINDS) || (u_buf[4] > 1))
+                goto bad_command;
+            if (!host_setting_store(u_buf[3]))
+                u_buf[1] = ACK_OUT_OF_FLASH;
+            else if (u_buf[4])
+                host_setting_restart();
+            break;
+        }
+#endif
         if ((len >= 4) && (len <= (3 + sizeof(logical_params)))
             && (idx == PARAMS_LOGICAL)) {
             struct gw_params_logical lp = logical_params;
@@ -1812,6 +1827,16 @@ static void process_command(void)
         if ((len == 4) && (idx == PARAMS_SERIAL) && (nr <= 4)) {
             uint32_t baud = hostlink_get_baud();
             memcpy(&u_buf[2], &baud, nr);
+            resp_sz += nr;
+            break;
+        }
+#endif
+#ifdef GW_HOSTBUS
+        if ((len == 4) && (idx == PARAMS_HOST)
+            && (nr <= sizeof(struct gw_params_host))) {
+            struct gw_params_host ph;
+            host_setting_get(&ph);
+            memcpy(&u_buf[2], &ph, nr);
             resp_sz += nr;
             break;
         }

@@ -42,6 +42,7 @@
 
 /* Activity LED: the front-panel LED D1 (through R9), active high. */
 #define RP2_PIN_LED     36
+#define RP2_PIN_MODE    35 /* MODE button, to GND */
 
 /* The One ROM module's red status LED, active low: the heartbeat. */
 #define RP2_PIN_HEARTBEAT 45

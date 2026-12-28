@@ -32,7 +32,7 @@ $(B)/%.pio.h: %.pio
 $(B)/test_bus: tests/test_bus.c bustest_script.c bustest_script.h $(B)/bus_master.pio.h $(BUS)
 	$(CC) -std=c11 $(CFLAGS) -I $(SIM) -o $@ $(filter %.c,$^)
 
-# Its eleven parts, side by side: xargs fails if one of them does. Each part's
+# Its twelve parts, side by side: xargs fails if one of them does. Each part's
 # output is short enough to come out in one piece.
 $(B)/test_bbcfdc: tests/test_bbcfdc.c bbcfdc.c bbcfdc.h $(CHIP)/i8271.c $(CHIP)/i8271.h $(wildcard $(FDC)/*.c $(FDC)/*.h)
 	@mkdir -p $(@D)
@@ -40,8 +40,8 @@ $(B)/test_bbcfdc: tests/test_bbcfdc.c bbcfdc.c bbcfdc.h $(CHIP)/i8271.c $(CHIP)/
 
 test: $(B)/test_bus $(B)/test_bbcfdc
 	$(B)/test_bbcfdc
-	seq 0 10 | xargs -P 8 -n 1 $(B)/test_bus
-	@echo "all eleven parts passed"
+	seq 0 11 | xargs -P 8 -n 1 $(B)/test_bus
+	@echo "all twelve parts passed"
 
 $(B)/bbc_bus: $(CHIP)/tests/bbc_b.c tests/bus_world.c $(CHIP)/tests/model_disc.c $(CHIP)/i8271.c $(BUS) $(CHIP)/tests/bbc_master.h $(CHIP)/tests/mos65c12.h $(wildcard $(CPU)/mos6502*.h)
 	$(CC) -std=c11 $(CFLAGS) -DBBC_WORLD='"bus_world.c"' -DBBC_WORLD_BUS -I tests -I $(SIM) -I $(CPU) -I $(CHIP) -I $(CHIP)/tests -o $@ $(filter-out tests/bus_world.c,$(filter %.c,$^))

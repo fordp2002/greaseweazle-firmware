@@ -259,6 +259,7 @@ set_property(CACHE GW_BBCFDC_WIRING PROPERTY STRINGS MASTER BBC_B)
 set(I8271 ${GW}/hardware/next-fdc/i8271)
 set(WD1770 ${GW}/hardware/next-fdc/wd1770)
 set(BUS1MHZ ${GW}/hardware/next-fdc/bus1mhz)
+set(HOST_SELECT ${GW}/hardware/next-fdc/host_select)
 set(FDC_VARIANTS fdc fdc-c1541 fdc-txtest fdc-echo)
 if(GW_BOARD STREQUAL "gw_next")
     list(APPEND FDC_VARIANTS bbcfdc)
@@ -284,10 +285,12 @@ foreach(variant ${FDC_VARIANTS})
         set(extra_defs ${RS232_DEFS} GW_HOSTBUS=1 FDC_CHIP_JOBS=1)
         set(extra_srcs ${RS232_EXE_SRCS}
             ${GW}/src/mcu/rp2350/bbcfdc_core1.c
+            ${GW}/src/mcu/rp2350/host_store.c
+            ${HOST_SELECT}/host_select.c ${HOST_SELECT}/host_button.c
             ${BUS1MHZ}/bbcfdc.c ${BUS1MHZ}/bus1mhz.c
             ${I8271}/i8271.c ${WD1770}/wd1770.c ${WD1770}/acorn1770.c)
         set(extra_name " + BBC Master 8271 and 1770")
-        set(extra_incs ${GW}/src/mcu/rp2350 ${BUS1MHZ} ${I8271} ${WD1770})
+        set(extra_incs ${GW}/src/mcu/rp2350 ${BUS1MHZ} ${HOST_SELECT} ${I8271} ${WD1770})
     else()
         # The ordinary FDC image: RS232 too.
         set(extra_defs ${RS232_DEFS})
@@ -298,7 +301,7 @@ foreach(variant ${FDC_VARIANTS})
     if(variant STREQUAL "fdc")
         set(extra_main_srcs ${RS232_MAIN_SRCS})
     elseif(variant STREQUAL "bbcfdc")
-        set(extra_main_srcs ${RS232_MAIN_SRCS} ${GW}/src/hostbus.c)
+        set(extra_main_srcs ${RS232_MAIN_SRCS} ${GW}/src/hostbus.c ${GW}/src/host_setting.c)
     else()
         set(extra_main_srcs "")
     endif()
@@ -311,7 +314,8 @@ foreach(variant ${FDC_VARIANTS})
     target_compile_options(gw_main_${v} PRIVATE "SHELL:-iquote ${FDC_ENGINE}/src")
     if(variant STREQUAL "bbcfdc")
         target_compile_options(gw_main_${v} PRIVATE
-            "SHELL:-iquote ${I8271}" "SHELL:-iquote ${WD1770}")
+            "SHELL:-iquote ${I8271}" "SHELL:-iquote ${WD1770}"
+            "SHELL:-iquote ${HOST_SELECT}" "SHELL:-iquote ${GW}/src/mcu/rp2350")
     endif()
 
     add_executable(greaseweazle_${v}
@@ -336,6 +340,7 @@ foreach(variant ${FDC_VARIANTS})
         pico_generate_pio_header(greaseweazle_${v} ${BUS1MHZ}/bus1mhz.pio)
         target_compile_definitions(greaseweazle_${v} PRIVATE
             BBCFDC_WIRING=ACORN1770_${GW_BBCFDC_WIRING})
+        target_link_libraries(greaseweazle_${v} hardware_flash)
         # As tests/hostbus/time_core1.py has timed them
         set_source_files_properties(
             ${BUS1MHZ}/bbcfdc.c ${I8271}/i8271.c
@@ -346,7 +351,7 @@ foreach(variant ${FDC_VARIANTS})
     set_source_files_properties(
         ${GW}/src/mcu/rp2350/fdc_core1.c ${GW}/src/mcu/rp2350/c1541_listen.c
         ${GW}/src/mcu/rp2350/tx_test.c ${GW}/src/mcu/rp2350/echo_test.c
-        ${GW}/src/mcu/rp2350/bbcfdc_core1.c
+        ${GW}/src/mcu/rp2350/bbcfdc_core1.c ${GW}/src/mcu/rp2350/host_store.c
         TARGET_DIRECTORY greaseweazle_${v}
         PROPERTIES COMPILE_OPTIONS "-iquote;${GW}/inc;-Wextra")
     target_include_directories(greaseweazle_${v} PRIVATE ${FDC_ENGINE}/src ${extra_incs})

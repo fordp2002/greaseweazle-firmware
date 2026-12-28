@@ -129,6 +129,21 @@ struct packed gw_logical_info {
 | 18–24 | `chip_8271` | Its last request to the disc: state, operation, drive, side, cylinder, sector, result |
 | 25–31 | `chip_1770` | The same |
 
+## What the board is plugged into (the Master rig's image only)
+
+`CMD_GET_PARAMS` and `CMD_SET_PARAMS` with index `PARAMS_HOST` (0x42). Every other image answers `ACK_BAD_COMMAND`. The board keeps the setting in flash and reads it at power-up only.
+
+- **Get:** `05 04 42 04`. Reply: `05 00` and 4 bytes, `struct gw_params_host`:
+
+| Byte | Field | Value |
+|---|---|---|
+| 0 | `setting` | For the next power-up: 0 a Spectrum Next, 1 a BBC Master's 1 MHz bus, 2 a Commodore serial bus |
+| 1 | `in_use` | Since the last one |
+| 2 | `state` | 0 the host is off or being reset, 1 the controllers are on its bus, 2 the Next has sent no code, 3 the Next wants no controller, 4 not in this firmware, 5 this isn't the 1 MHz bus |
+| 3 | `code` | The Next's code from its last reset; 255 for none |
+
+- **Set:** `04 05 42 <setting> <restart>`. With `restart` 1 the board restarts 0.2 s after its reply, so USB goes away and comes back. `ACK_OUT_OF_FLASH` means that it couldn't be written. It needs the drive, so it can be answered `ACK_DRIVE_BUSY`.
+
 ## Commands
 
 | Number | Name | Length | Purpose |

@@ -31,6 +31,7 @@
 #include "bbcfdc.h"
 #include "bbcfdc_core1.h"
 #include "bus1mhz.h"
+#include "host_select.h"
 #include "hostbus_chips.h"
 
 /* PIO0 is the Greaseweazle's flux, PIO1 the FDC engine's. */
@@ -39,8 +40,6 @@
 /* Alarm 0 is core 0's (hal.c). */
 #define LOOK_ALARM      1
 #define LOOK_IRQ        TIMER0_IRQ_1
-
-#define RESET_US        2       /* a shorter /RESET is noise */
 
 /* Whose bits the 1770's latch at &FC88 has (acorn1770.h): a Master's, for DFS
  * 2.24 and ADFS 1.50, or a BBC B's, for DFS 2.26 and ADFS 1.30 */
@@ -53,8 +52,8 @@ _Static_assert(BBCFDC_PIN_A0 == BUS_PIN_A0 && BBCFDC_PIN_IORQ == BUS_PIN_IORQ &&
 
 static bbcfdc_t board;
 static bus1mhz_t bus;
-static bool running;            /* the computer is on, and not being reset */
-static uint32_t high_at;        /* when /RESET was last seen high */
+static host_select_t host;
+static bool running;            /* the bus is being served */
 
 static void serve_bus(void)
 {
@@ -62,6 +61,10 @@ static void serve_bus(void)
 
 	while (bus1mhz_get(&bus, &pins))
 	{
+		if (!host_select_access(&host, pins))
+		{
+			return;         /* follow_host() lets go of the bus */
+		}
 		if (bbcfdc_matters(pins))
 		{
 			bbcfdc_access(&board, time_us_32(), pins);
@@ -70,18 +73,17 @@ static void serve_bus(void)
 	}
 }
 
-static void follow_reset(uint32_t now)
+/* The computer goes off, or is reset, or turns out not to be a BBC. */
+static void follow_host(uint32_t now)
 {
-	if (gpio_get(BUS_PIN_RESET))
+	bool serve = host_select_look(&host, gpio_get_all(), now);
+
+	if (serve && !running)
 	{
-		high_at = now;
-		if (!running)
-		{
-			running = true;
-			bus1mhz_start(&bus);
-		}
+		running = true;
+		bus1mhz_start(&bus);
 	}
-	else if (running && now - high_at > RESET_US)
+	else if (!serve && running)
 	{
 		running = false;
 		bus1mhz_stop(&bus);
@@ -107,8 +109,11 @@ static void __not_in_flash_func(look_irq)(void)
 
 	hw_clear_bits(&timer0_hw->intf, 1u << LOOK_ALARM);
 	timer0_hw->intr = 1u << LOOK_ALARM;
-	follow_reset(time_us_32());
-	serve_bus();
+	follow_host(time_us_32());
+	if (running)
+	{
+		serve_bus();
+	}
 	now = time_us_32(); /* after the accesses' times: the chips' time never goes back */
 	next_look(now + bbcfdc_poll(&board, now));
 	bus1mhz_nmi(bbcfdc_nmi(&board));
@@ -121,23 +126,60 @@ static void __not_in_flash_func(look_irq)(void)
 static void __not_in_flash_func(bus_irq)(void)
 {
 	serve_bus();
+	if (host.state != HOST_RUNNING)
+	{
+		/* At once: a Next's strobes would never let this core go. */
+		follow_host(time_us_32());
+		bus1mhz_nmi(bbcfdc_nmi(&board));
+	}
 }
 
-void bbcfdc_core1_start(void)
+/* No 1 MHz bus: only a Next's /RESET, and its code. */
+static void __not_in_flash_func(next_irq)(void)
 {
-	hostbus_chips_on(&board.i8271, &board.acorn1770, BBCFDC_WIRING);
-	bbcfdc_start(&board, hostbus_chips_poll);
-	bus1mhz_init(&bus, BUS_PIO, (volatile uint8_t *)board.reg);
+	uint32_t now = time_us_32();
 
-	pio_set_irq0_source_enabled(BUS_PIO, pio_get_rx_fifo_not_empty_interrupt_source(bus.sm_watch), true);
-	irq_set_exclusive_handler(BUS_IRQ, bus_irq);
-	irq_set_priority(BUS_IRQ, PICO_HIGHEST_IRQ_PRIORITY);
-	irq_set_enabled(BUS_IRQ, true);
+	hw_clear_bits(&timer0_hw->intf, 1u << LOOK_ALARM);
+	timer0_hw->intr = 1u << LOOK_ALARM;
+	host_select_look(&host, gpio_get_all(), now);
+	next_look(now + HOST_LOOK_US);
+}
 
+static void start_looking(irq_handler_t look)
+{
 	hardware_alarm_claim(LOOK_ALARM);
-	irq_set_exclusive_handler(LOOK_IRQ, look_irq);
+	irq_set_exclusive_handler(LOOK_IRQ, look);
 	irq_set_priority(LOOK_IRQ, PICO_HIGHEST_IRQ_PRIORITY);
 	hw_set_bits(&timer0_hw->inte, 1u << LOOK_ALARM);
 	irq_set_enabled(LOOK_IRQ, true);
 	next_look(time_us_32());
+}
+
+void bbcfdc_core1_start(uint8_t kind)
+{
+	hostbus_chips_on(&board.i8271, &board.acorn1770, BBCFDC_WIRING);
+	bbcfdc_start(&board, hostbus_chips_poll);
+	host_select_init(&host, kind, gpio_get_all(), time_us_32());
+	if (kind != HOST_BUS1MHZ)
+	{
+		/* J6's pins stay parked, all of them inputs (board.c). */
+		if (kind == HOST_NEXT)
+		{
+			start_looking(next_irq);
+		}
+		return;
+	}
+
+	bus1mhz_init(&bus, BUS_PIO, (volatile uint8_t *)board.reg);
+	pio_set_irq0_source_enabled(BUS_PIO, pio_get_rx_fifo_not_empty_interrupt_source(bus.sm_watch), true);
+	irq_set_exclusive_handler(BUS_IRQ, bus_irq);
+	irq_set_priority(BUS_IRQ, PICO_HIGHEST_IRQ_PRIORITY);
+	irq_set_enabled(BUS_IRQ, true);
+	start_looking(look_irq);
+}
+
+void bbcfdc_core1_host(uint8_t *state, uint8_t *code)
+{
+	*state = host.state;
+	*code = host.code;
 }

@@ -10,7 +10,13 @@
 #ifndef BBCFDC_CORE1_H
 #define BBCFDC_CORE1_H
 
-/* On core 1, after hostbus_init() on core 0. */
-void bbcfdc_core1_start(void);
+#include <stdint.h>
+
+/* On core 1, after hostbus_init() on core 0. kind: what J6 is plugged into
+ * (HOST_* in host_select.h). Only for the 1 MHz bus does it drive a pin. */
+void bbcfdc_core1_start(uint8_t kind);
+
+/* How that stands, for core 0 */
+void bbcfdc_core1_host(uint8_t *state, uint8_t *code);
 
 #endif

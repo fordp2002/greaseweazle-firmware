@@ -422,6 +422,11 @@ _Static_assert((HBO_USB == HL_USB) && (HBO_RS232 == HL_RS232)
                && (sizeof(struct gw_hostbus_info) == 32),
                "the protocol has the same numbers for the buses");
 
+bool_t hostlink_in_use(void)
+{
+    return foreign || owner_busy();
+}
+
 /* By the same rules as may_take() */
 void hostlink_get_info(struct gw_hostbus_info *info)
 {

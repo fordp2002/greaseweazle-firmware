@@ -93,7 +93,12 @@ void bustest_access(bustest_t *t, uint32_t pins)
 		t->flickers++;
 		return;
 	}
-	t->unselected += PIN(pins, 12);
+	if (PIN(pins, 12))
+	{
+		/* Not for us: the PIO hasn't answered it either. */
+		t->unselected++;
+		return;
+	}
 	if (read && write)
 	{
 		t->both++;

@@ -11,7 +11,7 @@ timing and /NMI before the 8271 goes there. The bus part (`bus1mhz.*`) is meant 
 
 | File | What |
 |---|---|
-| `bus1mhz.pio` | Two PIO programs, 26 instructions: one answers reads, one reports every access |
+| `bus1mhz.pio` | Two PIO programs, 31 instructions: one answers reads, one reports every access |
 | `bus1mhz.c`, `.h` | Sets up the PIO, two DMA channels and the pins |
 | `bustest.c`, `.h` | What the 16 registers do. No hardware in it |
 | `bustest_main.c` | The image: runs from RAM, and touches no floppy drive pin |
@@ -28,6 +28,8 @@ timing and /NMI before the 8271 goes there. The bus part (`bus1mhz.*`) is meant 
   a second one that brings the byte. A core only has to keep the registers up to date.
 - **Each access is reported** in one word: all the pins, about 280 ns after the strobe fell. For a
   read, that has the byte that was really on the bus, so a fight or a bad lead shows as "wrong".
+- **Nothing is driven unless /IORQ is low too** (28 December 2026). On the rig it always is. In a Spectrum Next,
+  /RD falls for every read of memory.
 - **A strobe shorter than about 100 ns** counts as a flicker: nothing is driven, and it is counted.
 - **While /RESET is low** the board lets go of the bus. The board pulls it low, so it is also off
   when the Master is off or the lead is missing.
@@ -92,6 +94,9 @@ how soon read data is there on the real chip, quiet and with other DMA running f
 both disc controllers, at &FC80 and &FC88. **It has not run on a board.** `scripts/rp2350/build.sh --board next`
 makes it; the CMake setting `GW_BBCFDC_WIRING` says whose control latch the 1770 has: `MASTER` (the default) or
 `BBC_B`.
+
+**The board has to be told once that it is on the 1 MHz bus:** `gwl_image.py host 1mhz` (`tools/gwl_image` in the
+`test-code` branch). As it comes, it is set to a Spectrum Next and leaves the bus alone (`../host_select`).
 
 `bbcfdc.c` keeps the 16 registers right, and `src/mcu/rp2350/bbcfdc_core1.c` calls it from two interrupts on
 core 1, with the FDC engine running underneath:

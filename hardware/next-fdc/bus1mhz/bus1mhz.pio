@@ -29,15 +29,24 @@
 ;
 ; IN: from A0, shifting left, autopush at 32. OUT: 8 pins from D0, shifting
 ; right, no autopull. JMP pin: /RD.
+;
+; It drives only if /IORQ is low too. On the rig it always is, from before /RD
+; falls. In a Spectrum Next, /RD falls for every read of memory.
 .program bus_read
 .wrap_target
 idle:
     wait 1 gpio BUS_PIN_RD
     wait 0 gpio BUS_PIN_RD
     in x, 28
-    in pins, 4 [8]          ; the DMA has the address, and works on meanwhile
+    in pins, 4 [4]          ; the DMA has the address, and works on meanwhile
+    mov osr, pins           ; A0 to A3, /IORQ, /RD
+    out null, 4
+    out y, 2
     pull block              ; here is the byte
-    jmp pin idle            ; a flicker: drive nothing
+    jmp !y ours
+    jmp idle                ; not for us, or a flicker: drive nothing
+ours:
+    jmp pin idle            ; a flicker
     out pins, 8
     mov pindirs, ~null
     wait 1 gpio BUS_PIN_RD [4]
