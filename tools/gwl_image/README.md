@@ -34,6 +34,14 @@ When writing, steps 1 and 2 are the same, except that the drive check also looks
 3. **Open the image file.** The button names the file type (**Open .ssd file…**). The file's size must be the format's; a short `.ssd`, `.dsd` or `.trd` is padded with zeros, as FlashFloppy does, and a file that fits another format gets a hint. A `.dsk` must hold every sector of the format (see *Notes on the formats*).
 4. **Write to the disc.** **Write disc** first asks for confirmation, naming the drive, the file and what will happen to the disc. **Read each track back to check it** is on by default: Format and write reads each track back with Read Sectors (74), bypassing the cache, and compares it with the file; Write by sectors uses command 83's own Verify. The map fills in as it goes: green for written and checked, pale green for written, red for failed. The write stops at the first track that fails, and says which and why.
 
+**Who has the drive.** On the Master rig's image (`-bbcfdc`), a BBC shares the drive with this computer, through an emulated 8271 and 1770. A label at the top of the window then says who has it, and step 1 says more: whether it is in use, when another may have it, who is waiting, and what the BBC's two controllers last did.
+
+- **Green:** free. **Blue:** this computer has it. **Amber:** the BBC or another computer has it. **Red:** a fault: the board has missed accesses to the BBC's bus.
+- A read, write or drive search that is refused says who has the drive.
+- The window asks twice a second (GET_INFO, index 66), and about once a second between tracks during a read or write. Asking doesn't count as using the drive. The protocol log shows it only when the answer has changed.
+- Other firmware shows none of this. `gwl_image.py info` gives the same on the command line.
+- **Tried only against the simulation,** as the rig isn't built yet: *demo disc, in a drive shared with a BBC*, with `--simulate`. ⚠ While the window asks, the firmware's 10 s watchdog doesn't turn off a drive that another program left on (`docs/BUS_SHARING.md` §6).
+
 **Show details for developers** (top right) adds the parts for writing a client:
 
 - **Write with** (when writing): Write Sectors (75) or Write Track (66) for Format and write, and which cylinders and heads. The line under **Write disc** says how the disc will be written.
@@ -65,7 +73,7 @@ tools/gwl_image/run.sh --rs232 /dev/ttyUSB0 --baud 115200   # also a Greaseweazl
 
 - **The window** uses pywebview, which brings in Qt on Linux.
 - **`--browser`** needs only pyserial. It serves the page from 127.0.0.1, with a random token in the address so other web pages can't drive your Greaseweazle.
-- **`--simulate`** takes a format, `acorn.dfs.ss80` by default, e.g. `--simulate ibm.1440`. It adds three simulated Greaseweazles to the list: one with a demo disc, one with a drive but no disc, and one with no drive. The demo disc has three faults to look at:
+- **`--simulate`** takes a format, `acorn.dfs.ss80` by default, e.g. `--simulate ibm.1440`. It adds four simulated Greaseweazles to the list: one with a demo disc, one with a drive but no disc, one with no drive, and one with a demo disc whose drive a simulated BBC uses now and then. The demo disc has three faults to look at:
   - C2 H0's third sector always has a bad data CRC;
   - C3 H0's fifth sector is missing;
   - C4 H0's second sector fails once, then reads on a retry.
@@ -191,6 +199,7 @@ Every command is: command byte, total length, arguments. Every answer starts wit
 | `run.sh` | Starts the window, setting up `.venv` the first time |
 | `gui/` | The window's page: plain HTML, CSS and JavaScript, no build step |
 | `gw_link.py` | The Greaseweazle link: finding the port, the stock commands, the logical read and write commands, their replies, and decoding them for the log |
+| `host_status.py` | Who has the drive, in words, for the window and `info` |
 | `disc_reader.py` | Reading a disc track by track, with retries and comparison between commands |
 | `disc_writer.py` | Writing a disc track by track: both modes, verify, and the checks before the first track |
 | `disc_formats.py` | The formats offered: which presets, their names and kinds of image file, and the order of a track's sectors |

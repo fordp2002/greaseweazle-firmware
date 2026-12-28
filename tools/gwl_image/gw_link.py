@@ -19,7 +19,7 @@ layouts are those of inc/cdc_acm_protocol.h in the firmware.
 
 import struct
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 # --- Stock commands ---------------------------------------------------------
 
@@ -39,6 +39,7 @@ CMD_DETECT_GOTEK = 80   # fork, 2.06 and up
 
 GETINFO_FIRMWARE = 0
 GETINFO_LOGICAL = 64
+GETINFO_HOSTBUS = 66          # who has the drive: the Master rig's image only
 
 BUS_IBMPC = 1
 BUS_SHUGART = 2
@@ -97,6 +98,14 @@ ACK_WRPROT = 6
 ACK_TRACK_TOO_LONG = 18
 ACK_NOT_SUPPORTED = 25
 ACK_DRIVE_BUSY = 28    # another bus (USB, RS232 or the host computer) has the board
+
+# GETINFO_HOSTBUS: who has the drive (HBO_*), flags (HBF_*), and how a disc
+# controller's last request is going (HBS_*).
+HBO_USB, HBO_RS232, HBO_8271, HBO_1770, HBO_NOBODY = range(5)
+HBF_IN_USE = 1 << 0
+HBF_8271_WANTS = 1 << 1       # the drive, or is using it
+HBF_1770_WANTS = 1 << 2
+HBS_NONE, HBS_WAITING, HBS_UNDER_WAY, HBS_DONE, HBS_CALLED_OFF = range(5)
 
 # Hardware model and submodel, as `gw info` names them; 0x23 is the RP2350
 # port (a placeholder number until one is agreed upstream).
@@ -198,6 +207,7 @@ BREAK_SECONDS = 0.05      # at least 25 ms, so that it is a BREAK even at 1200
 
 _FIRMWARE = struct.Struct("<4BI4B3H2x2s2BI")  # 28 bytes of a 32-byte reply
 _LOGICAL_INFO = struct.Struct("<8B4IH")      # 26 bytes of a 32-byte reply
+_HOSTBUS = struct.Struct("<4B2I3H7B7B")      # 32 bytes
 _LOGICAL_REQ = struct.Struct("<BBHBBBBBB")   # 10 bytes
 _PRESET_REQ = struct.Struct("<HBBBBBBB")     # 9 bytes
 _RESULT = struct.Struct("<8BIIHxx")          # 20 bytes
@@ -208,6 +218,7 @@ _WRITE_RESULT = struct.Struct("<BBHII4x")     # 16 bytes
 
 _SECONDS_PER_REV = 0.25   # allow for a slow drive
 _TIMEOUT_SLACK = 3.0
+_STATUS_TIMEOUT = 3.0     # GETINFO_HOSTBUS: the board answers it at any time
 _STOCK_TIMEOUT = 10.0     # a long seek, or the motor's spin-up delay
 
 
@@ -277,6 +288,43 @@ class LogicalInfo:
         """
         nr = (self.buf_bytes - _RESULT.size - sector_size - 2) // (_SECTOR.size + sector_size)
         return max(1, min(nr, self.max_sectors))
+
+
+@dataclass
+class HostChip:
+    """The 8271's or the 1770's last request (struct gw_hostbus_chip)."""
+    state: int           # HBS_*
+    op: int
+    drive: int           # the BBC's number for it; 255: none
+    side: int
+    cylinder: int
+    sector: int
+    result: int
+
+
+@dataclass
+class HostbusInfo:
+    """Who has the drive (struct gw_hostbus_info)."""
+    api_version: int
+    owner: int           # HBO_*
+    asker: int           # HBO_*: this link
+    flags: int           # HBF_*
+    idle_ms: int
+    free_in_ms: int      # 0: another may have it now
+    handovers: int
+    resets: int
+    overruns: int        # more than 0 is a fault
+    chip_8271: HostChip
+    chip_1770: HostChip
+
+    @classmethod
+    def unpack(cls, raw):
+        n = _HOSTBUS.unpack(raw)
+        return cls(*n[:9], HostChip(*n[9:16]), HostChip(*n[16:]))
+
+    def same_but_for_time(self, other):
+        return other is not None and replace(self, idle_ms=0, free_in_ms=0) == replace(
+            other, idle_ms=0, free_in_ms=0)
 
 
 @dataclass
@@ -567,6 +615,26 @@ class Greaseweazle:
             return None
         return LogicalInfo(*_LOGICAL_INFO.unpack_from(raw))
 
+    def get_hostbus_info(self, was=None):
+        """HostbusInfo, or None if this isn't the Master rig's image. Asking
+        doesn't count as using the drive. was: the last answer. This is asked
+        over and over, so it is traced only when the answer has changed."""
+        entries = []
+        trace, self.trace = self.trace, entries.append
+        info = None
+        try:
+            info = HostbusInfo.unpack(self.command(CMD_GET_INFO, [GETINFO_HOSTBUS], reply=32,
+                                                   timeout=_STATUS_TIMEOUT))
+        except GwError as exc:
+            if exc.code != ACK_BAD_COMMAND:
+                raise
+        finally:
+            self.trace = trace
+            if trace is not None and (info is None or not info.same_but_for_time(was)):
+                for entry in entries:
+                    trace(entry)
+        return info
+
     def set_bus_type(self, bus):
         self.command(CMD_SET_BUS_TYPE, [bus])
 
@@ -803,7 +871,8 @@ def describe_request(cmd, args):
                 args[0], str(args[0])))]
         if cmd == CMD_GET_INFO:
             return [("index", {GETINFO_FIRMWARE: "0 (firmware)",
-                               GETINFO_LOGICAL: "64 (logical)"}.get(args[0], str(args[0])))]
+                               GETINFO_LOGICAL: "64 (logical)",
+                               GETINFO_HOSTBUS: "66 (who has the drive)"}.get(args[0], str(args[0])))]
     except (struct.error, IndexError):
         pass
     return []

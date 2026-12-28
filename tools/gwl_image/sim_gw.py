@@ -72,10 +72,88 @@ class FakeDisc:
         return None
 
 
+class SimHost:
+    """The Master rig's drive switch (docs/BUS_SHARING.md) with a BBC that
+    loads something now and then: it wants the drive `first` seconds after it
+    is switched on, then every `every` seconds, for `lasts` seconds at a time.
+    clock: a function that gives the time in seconds."""
+
+    HOLD = 10.0     # what an idle bus keeps the drive for
+
+    def __init__(self, first=6.0, every=40.0, lasts=5.0, clock=time.monotonic):
+        self.clock = clock
+        self.every = every
+        self.lasts = lasts
+        self.wants_at = clock() + first
+        self.owner = gl.HBO_NOBODY
+        self.asker = gl.HBO_USB
+        self.last_used = clock()
+        self.until = None       # the BBC has the drive, and uses it until then
+        self.has_run = False
+        self.drive_on = False   # a drive is selected, or its motor on, from here
+        self.handovers = 0
+        self.resets = 0
+        self.overruns = 0
+
+    def _take(self, owner, now):
+        if self.owner != owner:
+            self.owner = owner
+            self.handovers += 1
+        self.last_used = now
+
+    def _free(self, now):
+        return self.owner == gl.HBO_NOBODY or (
+            not self.in_use() and now - self.last_used >= self.HOLD)
+
+    def in_use(self):
+        return self.until is not None or (self.owner == self.asker and self.drive_on)
+
+    def run(self):
+        now = self.clock()
+        if self.until is not None and now >= self.until:
+            self.last_used = self.until
+            self.until = None
+        if now >= self.wants_at and (self.owner == gl.HBO_8271 or self._free(now)):
+            self._take(gl.HBO_8271, now)
+            self.until = now + self.lasts
+            self.has_run = True
+            self.wants_at = self.until + self.every
+        return now
+
+    def use(self):
+        """A command that needs the drive. False: ACK_DRIVE_BUSY"""
+        now = self.run()
+        if self.owner != self.asker and not self._free(now):
+            return False
+        self._take(self.asker, now)
+        return True
+
+    def info(self):
+        now = self.run()
+        wants = self.until is not None or now >= self.wants_at
+        flags = (gl.HBF_IN_USE if self.in_use() else 0) | (gl.HBF_8271_WANTS if wants else 0)
+        idle = 0 if self.in_use() or self.owner == gl.HBO_NOBODY else now - self.last_used
+        free = 0 if self.owner == gl.HBO_NOBODY else max(0, self.HOLD - idle)
+        if self.until is not None:
+            state = gl.HBS_UNDER_WAY
+        elif wants:
+            state = gl.HBS_WAITING
+        else:
+            state = gl.HBS_DONE if self.has_run else gl.HBS_NONE
+        chip = (state, 1, 0, 0, 12, 3, 0) if state != gl.HBS_NONE else (0,) * 7
+        return gl._HOSTBUS.pack(1, self.owner, self.asker, flags, int(idle * 1000),
+                                int(free * 1000), self.handovers, self.resets, self.overruns,
+                                *chip, *(0,) * 7)
+
+
+# What a bus without the drive is still answered (docs/BUS_SHARING.md).
+ANSWERED = (gl.CMD_GET_INFO, gl.CMD_GET_PARAMS)
+
+
 class FakeSerial:
     def __init__(self, disc, logical=True, presets=True, fdc=False, buf_bytes=256 * 1024,
                  api_version=2, rev_s=0.0, drive=True, drive_unit=1, gotek=True,
-                 fork_minor=10, wrprot=False, rs232=False):
+                 fork_minor=10, wrprot=False, rs232=False, host=None):
         """rev_s: seconds a read takes (one revolution), to look like a drive.
         drive False: no drive answers (a seek finds no track 0). disc None:
         a drive with no disc in it (reads end with no index).
@@ -95,7 +173,10 @@ class FakeSerial:
         rate are lost. A BREAK puts it back to 9600 and drops a half-sent
         write; SET_PARAMS 0x41 changes it once the ACK has gone. A rate in
         bad_bauds garbles the line. busy holds commands answered
-        ACK_DRIVE_BUSY, as when another bus has the board."""
+        ACK_DRIVE_BUSY, as when another bus has the board.
+
+        host: a SimHost, for the Master rig's image, whose BBC shares the drive."""
+        self.host = host
         self.disc = disc
         self.drive = drive
         self.drive_unit = drive_unit
@@ -219,6 +300,11 @@ class FakeSerial:
     def handle(self, cmd, args):
         if cmd in self.busy:
             return gl.ACK_DRIVE_BUSY, b""
+        if self.host is not None and cmd not in ANSWERED:
+            if not self.host.use():
+                return gl.ACK_DRIVE_BUSY, b""
+            if cmd in (gl.CMD_SELECT, gl.CMD_DESELECT):
+                self.host.drive_on = cmd == gl.CMD_SELECT
         if self.rs232 and cmd == gl.CMD_SET_PARAMS and args[:1] == bytes([gl.PARAMS_SERIAL]):
             if len(args) != 5:
                 return gl.ACK_BAD_COMMAND, b""
@@ -345,6 +431,8 @@ class FakeSerial:
             raw = struct.pack("<4BI4B3H2x2s2BI", 1, 6, 1, 22, 72_000_000, 0x23, 1, 1, 0, 288, 256,
                               128, tag, 2, self.fork_minor, features)
             return gl.ACK_OKAY, raw.ljust(32, b"\0")
+        if idx == gl.GETINFO_HOSTBUS and self.host is not None:
+            return gl.ACK_OKAY, self.host.info()
         if idx == gl.GETINFO_LOGICAL and self.logical:
             max_sectors = 32
             while max_sectors and 20 + max_sectors * (8 + 256) + 256 + 2 > self.buf_bytes:

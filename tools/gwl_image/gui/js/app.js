@@ -43,11 +43,14 @@ const GWL =
 	cmpTracks: new Set(),
 	cmpSectors: new Set(),
 	polling: false,
-	timer: null
+	timer: null,
+	hostTimer: null,
+	hostShown: ""       // what the page says of who has the drive
 };
 
 const SETTINGS_KEY = "gwl_image.settings";
 const LOG_ROWS_KEPT = 5000;
+const HOST_EVERY_MS = 500;
 const USUAL = { command: "track", cyls: "", heads: "", retries: "2", revs: "0", rate: "0" };
 // The Read with choices: one per read. "fdc" is Read Sectors through the FDC engine.
 // The write modes (docs/WRITING_PLAN.md).
@@ -717,6 +720,7 @@ async function toggleConnect()
 	const id = $("sel-device").value;
 	if (GWL.device && GWL.device === id)
 	{
+		stopHost();
 		await call("disconnect");
 		GWL.device = null;
 		GWL.info = null;
@@ -734,10 +738,12 @@ async function toggleConnect()
 	banner("drive-banner", null);
 	banner("read-banner", null);
 	forgetDrives();
+	stopHost();
 	GWL.device = null;
 	GWL.info = null;
 	GWL.info = await call("connect", id);
 	GWL.device = id;
+	startHost();
 	const d = chosenDevice();
 	if (d)
 	{
@@ -748,6 +754,83 @@ async function toggleConnect()
 	status("Connected.");
 	updateButtons();
 	await findDrives();
+}
+
+// --- Who has the drive: only the Master rig's image, whose drive a BBC shares ----------
+
+function showHost(host)
+{
+	$("host-pill").hidden = !host;
+	$("host-box").hidden = !host;
+	if (!host)
+	{
+		return;
+	}
+	$("host-pill").className = "hostpill " + host.level;
+	$("host-pill").textContent = host.short;
+	$("host-pill").title = host.title + ". " + host.text;
+	$("host-box").className = "hostbox " + host.level;
+	$("host-title").textContent = host.title;
+	$("host-text").textContent = host.text;
+	$("host-chips").textContent = "";
+	for (const chip of host.chips)
+	{
+		addFact($("host-chips"), "BBC's " + chip.name, chip.text);
+	}
+	$("host-counts").textContent = host.counts;
+}
+
+function startHost()
+{
+	GWL.hostShown = JSON.stringify(GWL.info.host);
+	showHost(GWL.info.host);
+	if (GWL.info.host)
+	{
+		GWL.hostTimer = setTimeout(hostTick, HOST_EVERY_MS);
+	}
+}
+
+function stopHost()
+{
+	clearTimeout(GWL.hostTimer);
+	GWL.hostTimer = null;
+	showHost(null);
+}
+
+// Asks, shows, and sets the timer for the next time: never two at once.
+async function hostTick()
+{
+	const mine = GWL.hostTimer;
+	let r;
+	try
+	{
+		r = await call("host_status");
+	}
+	catch (error)
+	{
+		r = { host: null, lost: error.message };
+	}
+	if (GWL.hostTimer !== mine)
+	{
+		return; // disconnected meanwhile
+	}
+	if (!r.host)
+	{
+		stopHost();
+		banner("gw-banner", "bad", "The Greaseweazle has stopped answering", (r.lost || "") + " Press Disconnect, then Connect.");
+		return;
+	}
+	const text = JSON.stringify(r.host);
+	if (text !== GWL.hostShown)
+	{
+		GWL.hostShown = text;
+		showHost(r.host);
+		if (GWL.timer === null)
+		{
+			guarded(poll); // the protocol log has the question
+		}
+	}
+	GWL.hostTimer = setTimeout(hostTick, HOST_EVERY_MS);
 }
 
 function addFact(list, name, value)

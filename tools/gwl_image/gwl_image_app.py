@@ -20,6 +20,7 @@ opened in the default browser.
 import argparse
 import base64
 import collections
+import contextlib
 import functools
 import http.server
 import json
@@ -35,6 +36,7 @@ from pathlib import Path
 
 import gw_link as gl
 import disc_images
+import host_status
 import sim_gw
 import disc_writer
 from disc_formats import EXTENSIONS, FORMATS
@@ -47,11 +49,14 @@ VERSION = "0.1"
 HERE = Path(__file__).resolve().parent
 GUI = HERE / "gui"
 SIMULATED = "simulated"
-# The simulated Greaseweazles: a demo disc, a drive with no disc, no drive.
+# The simulated Greaseweazles: a demo disc, a drive with no disc, no drive, and
+# one whose drive a BBC shares.
 SIM_KINDS = {SIMULATED: "demo disc", SIMULATED + "-nodisc": "a drive with no disc in it",
-             SIMULATED + "-nodrive": "no drive connected"}
+             SIMULATED + "-nodrive": "no drive connected",
+             SIMULATED + "-rig": "demo disc, in a drive shared with a BBC"}
 LOG_KEEP = 20000
 MAX_HINTS = 4         # formats named when a file is the wrong size for the one chosen
+HOST_EVERY = 1.0      # during a read or write: seconds between looks at who has the drive
 _ENTRY = gl._SECTOR
 
 
@@ -131,6 +136,9 @@ class Session:
         self._rs232 = rs232            # a serial port to a Greaseweazle Next's RS232 jack
         self._baud = baud              # the rate to switch it to (None: 9600)
         self._gw = None
+        self._port = threading.Lock()  # held by host_status while it asks the board
+        self._host = None              # the last gl.HostbusInfo: the Master rig's image only
+        self._host_at = 0.0
         self._device = None
         self._simulate = simulate      # format name for the simulated disc, or None
         self._sim_rev_s = sim_rev_s
@@ -182,6 +190,51 @@ class Session:
         if self._busy():
             raise UsageError("Wait for the read (or the drive check) to finish")
 
+    def _settle(self):
+        """Call it once _busy() is true: from here on host_status leaves the
+        port alone, and what it was asking is over."""
+        with self._port:
+            pass
+
+    @contextlib.contextmanager
+    def _drive_check(self):
+        """Around what talks to the Greaseweazle but isn't a read or write."""
+        with self._lock:
+            self._require()
+            self._checking = True
+        try:
+            self._settle()
+            yield
+        except gl.GwError as exc:
+            raise self._explained(exc) from None
+        finally:
+            self._checking = False
+
+    # --- Who has the drive (the Master rig's image) --------------------------
+
+    def _ask_host(self):
+        self._host = self._gw.get_hostbus_info(self._host)
+        self._host_at = time.monotonic()
+
+    def _ask_host_between(self):
+        """Between two tracks, now and then"""
+        if self._host is not None and time.monotonic() - self._host_at >= HOST_EVERY:
+            self._ask_host()
+
+    def _explained(self, exc):
+        """exc, or if the drive was refused, one that says who has it."""
+        if exc.code != gl.ACK_DRIVE_BUSY or self._host is None:
+            return exc
+        try:
+            self._ask_host()
+        except gl.GwError:
+            return exc
+        why = self._host and host_status.why_busy(self._host)
+        return gl.GwError(why, exc.code) if why else exc
+
+    def _host_view(self):
+        return {"host": host_status.describe(self._host) if self._host else None}
+
     def _info(self):
         gw = self._gw
         fw = gw.firmware
@@ -189,7 +242,7 @@ class Session:
         info = {"device": self._device, "firmware": f"{fw.major}.{fw.minor}",
                 "about": describe_firmware(fw, lg),
                 "model": f"{fw.model_name} ({fw.hw_model:#x}.{fw.hw_submodel})", "bootloader": not fw.is_main_firmware,
-                "logical": None,
+                "logical": None, "host": self._host_view()["host"],
                 "link": f"RS232 at {gw.baud} baud" if getattr(gw, "rs232", False) else "USB"}
         if lg is not None:
             info["logical"] = {
@@ -311,12 +364,14 @@ class Session:
                 raise UsageError("Start with --simulate for a simulated Greaseweazle")
             fmt = FORMATS[self._simulate]
             disc, self._sim_image = sim_gw.demo_disc(fmt)
-            if device != SIMULATED:
+            if device not in (SIMULATED, SIMULATED + "-rig"):
                 disc = None
             # Commodore GCR needs 2.14; otherwise the oldest firmware the window takes.
+            rig = device.endswith("-rig")
             ser = sim_gw.FakeSerial(disc, fdc=True, rev_s=self._sim_rev_s,
                                     drive=not device.endswith("nodrive"),
-                                    fork_minor=14 if fmt.gcr else 10)
+                                    fork_minor=16 if rig else 14 if fmt.gcr else 10,
+                                    host=sim_gw.SimHost() if rig else None)
             gw = gl.Greaseweazle(ser, trace=self._on_trace)
         elif device.startswith(RS232_PREFIX):
             if device != RS232_PREFIX + (self._rs232 or ""):
@@ -328,21 +383,45 @@ class Session:
             about = describe_firmware(gw.firmware, gw.logical)
             gw.close()
             raise UsageError(f"Can't use this {about['name']}: its firmware is {about['firmware']}")
+        try:
+            self._host = gw.get_hostbus_info()
+        except gl.GwError:
+            gw.close()
+            raise
         self._gw = gw
         self._device = device
         self._found = {}
         return self._info()
 
     @api
+    def host_status(self):
+        """Who has the drive, for the page to ask often: {"host"}, None if
+        this isn't the Master rig's image. During a read, a write or a drive
+        check the port is in use, so it is the answer from a moment ago.
+        "lost" says why, if the board no longer answers."""
+        if self._port.acquire(blocking=False):
+            try:
+                if self._gw is not None and self._host is not None and not self._busy():
+                    self._ask_host()
+            except (gl.GwError, OSError) as exc:
+                self._host = None
+                return {"host": None, "lost": str(exc)}
+            finally:
+                self._port.release()
+        return self._host_view()
+
+    @api
     def disconnect(self):
         if self._busy():
             raise UsageError("Wait for the read to finish, or stop it")
         if self._gw is not None:
-            try:
-                self._gw.close()
-            finally:
-                self._gw = None
-                self._device = None
+            with self._port:
+                try:
+                    self._gw.close()
+                finally:
+                    self._gw = None
+                    self._device = None
+                    self._host = None
         return {"ok": True}
 
     @api
@@ -353,13 +432,8 @@ class Session:
         The Shugart bus is searched first, the PC bus only if no disc was
         found. params["prefer"] (the drive chosen before) is picked if it
         was found and has a disc. Answers {"drives": [...], "pick"}."""
-        with self._lock:
-            self._require()
-            self._checking = True
-        try:
+        with self._drive_check():
             return self._find_drives(str((params or {}).get("prefer", "")).upper())
-        finally:
-            self._checking = False
 
     def _probe_unit(self, bus, unit):
         """What is on `unit`: None for no drive, else kind, disc, rpm and wrprot.
@@ -410,6 +484,7 @@ class Session:
                                 self._search = self._search[:-1]
                             break
                         raise
+                    self._ask_host_between()
                     if what is not None:
                         what["drive"] = name
                         what["bus"] = step["bus"]
@@ -452,14 +527,8 @@ class Session:
         drive = str(params.get("drive", "A")).upper()
         if fmt is None or drive not in DRIVES:
             raise UsageError("Choose a format and a drive")
-        with self._lock:
-            self._require()
-            self._checking = True
-        mode = params.get("mode") or "read"
-        try:
-            return self._check_drive(fmt, drive, mode)
-        finally:
-            self._checking = False
+        with self._drive_check():
+            return self._check_drive(fmt, drive, params.get("mode") or "read")
 
     def _check_drive(self, fmt, drive, mode="read"):
         gw = self._gw
@@ -726,6 +795,7 @@ class Session:
         bus, unit = DRIVES[drive]
         state, message = "done", ""
         try:
+            self._settle()
             gw.set_bus_type(bus)
             writer = DiscWriter(gw, fmt, options, image)
             for cyl in cyls:
@@ -743,11 +813,14 @@ class Session:
                     with self._lock:
                         self._writes[(cyl, head)] = tw
                         self._tracks.append(self._write_dict(tw))
+                    self._ask_host_between()
                     if tw.failed:
                         raise UsageError("Stopped at the first failure. " + tw.problems[0])
             if self._stop:
                 state, message = "stopped", "Stopped"
-        except (UsageError, gl.GwError) as exc:
+        except gl.GwError as exc:
+            state, message = "error", str(self._explained(exc))
+        except UsageError as exc:
             state, message = "error", str(exc)
         except Exception as exc:
             traceback.print_exc()
@@ -867,6 +940,7 @@ class Session:
         bus, unit = DRIVES[drive]
         state, message = "done", ""
         try:
+            self._settle()
             gw.set_bus_type(bus)
             gw.select(unit)
             gw.motor(unit, True)
@@ -883,9 +957,12 @@ class Session:
                         reader.place(self._image, track)
                         self._reads[(cyl, head)] = track
                         self._tracks.append(self._track_dict(track, options))
+                    self._ask_host_between()
             if self._stop:
                 state, message = "stopped", "Stopped"
-        except (UsageError, gl.GwError) as exc:
+        except gl.GwError as exc:
+            state, message = "error", str(self._explained(exc))
+        except UsageError as exc:
             state, message = "error", str(exc)
         except Exception as exc:
             traceback.print_exc()

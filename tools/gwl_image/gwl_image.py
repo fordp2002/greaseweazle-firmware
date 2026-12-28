@@ -36,6 +36,7 @@ import time
 
 import disc_images
 import gw_link as gl
+import host_status
 from disc_formats import EXTENSIONS, FORMATS
 import disc_writer
 from disc_reader import (DRIVES, DiscReader, ReadOptions, UsageError, check_commands,
@@ -152,6 +153,13 @@ def cmd_info(args, opener):
         print(f"FDC engine: {'yes' if fw.fork_features & gl.GW_FEAT_FDC else 'no'}")
         if getattr(gw, "rs232", False):
             print(f"Link:       RS232 at {gw.baud} baud")
+        host = gw.get_hostbus_info()
+        if host is not None:
+            shown = host_status.describe(host)
+            print(f"The drive:  {shown['title']}. {shown['text']}")
+            for chip in shown["chips"]:
+                print(f"BBC's {chip['name']}: {chip['text']}")
+            print(f"            {shown['counts']}")
     finally:
         gw.close()
     return 0

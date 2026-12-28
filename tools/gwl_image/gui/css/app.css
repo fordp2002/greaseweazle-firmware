@@ -550,6 +550,63 @@ h2 .num
 	color: var(--amber);
 }
 
+/* --- Who has the drive (the Master rig's image) ---------------------------- */
+
+.hostpill,
+.hostbox
+{
+	--host: var(--green);
+	border: 1px solid var(--host);
+	background: var(--raised);
+}
+
+.hostpill
+{
+	padding: 3px 12px;
+	border-radius: 999px;
+	font-weight: 600;
+	color: var(--host);
+}
+
+.hostpill::before
+{
+	content: "●";
+	margin-right: 7px;
+}
+
+.hostbox
+{
+	margin-top: 10px;
+	padding: 7px 12px;
+	border-left-width: 5px;
+	border-radius: 8px;
+	line-height: 1.4;
+}
+
+.hostbox b
+{
+	font-size: 15px;
+	color: var(--host);
+}
+
+.hostpill.mine,
+.hostbox.mine
+{
+	--host: var(--blue);
+}
+
+.hostpill.other,
+.hostbox.other
+{
+	--host: var(--amber);
+}
+
+.hostpill.fault,
+.hostbox.fault
+{
+	--host: var(--red-soft);
+}
+
 /* --- Facts (definition lists) ---------------------------------------------- */
 
 .facts

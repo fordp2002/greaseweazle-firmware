@@ -85,6 +85,28 @@ async function main()
 		await page.waitForFunction(() => /good|warn|bad/.test(document.querySelector("#read-banner").className));
 		check("a read with no drive fails with the reason", (await page.textContent("#read-banner")).includes("track 0 was never found"), await page.textContent("#read-banner"));
 
+		// The Master rig's image: who has the drive. Its BBC wants it 6 s after connecting.
+		check("nothing of a shared drive on the others", !(await page.isVisible("#host-pill")) && !(await page.isVisible("#host-box")));
+		await page.selectOption("#sel-device", "simulated-rig");
+		await page.click("#btn-connect");
+		await page.waitForFunction(() => /good|warn|bad/.test(document.querySelector("#drive-banner").className));
+		await page.waitForFunction(() => document.querySelector("#host-pill").classList.contains("mine"));
+		check("this computer has the drive", (await page.textContent("#host-pill")) === "Drive: this computer", await page.textContent("#host-pill"));
+		if (process.env.GWL_SHOT)
+		{
+			await page.screenshot({ path: process.env.GWL_SHOT + "-host-mine.png" });
+		}
+		await page.waitForFunction(() => document.querySelector("#host-pill").classList.contains("other"), null, { timeout: 30000 });
+		check("then the BBC has it", (await page.textContent("#host-title")) === "The BBC (8271) is using the drive", await page.textContent("#host-title"));
+		check("and what it does with it", (await page.textContent("#host-chips")).includes("read (drive 0, side 0, track 12, sector 3): under way"), await page.textContent("#host-chips"));
+		await page.click("#btn-read");
+		await page.waitForFunction(() => /good|warn|bad/.test(document.querySelector("#read-banner").className));
+		check("a read says who has the drive", (await page.textContent("#read-banner")).includes("The BBC (8271) is using the drive"), await page.textContent("#read-banner"));
+		if (process.env.GWL_SHOT)
+		{
+			await page.screenshot({ path: process.env.GWL_SHOT + "-host-bbc.png" });
+		}
+
 		// The demo disc, as a user would: connect, read, save.
 		await page.selectOption("#sel-device", "simulated");
 		check("changing Greaseweazle is flagged", (await page.textContent("#gw-banner")).includes("Still connected"));
