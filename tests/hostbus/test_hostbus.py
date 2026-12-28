@@ -140,6 +140,68 @@ class Tests:
         text, _ = self.run("*CAT", pc=["100 hold"])
         assert 20000 <= self.times(text, "the BBC has the drive")[0] < 20500, text
 
+    # However the drive is set up (drive.c's fit())
+
+    def at_place(self, place, adfs):
+        """place: select 0 to 2, 3 for a PC's drive A, or 4 for a drive that is
+        set as select 0 beyond the twist"""
+        options = ["-place0", str(place)]
+        if adfs:
+            text, disc = self.run("*ADFS", "*MOUNT 0", "*SAVE ONE 8000+4000", "*LOAD ONE 3000", "*SAVE TWO 3000+4000", dfs=self.adfs,
+                                  disc=side_by_side(adfs_disc(80, 2)), ending=".adl", options=options, usb=False)
+            image, rom = one_after_other(disc), self.adfs.read_bytes()
+            assert map_is_right(image) and adfs_files(image) == {"ONE": rom, "TWO": rom}, text
+            return
+        for dfs in (self.dfs8271, self.dfs1770):
+            text, disc = self.run("*SAVE ONE 8000+300", "*DELETE F2", "*COMPACT", "*LOAD ONE 3000", "*SAVE TWO 3000+300", dfs=dfs, options=options, usb=False)
+            files, wanted = files_of(disc), files_of(self.disc)
+            assert files.pop("ONE") == files.pop("TWO") == dfs.read_bytes()[:0x300], text
+            del wanted["F2"]
+            assert files == wanted, text
+
+    def test_double_step(self):
+        """A disc of 40 tracks in a drive of 80, with two steps for each track,
+        and a PC that counts the drive's own."""
+        disc = bytearray(make_disc(self.files[:4], "FORTY")[:40 * TRACK])
+        disc[262:264] = bytes([disc[262] & 0xFC | 1, 0x90])  # 400 sectors
+        for dfs in (self.dfs8271, self.dfs1770):
+            text, after = self.run("*SAVE ONE 8000+300", "*DELETE F2", "*COMPACT", "*LOAD ONE 3000", "*SAVE TWO 3000+300", "*SAVE BIG 3000+4B00", "*CAT",
+                                   dfs=dfs, disc=disc, options=["-of40", "-double"], usb=False)
+            files, wanted = files_of(after[:40 * TRACK]), files_of(disc)
+            assert files.pop("ONE") == files.pop("TWO") == dfs.read_bytes()[:0x300] and len(files.pop("BIG")) == 0x4B00, text
+            del wanted["F2"]
+            assert files == wanted, text
+        text, after = self.run("*ADFS", "*MOUNT 0", "*SAVE ONE 8000+4000", "*LOAD ONE 3000", "*SAVE TWO 3000+4000", dfs=self.adfs,
+                               disc=side_by_side(adfs_disc(40, 2)), ending=".adl", options=["-of40", "-double"], usb=False)
+        image, rom = one_after_other(after[:len(after) // 2]), self.adfs.read_bytes()
+        assert map_is_right(image) and adfs_files(image) == {"ONE": rom, "TWO": rom}, text
+
+    def test_double_step_is_off(self):
+        """It is never done unless it is asked for."""
+        disc = make_disc(self.files[:4], "FORTY")[:40 * TRACK]
+        for dfs in (self.dfs8271, self.dfs1770):
+            text, _ = self.run("*CAT", "*LOAD F3 3000", dfs=dfs, disc=disc, options=["-of40"], usb=False)
+            assert "FORTY" in text and re.search(r"(?i)dis[ck] (fault|error)", text), text
+
+    def test_place_too_fast(self):
+        """A drive that turns at 360 rpm: nothing is read or written."""
+        for dfs in (self.dfs8271, self.dfs1770):
+            text, disc = self.run("*SAVE ONE 8000+300", dfs=dfs, options=["-place0", "1", "-fast", "-minutes", "1"], pc=["40000 status"], code=1)
+            (_, status), = self.statuses(text)
+            assert disc == self.disc and "FAULT: the drive turns too fast" in rig_status.report(status), text
+
+    def two_drives(self, places):
+        """The first is the BBC's drive 0, and the other its drive 1."""
+        place0, place1 = places
+        other = make_disc([("OTHER", 0, 0, bytes(range(256)))], "DISCB")
+        path = self.folder / f"second{place0}{place1}.ssd"
+        path.write_bytes(other)
+        for dfs in (self.dfs8271, self.dfs1770):
+            text, disc = self.run("*LOAD :1.$.OTHER 3000", "*SAVE :0.$.COPY 3000+100", "*CAT 1", "*SAVE :1.$.F0 3000+100", "*LOAD :1.$.F0 4000",
+                                  "*SAVE :0.$.AGAIN 4000+100", dfs=dfs, options=["-1", path, "-place0", str(place0), "-place1", str(place1)], usb=False)
+            files = files_of(disc)
+            assert "DISCB" in text and files["COPY"] == files["AGAIN"] == bytes(range(256)) and len(files["F0"]) == 9000, text
+
     def test_unplug(self):
         text, _ = self.run("*CAT", pause(25), pc=["100 hold", "3000 unplug", "9000 plug", "9500 read 3"])
         assert self.times(text, "the BBC has the drive") == [3000], text
@@ -216,7 +278,7 @@ class Tests:
             assert has[0][0] - taken < 100 and first.handovers == 1 and first.flags == wants | 1, text
             assert first.idle_ms == 0 and 599000 < first.free_in_ms <= 600000, text
             # DFS has read the catalogue, sectors 0 and 1 of track 0.
-            assert getattr(last, own) in [(3, 1, 0, 0, 0, sector, 0) for sector in (0, 1)], text
+            assert getattr(last, own) in [(3, 1, 0x20, 0, 0, sector, 0) for sector in (0, 1)], text
             # The motor is off, and 10 s are to go.
             assert last.flags == 0 and last.free_in_ms > QUIET_MS - 100, text
             assert all(getattr(s, other).state == 0 and s.resets == 0 for _, s in seen), text
@@ -227,13 +289,13 @@ class Tests:
         text, _ = self.run("*CAT", "!RESET", 'PRINT "HELLO"', pause(4), pc=["10500 watch 60"])
         reset, = self.times(text, "the BBC is ")
         after = [s for ms, s in self.statuses(text) if ms > reset]
-        assert after and all((s.owner, s.flags, s.free_in_ms, s.resets) == (4, 0, 0, 1) for s in after), text
+        assert after and all((s.owner, s.flags, s.free_in_ms, s.resets) == (5, 0, 0, 1) for s in after), text
         # With no disc it waits for its motor, and has asked for nothing yet.
         text, _ = self.run("*CAT", pause(3), options=["-in", "4000000", "-reset", "30000"], pc=["25000 status", "31000 status"], dfs=self.dfs1770)
         (_, before), (_, after) = self.statuses(text)
-        assert (before.owner, before.flags, before.chip_1770.state) == (3, 5, 0) and (after.owner, after.resets) == (4, 1), text
+        assert (before.owner, before.flags, before.chip_1770.state) == (3, 5, 0) and (after.owner, after.resets) == (5, 1), text
         # The disc goes in the middle of a load.
-        text, _ = self.run("*LOAD F7 3000", pause(3), options=["-out", "11500", "-reset", "20000"], pc=["19000 status", "21000 status"], dfs=self.dfs1770)
+        text, _ = self.run("*LOAD F7 3000", pause(3), options=["-out", "12600", "-reset", "20000"], pc=["19000 status", "21000 status"], dfs=self.dfs1770)
         before, after = [rig_status.about_chip(s.chip_1770) for _, s in self.statuses(text)]
         assert before.startswith("read (") and before.endswith(": under way") and after.endswith(": called off"), text
 
@@ -241,7 +303,7 @@ class Tests:
         """DFS isn't let write into the wrong disc: &10"""
         text, _ = self.run("*DELETE F7", 'X=OPENOUT"NEW":FORI%=1TO300:BPUT#X,1:NEXT', pause(25),
                            "FORI%=1TO600:BPUT#X,2:NEXT:CLOSE#X", pause(8), pc=["17000 SWAP", "19500 watch 340"], swap=self.same_cycle)
-        assert any("write (drive 0, side 0, track 25, sector 5): done, result &10" in rig_status.report(s) for _, s in self.statuses(text)), text
+        assert any("write (drive 0 at select 1, side 0, track 25, sector 5): done, result &10" in rig_status.report(s) for _, s in self.statuses(text)), text
 
     def test_status_tool(self):
         """rig_status.py's own part: every change is told, once."""
@@ -253,7 +315,7 @@ class Tests:
             told += lines
             was = status
         assert told[0].startswith("The drive: USB, idle for ") and "The drive: the 8271, using it" in told, told
-        assert "8271: read (drive 0, side 0, track 0, sector 0): done, result &00" in told, told
+        assert "8271: read (drive 0 at select 1, side 0, track 0, sector 0): done, result &00" in told, told
 
     # The 1770
 
@@ -449,10 +511,13 @@ def main():
         names = [name for name in dir(tests) if name.startswith("test_")]
         runs = [(name, getattr(tests, name)) for name in names]
         runs += [(f"random {seed}", partial(tests.random_run, seed)) for seed in range(24)]
-        runs += [(f"1770 disc out at {ms} ms", partial(tests.disc_out, ms)) for ms in range(11000, 12900 if master else 13400, 340)]
+        # The first look for the drive takes 1.1 s of these.
+        runs += [(f"1770 disc out at {ms} ms", partial(tests.disc_out, ms)) for ms in range(11800, 13500, 280)]
         runs += [(f"reset at {ms} ms, the PC at it", partial(tests.reset_while_the_pc_is_at_it, ms)) for ms in range(150, 1100, 90)]
         for dfs in (tests.dfs8271, tests.dfs1770):
-            runs += [(f"reset at {ms} ms, {dfs.name}", partial(tests.reset_in_the_middle, dfs, ms)) for ms in range(1500, 5000, 211)]
+            runs += [(f"reset at {ms} ms, {dfs.name}", partial(tests.reset_in_the_middle, dfs, ms)) for ms in range(1500, 6100, 211)]
+        runs += [(f"place {place}, {'ADFS' if adfs else 'DFS'}", partial(tests.at_place, place, adfs)) for place in range(5) for adfs in (False, True)]
+        runs += [(f"places {places}", partial(tests.two_drives, places)) for places in ((0, 1), (0, 2), (3, 1))]
         if len(argv) > 3:
             runs = [(name, run) for name, run in runs if argv[3] in name]
         # The longest first, so that no processor is left with one at the end

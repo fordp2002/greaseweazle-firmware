@@ -40,6 +40,7 @@ static void run_us(uint32_t us)
         clock_us += 2;
         flux_run();
         flux_core0();
+        (void)real_index(); /* as hostbus.c does all the time */
     }
 }
 
@@ -624,8 +625,18 @@ static void test_drive(void)
 
     doing = "the drive";
     new_disc(FALSE);
+    run_us(500000);
+    CHECK(!real_too_fast());
+    fitted[0].fast = TRUE;
+    run_us(500000);
+    CHECK(real_too_fast());
+    fitted[0].fast = FALSE;
+    run_us(500000);
+    CHECK(!real_too_fast());
     disc()->head = 47;
-    CHECK(real_home() && (disc()->head == 0));
+    for (i = 0; !real_track0() && (i < 90); i++)
+        real_step(-1, 0);
+    CHECK((i == 47) && (disc()->head == 0));
     for (i = 0; i < ARRAY_SIZE(rates); i++) {
         unsigned int j, us = rates[i] ? rates[i] : 6000;
 
@@ -649,7 +660,8 @@ static void test_drive(void)
             real_step((i & 4) ? 1 : -1, 6000);
         } else {
             disc()->head = 3;
-            CHECK(real_home());
+            while (!real_track0())
+                real_step(-1, 0);
         }
         began = settle.moved;
         ask(writes ? I8271_OP_WRITE : I8271_OP_READ, disc()->head, i / 4, 1,

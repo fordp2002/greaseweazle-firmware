@@ -8,6 +8,9 @@ A Spectrum Next, a BBC Master's 1 MHz bus and a Commodore serial bus use the sam
 different ways. A setting in flash says which one is there. The design is in `hardware/greaseweazle-next/STUDY.md`
 §3 in the `test-code` branch, and the command in `docs/LOGICAL_MODE.md` (`PARAMS_HOST`).
 
+The record also has the options. There is one: `HOST_DOUBLE_STEP`, two steps for each track, for 40-track discs in an
+80-track drive (`hardware/next-fdc/bus1mhz/README.md`, *The drive*). The MODE button leaves it as it is.
+
 | File | What |
 |---|---|
 | `host_select.c`, `.h` | The logic: the host's reset, a Next's code and its proof, finding out that this isn't the 1 MHz bus, and the record in flash. No hardware in it |
@@ -21,6 +24,7 @@ It is used by these, in the image with a host bus (`-bbcfdc`) only:
 | `src/host_setting.c` | Core 0: the setting, the command and the restart |
 | `src/mcu/rp2350/host_store.c` | The record: the last 4 kB of the flash |
 | `src/mcu/rp2350/bbcfdc_core1.c` | Core 1: looks at the pins, and starts and stops the 1 MHz bus |
+| `src/mcu/rp2350/c1541_core1.c` | Core 1: the 1541 (`hardware/next-fdc/drive_1541`) |
 
-**No controller for the Next is built yet.** Its code is read and reported, and the board stays idle. The same goes for
-the 1541 setting: the 1541 has images of its own.
+**Of the Next's controllers, only the 1541 (code 5) is built.** Any other code is read and reported, and the board stays
+idle.

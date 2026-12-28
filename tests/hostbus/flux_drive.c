@@ -1,11 +1,11 @@
 /*
  * flux_drive.c
  *
- * The real thing, on drive.c's drive: src/floppy_host.c, and the FDC engine
+ * The real thing, on drive.c's drives: src/floppy_host.c, and the FDC engine
  * (hardware/next-fdc/fdc_engine) on core 1, with a disc of flux cells, for
  * this folder's tests. Around them, here, are:
  *
- * - what floppy_host.c uses of floppy.c, cut down to this one drive;
+ * - what floppy_host.c uses of floppy.c, cut down;
  * - the disc: every track as 2 us cells, made from drive.c's bytes when the
  *   head first comes to it, and read back into bytes by a decoder of its own
  *   (not the engine's) when something wants those;
@@ -17,6 +17,9 @@
  * (rig.c). Then the reader's FIFO holds 8 flux times, as the PIO's does, and
  * the engine has only the time that they leave it. What it needs is from
  * time_engine.py: so much for each look at the FIFO, and more for each flux.
+ *
+ * With WORLD_1541, core 1 has a 1541 in its loop too, and the disc's flux comes
+ * from the test (test_1541.c).
  *
  * It watches that nothing is written, stepped or switched when it shouldn't
  * be. The caller runs flux_run() as time passes, and flux_core0() before
@@ -37,13 +40,17 @@
 
 #define CELLS       100000u      /* of 2 us in a turn */
 #define INDEX_CELLS 2000u
-#define CELL_US     2u
 
-static uint8_t cells[2][TD_TRACKS][CELLS];
-static enum { AS_BYTES, AS_CELLS, WRITTEN } track_is[2][TD_TRACKS];
+/* Thirds of a 50 MHz tick: a cell, in a drive that turns at 360 rpm or 300,
+ * and the time now */
+#define CELL_TIME (fitted[phys.which].fast ? 250u : 300u)
+#define NOW       (clock_us * 150ull)
+
+static uint8_t cells[2][2][TD_TRACKS][CELLS];
+static enum { AS_BYTES, AS_CELLS, WRITTEN } track_is[2][2][TD_TRACKS];
 
 static struct {
-    uint32_t since;              /* cells are done up to here, in us */
+    uint64_t since;              /* cells are done up to here */
     uint32_t at;                 /* the cell under the head */
     bool_t was_turning;
 } platter;
@@ -82,19 +89,19 @@ static uint32_t pattern_of(uint32_t byte, bool_t mfm, uint32_t *last)
 
 static uint8_t *cells_under_head(void)
 {
-    unsigned int side = phys.side, cyl = disc()->head;
+    unsigned int drive = phys.which, side = phys.side, cyl = disc()->head;
 
-    if (track_is[side][cyl] == AS_BYTES) {
+    if (track_is[drive][side][cyl] == AS_BYTES) {
         const td_track_t *t = under_head();
-        uint8_t *to = cells[side][cyl];
+        uint8_t *to = cells[drive][side][cyl];
         uint32_t last = 0;
         int i;
 
         for (i = 0; i < (t->mfm ? WD1770_TRACK_BYTES : TD_FM_BYTES); i++)
             to = put_cells(to, pattern_of(t->byte[i], t->mfm, &last), t->mfm);
-        track_is[side][cyl] = AS_CELLS;
+        track_is[drive][side][cyl] = AS_CELLS;
     }
-    return cells[side][cyl];
+    return cells[drive][side][cyl];
 }
 
 /* A byte from its cells, FM's or MFM's */
@@ -205,18 +212,19 @@ static unsigned int find_sectors(const uint8_t *track, bool_t mfm,
 static void flux_to_bytes(void)
 {
     static struct found_sector f[64];
-    unsigned int side, cyl, i, nr, mfm;
+    unsigned int drive, at, i, nr, mfm;
 
-    for (side = 0; side < 2; side++) for (cyl = 0; cyl < TD_TRACKS; cyl++) {
-        td_track_t *t = &disc()->track[side][cyl];
+    for (drive = 0; drive < 2; drive++) for (at = 0; at < 2 * TD_TRACKS; at++) {
+        unsigned int side = at / TD_TRACKS, cyl = at % TD_TRACKS;
+        td_track_t *t = &td.drive[drive].track[side][cyl];
         uint8_t data[16 * 256] = { 0 };
         uint32_t there = 0, bad = 0;
 
-        if (track_is[side][cyl] != WRITTEN)
+        if (track_is[drive][side][cyl] != WRITTEN)
             continue;
-        track_is[side][cyl] = AS_BYTES;
+        track_is[drive][side][cyl] = AS_BYTES;
         for (mfm = 0; mfm < 2; mfm++) {
-            nr = find_sectors(cells[side][cyl], mfm, f, 64);
+            nr = find_sectors(cells[drive][side][cyl], mfm, f, 64);
             for (i = 0; i < nr; i++) {
                 unsigned int r = f[i].id[2];
                 if ((r >= 16) || (f[i].id[3] != 1))
@@ -251,6 +259,7 @@ static void flux_forget(void)
 /* ---- fdc_hal.c's calls ---- */
 
 static fdc_hal_t reader, writer;
+static struct { uint32_t count; time_t trigger_time; } pulse;
 
 #ifdef WORLD_RIG
 #define RX_FIFO     8
@@ -377,6 +386,8 @@ int fdc_hal_read(fdc_hal_t *h, uint32_t *intervals, int max)
 void fdc_hal_write_rate(fdc_hal_t *h, uint32_t rate)
 {
     (void)h;
+    if (fitted[phys.which].fast)
+        violation("a write in a drive that is too fast");
     if ((rate != 125000) && (rate != 250000))
         violation("a write at the wrong rate");
     tx.cells = (rate == 125000) ? 2 : 1;
@@ -385,7 +396,7 @@ void fdc_hal_write_rate(fdc_hal_t *h, uint32_t rate)
 void fdc_hal_write_start(fdc_hal_t *h)
 {
     (void)h;
-    if (!tx.pins || !phys.host_has || (phys.unit != UNIT))
+    if (!tx.pins || !phys.host_has || ((td.selected != 1) && (td.selected != 2)))
         violation("a write with no right to the drive");
     if (disc()->protected)
         violation("a write to a protected disc");
@@ -428,24 +439,36 @@ void fdc_plat_write_pins(bool fdc)
 
 /* ---- Time passes ---- */
 
-static void one_cell(uint32_t us)
+#ifdef WORLD_1541
+static void gcr_cell(uint32_t ticks);
+#endif
+
+static void one_cell(uint32_t ticks)
 {
     uint8_t *cell;
 
     if (++platter.at == CELLS) {
         platter.at = 0;
         phys.index++;
+        pulse.trigger_time = clock_us;
     }
     if (!tx.on && !rx.on)
         return;
+#ifdef WORLD_1541
+    if (rx.on)
+        gcr_cell(ticks);
+    if (tx.on)
+        violation("a write");
+    return;
+#endif
     cell = &cells_under_head()[platter.at];
     if (tx.on) {
         *cell = write_cell();
-        track_is[phys.side][disc()->head] = WRITTEN;
+        track_is[phys.which][phys.side][disc()->head] = WRITTEN;
     }
     if (rx.on && *cell) {
         if (rx.n < RX_FIFO)
-            rx.time[rx.n++] = us * 50;
+            rx.time[rx.n++] = ticks;
 #ifdef WORLD_RIG
         else if (!tx.pins)
             violation("the engine was too slow, and has lost flux");
@@ -453,11 +476,22 @@ static void one_cell(uint32_t us)
     }
 }
 
+/* Has core 1 something to do besides the engine's jobs? */
+#ifdef WORLD_1541
+#define CORE1_ALWAYS TRUE
+bool c1541_core1_poll(void);
+#else
+#define CORE1_ALWAYS FALSE
+#endif
+
 static void core1_main(void)
 {
     fdc_ctrl_init(&reader, &writer, 50000000);
     for (;;) {
-        (void)fdc_ctrl_poll();
+#ifdef WORLD_1541
+        if (c1541_core1_poll())
+#endif
+            (void)fdc_ctrl_poll();
         core1_yield();
     }
 }
@@ -488,16 +522,16 @@ static void flux_run(void)
 
     if (turning()) {
         if (!platter.was_turning)
-            platter.since = clock_us;
-        for (; clock_us - platter.since >= CELL_US; platter.since += CELL_US)
-            one_cell(platter.since);
+            platter.since = NOW;
+        for (; NOW - platter.since >= CELL_TIME; platter.since += CELL_TIME)
+            one_cell(platter.since / 3);
     } else if (tx.on) {
         /* The writer goes on, but nothing passes. */
         if (!platter.was_turning)
-            for (; clock_us - platter.since >= CELL_US; platter.since += CELL_US)
+            for (; NOW - platter.since >= CELL_TIME; platter.since += CELL_TIME)
                 (void)write_cell();
         else
-            platter.since = clock_us;
+            platter.since = NOW;
     }
     platter.was_turning = turning();
 
@@ -511,11 +545,11 @@ static void flux_run(void)
         if (!_setjmp(core0_at))
             swapcontext(&core0_context, &core1_context);
         return;
-    } else if (fdc_job.seq == fdc_job.done) {
-        return;
     }
+    if (!CORE1_ALWAYS && (fdc_job.seq == fdc_job.done))
+        return;
     /* With no disc, there is little to see. */
-    if (!turning() && !tx.on && (clock_us - core1_ran < 50))
+    if (!CORE1_ALWAYS && !turning() && !tx.on && (clock_us - core1_ran < 50))
         return;
     if (!engine_ready())
         return;
@@ -531,18 +565,23 @@ static void flux_run(void)
 #define time_since(x) time_diff(x, time_now())
 #define time_us(x) (x)
 #define LOW 0
+/* As in floppy_logical.c */
+#define lg_gcr_zone_rate(track) \
+    ((track) <= 17 ? 308 : (track) <= 24 ? 286 : (track) <= 30 ? 267 : 250)
 #define HIGH 1
 #define act_led(on) ((void)(on))
 
 static int bus_type = BUS_IBMPC; /* the PC's */
 static int unit_nr = -1;
-static bool_t motor_is_on;
+static bool_t motors[2];         /* a PC's two, or [0] for all of Shugart's */
 static struct { bool_t armed; } watchdog;
 static struct { bool_t dir, head; } pins;
 #define read_pin(pin) pins.pin
 #define write_pin(pin, level) (pins.pin = (level), lines_out())
-#define get_trk0() ((phys.unit == UNIT) && (disc()->head == 0) ? LOW : HIGH)
-#define get_wrprot() ((phys.unit == UNIT) && disc()->protected ? LOW : HIGH)
+#define get_trk0() (track0() ? LOW : HIGH)
+#define get_wrprot() ((td.selected != 0) && disc()->protected ? LOW : HIGH)
+#define IRQ_global_disable() ((void)0)
+#define IRQ_global_enable() ((void)0)
 
 static const struct gw_delay factory_delay_params = {
     .select_delay = 10, .step_delay = 10000, .seek_settle = 15,
@@ -590,12 +629,34 @@ static void check_still(const char *what)
         violation(what);
 }
 
+/* As in floppy.c */
 static void lines_out(void)
 {
-    if ((unit_nr != phys.unit) || (motor_is_on != td.motor)
+    static const uint8_t pc_select[] = { 14, 12 }, pc_motor[] = { 10, 16 };
+    static const uint8_t shugart_select[] = { 10, 12, 14 };
+    bool_t was[ARRAY_SIZE(wire_low)];
+    int place = unit_nr;
+
+    memcpy(was, wire_low, sizeof(was));
+    memset(wire_low, 0, sizeof(wire_low));
+    if (bus_type == BUS_IBMPC) {
+        if (motors[0])
+            wire_low[pc_motor[0]] = TRUE;
+        if (motors[1])
+            wire_low[pc_motor[1]] = TRUE;
+        if (unit_nr >= 0)
+            wire_low[pc_select[unit_nr]] = TRUE;
+        place = (unit_nr < 0) ? -1 : (unit_nr == 0) ? HP_PC_A : HP_DS1;
+    } else {
+        if (motors[0])
+            wire_low[16] = TRUE;
+        if (unit_nr >= 0)
+            wire_low[shugart_select[unit_nr]] = TRUE;
+    }
+    if (memcmp(was, wire_low, sizeof(was)) || (place != phys.unit)
         || (pins.head != (bool_t)phys.side)) {
         check_still("the drive's lines have changed during a write");
-        set_lines(unit_nr, motor_is_on, pins.head);
+        set_wires(place, pins.head);
     }
 }
 
@@ -617,9 +678,10 @@ static uint8_t drive_select(uint8_t nr)
 
 static uint8_t drive_motor(uint8_t nr, bool_t on)
 {
-    (void)nr;
-    if (motor_is_on != on) {
-        motor_is_on = on;
+    if (bus_type == BUS_SHUGART)
+        nr = 0;
+    if (motors[nr] != on) {
+        motors[nr] = on;
         lines_out();
         delay_us(delay_params.motor_delay * 1000u);
     }
@@ -628,7 +690,7 @@ static uint8_t drive_motor(uint8_t nr, bool_t on)
 
 static void _set_bus_type(uint8_t type)
 {
-    motor_is_on = FALSE;
+    motors[0] = motors[1] = FALSE;
     unit_nr = -1;
     lines_out();
     bus_type = type;
@@ -668,22 +730,27 @@ static void flux_core0(void)
 #define ST_command_wait 1
 static int floppy_state;
 static uint32_t u_cons, u_prod;
-static struct { uint32_t count; } pulse;
 #define index (*(pulse.count = phys.index, &pulse))
 #define floppy_host_take real_take
 #define floppy_host_release real_release
 #define floppy_host_watchdog_off real_watchdog_off
 #define floppy_host_drop_command real_drop_command
 #define floppy_host_lines real_lines
-#define floppy_host_home real_home
+#define floppy_host_track0 real_track0
+#define floppy_host_always_selected real_always_selected
 #define floppy_host_step real_step
 #define floppy_host_index real_index
+#define floppy_host_too_fast real_too_fast
 #define floppy_host_protected real_protected
 #define floppy_host_job_start real_job_start
 #define floppy_host_job_poll real_job_poll
 #define floppy_host_1770_start real_1770_start
 #define floppy_host_1770_poll real_1770_poll
 #define floppy_host_job_abort real_job_abort
+#define floppy_host_1541_start real_1541_start
+#define floppy_host_1541_poll real_1541_poll
+#define floppy_host_1541_sector real_1541_sector
+#define floppy_host_1541_found real_1541_found
 #include "../../src/floppy_host.c"
 #undef index
 #undef ST_command_wait
@@ -692,15 +759,21 @@ static struct { uint32_t count; } pulse;
 #undef floppy_host_watchdog_off
 #undef floppy_host_drop_command
 #undef floppy_host_lines
-#undef floppy_host_home
+#undef floppy_host_track0
+#undef floppy_host_always_selected
 #undef floppy_host_step
 #undef floppy_host_index
+#undef floppy_host_too_fast
 #undef floppy_host_protected
 #undef floppy_host_job_start
 #undef floppy_host_job_poll
 #undef floppy_host_1770_start
 #undef floppy_host_1770_poll
 #undef floppy_host_job_abort
+#undef floppy_host_1541_start
+#undef floppy_host_1541_poll
+#undef floppy_host_1541_sector
+#undef floppy_host_1541_found
 
 /*
  * Local variables:

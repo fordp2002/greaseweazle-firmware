@@ -8,8 +8,8 @@
  * for the PC's FDC commands. The two never use the engine at once: hostlink.c
  * gives the drive to one bus at a time.
  *
- * - The host has a drive bus of its own (HOST_BUS_TYPE) and its own delays.
- *   The PC's are put back when it lets go, and its side, but not where the PC's heads were:
+ * - The host's drives may be wired in any way (HP_*, which hostbus.c finds
+ *   out), and it has its own delays. The PC's bus type and delays are put back when it lets go, and its side, but not where the PC's heads were:
  *   those have moved, so the PC's next seek finds track 0 again.
  * - A job waits, without holding up core 0, for the head to settle, and a
  *   write for the spindle too (floppy_settle.c).
@@ -30,13 +30,12 @@
 
 #include "hostbus.h"
 
-#ifndef HOST_BUS_TYPE
-#define HOST_BUS_TYPE BUS_SHUGART
-#endif
-
 /* The step time if the controller leaves it to the drive, and to find
  * track 0 after another bus has had the drive */
 #define HOST_STEP_US 6000
+
+/* A turn at 360 rpm is 167 ms, and at 300 rpm 200 ms. */
+#define FAST_TURN_MS 183
 
 /* An 8271's job: the reply's head, an entry for each sector, and the data */
 #define HOST_BUF_SZ (sizeof(struct fdc_result) \
@@ -59,9 +58,17 @@ static struct {
     bool_t no_disc;
     uint32_t pulses;             /* index.count, and when it last changed */
     time_t pulsed;
+    uint32_t turn_nr;            /* floppy_host_index(), when that pulse */
+    time_t turn_time;            /* came, and the turn before it. 0: not */
+    uint32_t turn;               /* known */
     i8271_request_t request;     /* the 8271's */
     uint8_t buf[HOST_BUF_SZ] aligned(4);
 } host;
+
+/* A 1541's track */
+#define C1541_SECTORS 21
+static uint8_t track_1541[sizeof(struct fdc_result) + C1541_SECTORS
+                          * (sizeof(struct fdc_sector) + 256)] aligned(4);
 
 /* ---- The drive ---- */
 
@@ -74,7 +81,7 @@ void floppy_host_take(void)
     /* hostbus.c waits for the motor itself, by the index pulses. */
     delay_params.motor_delay = 0;
     delay_params.step_delay = HOST_STEP_US;
-    _set_bus_type(HOST_BUS_TYPE); /* and everything off, the watchdog too */
+    _set_bus_type(BUS_SHUGART); /* and everything off, the watchdog too */
 }
 
 void floppy_host_release(void)
@@ -97,19 +104,33 @@ void floppy_host_drop_command(void)
     act_led(FALSE);
 }
 
-void floppy_host_lines(int nr, bool_t motor, unsigned int side)
+/* The motor of the selected drive. HP_PC_A has pin 14 as its select, and its
+ * motor is on pin 10 behind the cable's twist, but on pin 16 if it's a drive
+ * set to be the third on a straight cable: so both. */
+static void host_motor(bool_t on)
 {
+    (void)drive_motor(unit_nr, on);
+    if (bus_type == BUS_IBMPC)
+        (void)drive_motor(unit_nr ^ 1, on);
+}
+
+void floppy_host_lines(int place, bool_t motor, unsigned int side)
+{
+    int type = (place == HP_PC_A) ? BUS_IBMPC : BUS_SHUGART;
+    int nr = (place == HP_PC_A) ? 0 : place;
+
     /* A drive's heads still erase for a moment after a write. */
     op_delay_wait(DELAY_head);
-    if ((nr < 0) || ((unit_nr >= 0) && (nr != unit_nr))) {
-        if (unit_nr >= 0)
-            (void)drive_motor(unit_nr, FALSE);
+    if ((unit_nr >= 0) && ((nr != unit_nr) || (type != bus_type))) {
+        host_motor(FALSE);
         drive_deselect();
     }
-    if (nr < 0)
+    if (place < 0)
         return;
+    if (type != bus_type)
+        _set_bus_type(type);
     (void)drive_select(nr);
-    (void)drive_motor(nr, motor);
+    host_motor(motor);
     if (read_pin(head) != side) {
         write_pin(head, side);
         op_delay_async(DELAY_write, delay_params.pre_write);
@@ -122,17 +143,21 @@ static void host_moved(void)
     op_delay_async(DELAY_read | DELAY_write, delay_params.seek_settle * 1000u);
 }
 
-bool_t floppy_host_home(void)
+bool_t floppy_host_track0(void)
 {
-    int nr;
-
-    op_delay_wait(DELAY_seek);
-    delay_params.step_delay = HOST_STEP_US;
-    step_dir_out();
-    for (nr = 0; (nr < 256) && (get_trk0() != LOW); nr++)
-        step_once();
-    host_moved();
     return get_trk0() == LOW;
+}
+
+bool_t floppy_host_always_selected(void)
+{
+    int nr = unit_nr;
+    bool_t answers;
+
+    drive_deselect();
+    delay_us(delay_params.select_delay);
+    answers = (get_trk0() == LOW);
+    (void)drive_select(nr);
+    return answers;
 }
 
 void floppy_host_step(int dir, uint32_t step_us)
@@ -146,7 +171,24 @@ void floppy_host_step(int dir, uint32_t step_us)
 
 uint32_t floppy_host_index(void)
 {
-    return index.count;
+    uint32_t nr;
+    time_t t;
+
+    IRQ_global_disable();
+    nr = index.count;
+    t = index.trigger_time;
+    IRQ_global_enable();
+    if (nr != host.turn_nr) {
+        host.turn = (nr - host.turn_nr == 1) ? time_diff(host.turn_time, t) : 0;
+        host.turn_nr = nr;
+        host.turn_time = t;
+    }
+    return nr;
+}
+
+bool_t floppy_host_too_fast(void)
+{
+    return (host.turn != 0) && (host.turn < time_ms(FAST_TURN_MS));
 }
 
 bool_t floppy_host_protected(void)
@@ -419,6 +461,56 @@ void floppy_host_1770_poll(unsigned int given,
     __sync_synchronize(); /* the bytes after */
     progress->size = c->size;
     progress->result = c->result; /* WD1770_*, as the engine's */
+}
+
+/* ---- The 1541's ---- */
+
+void floppy_host_1541_start(unsigned int track)
+{
+    struct fdc_req *q = &fdc_job.req;
+
+    memset(q, 0, sizeof(*q));
+    q->encoding = FDC_LENC_C64_GCR;
+    q->flags = FDC_LFLAG_ANY_HEAD;
+    q->rate_kbps = lg_gcr_zone_rate(track);
+    q->cyl_id = track;
+    q->nr_sectors = (track <= 17) ? 21 : (track <= 24) ? 19
+        : (track <= 30) ? 18 : 17;
+    q->size_code = 1;
+    host_job(FDC_OP_READ, FALSE, FALSE);
+    fdc_job.buf = track_1541;
+}
+
+bool_t floppy_host_1541_poll(void)
+{
+    return host_job_over();
+}
+
+bool_t floppy_host_1541_found(void)
+{
+    return ((const struct fdc_result *)track_1541)->last_c
+        == fdc_job.req.cyl_id;
+}
+
+uint8_t floppy_host_1541_sector(unsigned int sector, uint8_t *data)
+{
+    const struct fdc_result *res = (const struct fdc_result *)track_1541;
+    const struct fdc_sector *e = (const struct fdc_sector *)(res + 1);
+
+    if (host.no_disc || (res->status != FDC_ACK_OKAY))
+        return 74;
+    if (sector >= res->nr_sectors)
+        return 20;
+    switch (e[sector].status) {
+    case FDC_LSEC_OK:
+        memcpy(data, (const uint8_t *)(e + res->nr_sectors) + sector * 256,
+               256);
+        return 0;
+    case FDC_LSEC_DATA_CRC: return 23;
+    case FDC_LSEC_NO_DATA:  return 22;
+    case FDC_LSEC_ID_CRC:   return 27;
+    default:                return (res->last_c == 0) ? 21 : 20;
+    }
 }
 
 /*

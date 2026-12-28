@@ -62,7 +62,7 @@ bool_t hostlink_in_use(void)
     return in_use_now;
 }
 
-_Static_assert(sizeof(struct gw_params_host) == 4, "as the protocol says");
+_Static_assert(sizeof(struct gw_params_host) == 6, "as the protocol says");
 
 void bbcfdc_core1_host(uint8_t *state, uint8_t *code)
 {
@@ -110,20 +110,30 @@ static void press(void)
 int main(void)
 {
     struct gw_params_host ph;
+    uint8_t opts;
     int i;
 
     memset(flash, 0xff, sizeof(flash));
     host_setting_init();
     CHECK(host_setting_in_use() == HOST_NEXT);
-    CHECK(host_setting_store(HOST_NEXT) && (writes == 0));
+    CHECK(host_setting_store(HOST_NEXT, 0) && (writes == 0));
 
-    CHECK(host_setting_store(HOST_BUS1MHZ) && (writes == 1));
-    CHECK(host_setting_store(HOST_BUS1MHZ) && (writes == 1));
+    CHECK(host_setting_store(HOST_BUS1MHZ, 0) && (writes == 1));
+    CHECK(host_setting_store(HOST_BUS1MHZ, 0) && (writes == 1));
     host_setting_get(&ph);
     CHECK((ph.setting == HOST_BUS1MHZ) && (ph.in_use == HOST_NEXT));
     CHECK((ph.state == HOST_NO_CODE) && (ph.code == HOST_CODE_NONE));
     CHECK(host_setting_in_use() == HOST_NEXT);
     host_setting_init();
+    CHECK(host_setting_in_use() == HOST_BUS1MHZ);
+    CHECK(host_setting_options() == 0);
+
+    /* An option alone is a change too, from the next power-up. */
+    CHECK(host_setting_store(HOST_BUS1MHZ, HOST_DOUBLE_STEP) && (writes == 2));
+    host_setting_get(&ph);
+    CHECK((ph.options == HOST_DOUBLE_STEP) && (ph.options_in_use == 0));
+    host_setting_init();
+    CHECK(host_setting_options() == HOST_DOUBLE_STEP);
     CHECK(host_setting_in_use() == HOST_BUS1MHZ);
 
     for (i = 0; i < 1000; i++) {
@@ -156,20 +166,21 @@ int main(void)
     run(3000);
     CHECK(led_changes > 4);
     run(3000);
-    CHECK((stored() == HOST_BUS1MHZ) && (restarts == 1) && !led);
+    CHECK((stored(&opts) == HOST_BUS1MHZ) && (restarts == 1) && !led);
     in_use_now = FALSE;
     press();
     run(5000);
-    CHECK((stored() == HOST_BUS1MHZ) && (restarts == 1) && !led);
+    CHECK((stored(&opts) == HOST_BUS1MHZ) && (restarts == 1) && !led);
     press();
     press();
     run(5000);
-    CHECK((stored() == HOST_1541) && (restarts == 2) && !led);
+    CHECK((stored(&opts) == HOST_1541) && (restarts == 2) && !led);
+    CHECK(opts == HOST_DOUBLE_STEP); /* the button leaves that alone */
     CHECK(host_setting_in_use() == HOST_BUS1MHZ);
-    CHECK(host_setting_store(HOST_BUS1MHZ));
+    CHECK(host_setting_store(HOST_BUS1MHZ, HOST_DOUBLE_STEP));
 
     broken = TRUE;
-    CHECK(!host_setting_store(HOST_1541));
+    CHECK(!host_setting_store(HOST_1541, 0));
     host_setting_get(&ph);
     CHECK(ph.setting == HOST_NEXT);
 

@@ -260,6 +260,10 @@ set(I8271 ${GW}/hardware/next-fdc/i8271)
 set(WD1770 ${GW}/hardware/next-fdc/wd1770)
 set(BUS1MHZ ${GW}/hardware/next-fdc/bus1mhz)
 set(HOST_SELECT ${GW}/hardware/next-fdc/host_select)
+# On a Commodore's serial bus, or if a Next's core asks for one, the same image
+# is a 1541 that reads (c1541_core1.c).
+set(DRIVE_1541 ${GW}/hardware/next-fdc/drive_1541)
+set(DOS_1541 ${GW}/tools/c1541_dos)
 set(FDC_VARIANTS fdc fdc-c1541 fdc-txtest fdc-echo)
 if(GW_BOARD STREQUAL "gw_next")
     list(APPEND FDC_VARIANTS bbcfdc)
@@ -288,9 +292,13 @@ foreach(variant ${FDC_VARIANTS})
             ${GW}/src/mcu/rp2350/host_store.c
             ${HOST_SELECT}/host_select.c ${HOST_SELECT}/host_button.c
             ${BUS1MHZ}/bbcfdc.c ${BUS1MHZ}/bus1mhz.c
-            ${I8271}/i8271.c ${WD1770}/wd1770.c ${WD1770}/acorn1770.c)
-        set(extra_name " + BBC Master 8271 and 1770")
-        set(extra_incs ${GW}/src/mcu/rp2350 ${BUS1MHZ} ${HOST_SELECT} ${I8271} ${WD1770})
+            ${I8271}/i8271.c ${WD1770}/wd1770.c ${WD1770}/acorn1770.c
+            ${GW}/src/mcu/rp2350/c1541_core1.c ${GW}/src/mcu/rp2350/iec_rp2350.c
+            ${DRIVE_1541}/drive_1541.c
+            ${DOS_1541}/dos.c ${DOS_1541}/iec.c ${DOS_1541}/iec_pio.c)
+        set(extra_name " + BBC Master 8271 and 1770, or a 1541")
+        set(extra_incs ${GW}/src/mcu/rp2350 ${BUS1MHZ} ${HOST_SELECT} ${I8271} ${WD1770}
+            ${DRIVE_1541} ${DOS_1541})
     else()
         # The ordinary FDC image: RS232 too.
         set(extra_defs ${RS232_DEFS})
@@ -338,6 +346,7 @@ foreach(variant ${FDC_VARIANTS})
         pico_generate_pio_header(greaseweazle_${v} ${GW}/tools/c1541_l1/l1.pio)
     elseif(variant STREQUAL "bbcfdc")
         pico_generate_pio_header(greaseweazle_${v} ${BUS1MHZ}/bus1mhz.pio)
+        pico_generate_pio_header(greaseweazle_${v} ${DOS_1541}/iec.pio)
         target_compile_definitions(greaseweazle_${v} PRIVATE
             BBCFDC_WIRING=ACORN1770_${GW_BBCFDC_WIRING})
         target_link_libraries(greaseweazle_${v} hardware_flash)
@@ -352,6 +361,7 @@ foreach(variant ${FDC_VARIANTS})
         ${GW}/src/mcu/rp2350/fdc_core1.c ${GW}/src/mcu/rp2350/c1541_listen.c
         ${GW}/src/mcu/rp2350/tx_test.c ${GW}/src/mcu/rp2350/echo_test.c
         ${GW}/src/mcu/rp2350/bbcfdc_core1.c ${GW}/src/mcu/rp2350/host_store.c
+        ${GW}/src/mcu/rp2350/c1541_core1.c ${GW}/src/mcu/rp2350/iec_rp2350.c ${DRIVE_1541}/drive_1541.c
         TARGET_DIRECTORY greaseweazle_${v}
         PROPERTIES COMPILE_OPTIONS "-iquote;${GW}/inc;-Wextra")
     target_include_directories(greaseweazle_${v} PRIVATE ${FDC_ENGINE}/src ${extra_incs})

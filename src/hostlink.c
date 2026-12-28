@@ -418,7 +418,8 @@ static void host_bus(void)
 
 _Static_assert((HBO_USB == HL_USB) && (HBO_RS232 == HL_RS232)
                && (HBO_8271 == HL_HOST + HB_8271)
-               && (HBO_1770 == HL_HOST + HB_1770) && (HBO_NOBODY == HL_NONE)
+               && (HBO_1770 == HL_HOST + HB_1770)
+               && (HBO_1541 == HL_HOST + HB_1541) && (HBO_NOBODY == HL_NONE)
                && (sizeof(struct gw_hostbus_info) == 32),
                "the protocol has the same numbers for the buses");
 

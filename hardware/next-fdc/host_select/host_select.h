@@ -36,14 +36,19 @@
 #define HOST_1541     2
 #define HOST_KINDS    3
 
+/* The options, kept with it. Bits */
+#define HOST_DOUBLE_STEP  0x01  /* discs of 40 tracks in drives of 80: two steps for each */
+#define HOST_OPTIONS      0x01  /* all that there are */
+
 /* How it stands. In the protocol too */
 #define HOST_IN_RESET    0      /* /RESET is low: the host is off, or resetting */
 #define HOST_RUNNING     1      /* the board's controllers are there */
 #define HOST_NO_CODE     2      /* a Next that has given none since its reset */
 #define HOST_TOLD_IDLE   3      /* a Next that wants no controller: code 15 */
 #define HOST_NOT_BUILT   4      /* understood, but not in this image */
-#define HOST_WRONG       5      /* set to the 1 MHz bus, and this isn't it */
+#define HOST_WRONG       5      /* set to the 1 MHz bus or a 1541, and this isn't it */
 
+#define HOST_CODE_1541   5      /* the Next's Commodore core: be its 1541 */
 #define HOST_CODE_IDLE   15
 #define HOST_CODE_NONE   255
 
@@ -79,13 +84,17 @@ void host_select_init(host_select_t *h, uint8_t kind, uint32_t pins, uint32_t no
  * True if the 1 MHz bus is to be served. */
 bool host_select_look(host_select_t *h, uint32_t pins, uint32_t now);
 
+/* Is the board to be a 1541? As set, or as a Next has asked. */
+bool host_select_1541(const host_select_t *h);
+
 /* The pins during an access to the 1 MHz bus. False: this isn't the rig, so
  * let go of the bus. It stays so until the next reset. */
 bool host_select_access(host_select_t *h, uint32_t pins);
 
 /* The setting as it is in flash. host_select_unpack() gives HOST_NEXT for
- * anything it doesn't know: erased flash, or a write that was cut short. */
-void host_select_pack(uint8_t kind, uint8_t record[HOST_RECORD_SIZE]);
-uint8_t host_select_unpack(const uint8_t record[HOST_RECORD_SIZE]);
+ * anything it doesn't know: erased flash, or a write that was cut short. The
+ * options are 0 then, and in a record from before there were any. */
+void host_select_pack(uint8_t kind, uint8_t options, uint8_t record[HOST_RECORD_SIZE]);
+uint8_t host_select_unpack(const uint8_t record[HOST_RECORD_SIZE], uint8_t *options);
 
 #endif

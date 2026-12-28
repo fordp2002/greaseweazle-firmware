@@ -30,6 +30,23 @@ void hostbus_chips_overrun(void);
  * Call before each i8271_poll() and wd1770_poll(). */
 void hostbus_chips_poll(i8271_t *i8271, acorn1770_t *acorn1770, uint32_t now);
 
+/* ---- The 1541, in place of the two chips (drive_1541.c) ---- */
+
+/* Its motor. On, the drive is wanted; off, others may have it. */
+void hostbus_1541_motor(bool on);
+
+/* Read a sector: then ask for the result until it isn't -1. 0: it is in data.
+ * Otherwise the 1541's error number, 74 too if another bus has the drive. */
+void hostbus_1541_read(uint8_t track, uint8_t sector);
+int hostbus_1541_result(uint8_t data[256]);
+
+/* Give up any read, and the drive. */
+void hostbus_1541_stop(void);
+
+/* The same, as the host has been reset: whoever is next has the drive at once.
+ * From an interrupt too. */
+void hostbus_1541_reset(void);
+
 #endif
 
 /*

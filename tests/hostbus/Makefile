@@ -45,7 +45,7 @@ BUS := $(ROOT)/hardware/next-fdc/bus1mhz
 RIG_FLAGS := -DWORLD_RIG -DBBC_WORLD_FDC -I$(BUS)
 RIG_DEPS := rig.c $(BUS)/bbcfdc.c $(BUS)/bbcfdc.h
 
-all: world-rig world-rig-plain world world-plain world-engine world-engine-plain test_moments test_floppy_host
+all: world-rig world-rig-plain world world-plain world-engine world-engine-plain test_moments test_floppy_host test_1541
 
 FLAGS := -std=gnu11 -Wall -Wextra -Werror -DGW_HOSTBUS \
 	-DBBC_WORLD='"pc_world.c"' -DBBC_WORLD_BUS -DBBC_WORLD_LINES \
@@ -113,10 +113,24 @@ test_moments: test_moments.c $(DEPS) $(ROOT)/src/hostbus.c Makefile
 	$(CC) $(CFLAGS) $(FLAGS) -o $@ test_moments.c $(CHIP)/i8271.c \
 		$(FDC)/wd1770.c $(FDC)/acorn1770.c
 
+# The 1541 in place of the controllers, and a model C64
+DOS := $(ROOT)/tools/c1541_dos
+D1541 := $(ROOT)/hardware/next-fdc/drive_1541
+SRCS_1541 := $(D1541)/drive_1541.c $(addprefix $(DOS)/,bus_test.c dos.c iec.c iec_pio.c iec_sim.c) \
+	$(ROOT)/tools/c1541_l1/pio_sim.c $(ROOT)/src/hostlink.c $(ROOT)/src/hostbus.c \
+	$(CHIP)/i8271.c $(FDC)/wd1770.c $(FDC)/acorn1770.c $(FDC)/tests/track_disc.c
+
+SAN_1541 ?= -fsanitize=undefined
+test_1541: test_1541.c $(SRCS_1541) $(ENGINE_SRCS) $(DEPS) $(ENGINE_DEPS) $(D1541)/drive_1541.h \
+		$(ROOT)/src/mcu/rp2350/c1541_core1.c Makefile
+	$(CC) -O2 -g $(SAN_1541) $(FLAGS) $(ENGINE_FLAGS) -DWORLD_1541 -Istub -I$(DOS) -I$(D1541) \
+		-o $@ test_1541.c $(SRCS_1541) $(ENGINE_SRCS)
+
 # ONLY=name: just the tests with that in their names
 test: all
 	./test_moments
 	./test_floppy_host
+	@for i in 0 1 2 3 4 5 6 7 8 9 10; do ./test_1541 $$i || exit 1; done
 	python3 test_hostbus.py ./world $(ROMS) $(ONLY)
 	python3 test_hostbus.py ./world $(ROMS) $(ONLY) --master
 	python3 test_hostbus.py ./world-engine $(ROMS) $(ONLY)
@@ -126,6 +140,6 @@ test: all
 	python3 test_late.py $(ROMS) --master
 
 clean:
-	rm -f world-rig world-rig-plain world world-plain world-engine world-engine-plain test_moments test_floppy_host
+	rm -f world-rig world-rig-plain world world-plain world-engine world-engine-plain test_moments test_floppy_host test_1541
 
 .PHONY: all test clean

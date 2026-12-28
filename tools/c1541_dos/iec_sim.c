@@ -124,7 +124,7 @@ static void run_cpu(iec_hw_t *hw)
 			hw->cpu_at = at;
 		}
 	}
-	if (hw->pio.now < hw->cpu_at)
+	if (hw->pio.now < hw->cpu_at || hw->pio.now < hw->away)
 	{
 		return;
 	}
@@ -137,6 +137,17 @@ static void run_cpu(iec_hw_t *hw)
 		int32_t wait = (int32_t)(hw->dev->wake - (uint32_t)hw->pio.now);
 
 		hw->cpu_at = hw->pio.now + (wait > 0 ? (uint64_t)wait : 1) + lateness(hw);
+	}
+	if (hw->pause != 0 && iec_can_wait(hw->dev))
+	{
+		hw->random = hw->random * 1664525u + 1013904223u;
+		if ((hw->random >> 8) % 256 == 0)
+		{
+			hw->random = hw->random * 1664525u + 1013904223u;
+			hw->away = hw->pio.now + (hw->random >> 8) % hw->pause;
+			hw->cpu_at = hw->away; /* and then it looks afresh */
+			hw->pauses++;
+		}
 	}
 }
 
@@ -239,7 +250,11 @@ uint64_t iec_sim_next(const iec_hw_t *hw)
 	{
 		return hw->cpu_at;
 	}
-	if (hw->cpu_at < end)
+	if (hw->away > p.now)
+	{
+		end = end < hw->away ? end : hw->away;
+	}
+	else if (hw->cpu_at < end)
 	{
 		end = hw->cpu_at;
 	}

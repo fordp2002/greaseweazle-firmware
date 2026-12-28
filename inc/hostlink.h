@@ -24,11 +24,11 @@
 #define HL_RS232 1
 
 /* With GW_HOSTBUS: the host computer's bus (hostbus.h). Each of its disc
- * controllers counts as a bus of its own: HL_HOST + HB_8271 or HB_1770. If one
+ * controllers counts as a bus of its own: HL_HOST + HB_8271 and so on. If one
  * of them has the board when the host is reset, the board is then nobody's,
  * and the next to ask has it at once. */
 #define HL_HOST  2
-#define HL_NONE  4
+#define HL_NONE  5
 
 void hostlink_init(void);
 void hostlink_process(void);

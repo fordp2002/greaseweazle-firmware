@@ -31,6 +31,7 @@
 #include "bbcfdc.h"
 #include "bbcfdc_core1.h"
 #include "bus1mhz.h"
+#include "c1541_core1.h"
 #include "host_select.h"
 #include "hostbus_chips.h"
 
@@ -134,15 +135,37 @@ static void __not_in_flash_func(bus_irq)(void)
 	}
 }
 
-/* No 1 MHz bus: only a Next's /RESET, and its code. */
+/* No 1 MHz bus: only a Next's /RESET, and its code. The 1541 itself is in
+ * core 1's loop (c1541_core1.c). */
 static void __not_in_flash_func(next_irq)(void)
 {
 	uint32_t now = time_us_32();
+	bool was_1541 = host_select_1541(&host);
 
 	hw_clear_bits(&timer0_hw->intf, 1u << LOOK_ALARM);
 	timer0_hw->intr = 1u << LOOK_ALARM;
 	host_select_look(&host, gpio_get_all(), now);
+	if (was_1541 && !host_select_1541(&host))
+	{
+		c1541_core1_reset();
+	}
 	next_look(now + HOST_LOOK_US);
+}
+
+static bool is_1541(void)
+{
+	return host_select_1541(&host);
+}
+
+/* board.c parks J6's pins with their inputs off, and then they read as low.
+ * These are to be looked at, and stay inputs, with their pulls. */
+static void see_pins(void)
+{
+	for (uint pin = HOST_PIN_A0; pin <= HOST_PIN_RESET; pin++)
+	{
+		gpio_set_input_enabled(pin, true);
+	}
+	busy_wait_us_32(10);
 }
 
 static void start_looking(irq_handler_t look)
@@ -159,14 +182,12 @@ void bbcfdc_core1_start(uint8_t kind)
 {
 	hostbus_chips_on(&board.i8271, &board.acorn1770, BBCFDC_WIRING);
 	bbcfdc_start(&board, hostbus_chips_poll);
+	see_pins();
 	host_select_init(&host, kind, gpio_get_all(), time_us_32());
 	if (kind != HOST_BUS1MHZ)
 	{
-		/* J6's pins stay parked, all of them inputs (board.c). */
-		if (kind == HOST_NEXT)
-		{
-			start_looking(next_irq);
-		}
+		c1541_core1_start(is_1541);
+		start_looking(next_irq);
 		return;
 	}
 

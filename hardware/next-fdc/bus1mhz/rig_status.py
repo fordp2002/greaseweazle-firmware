@@ -24,12 +24,17 @@ from collections import namedtuple
 CMD_GET_INFO = 0
 GETINFO_HOSTBUS = 66
 
-OWNERS = "USB", "RS232", "the 8271", "the 1770", "nobody"
+OWNERS = "USB", "RS232", "the 8271", "the 1770", "the 1541", "nobody"
+NOBODY = 5
 STATES = "nothing asked of the disc yet", "waiting", "under way", "done", "called off"
 OPS = "seek", "read", "write", "read ID", "format", "verify", "read track"
 SECTOR_OPS = 1, 2
+NO_DRIVE = 255
+WRONG_DRIVE = "FAULT: the drive turns too fast (360 rpm). These discs need one that turns at 300 rpm"
+# Where the board found it: the high four bits of a chip's drive
+PLACES = "", " at select 0", " at select 1", " at select 2", " at PC drive A"
 DONE = 3
-IN_USE, WANTS_8271, WANTS_1770 = 1, 2, 4
+IN_USE, WANTS_8271, WANTS_1770, IS_1541, WANTS_1541, TOO_FAST = 1, 2, 4, 8, 16, 32
 
 Chip = namedtuple("Chip", "state op drive side cylinder sector result")
 Status = namedtuple("Status", "api_version owner asker flags idle_ms free_in_ms handovers resets overruns chip_8271 chip_1770")
@@ -63,10 +68,21 @@ def ask(link):
     return unpack(data)
 
 
+def about_1541(chip):
+    return about_chip(chip).split(", result &")[0] + (f", result {chip.result}" if chip.state == DONE else "")
+
+
+def about_chips(status):
+    """[(name, what to say)]: with IS_1541, the first is that"""
+    if status.flags & IS_1541:
+        return [("1541", about_1541(status.chip_8271))]
+    return [("8271", about_chip(status.chip_8271)), ("1770", about_chip(status.chip_1770))]
+
+
 def about_chip(chip):
     if chip.state == 0:
         return STATES[0]
-    where = f"drive {chip.drive}, side {chip.side}, track {chip.cylinder}" if chip.drive != 255 else "no drive"
+    where = f"drive {chip.drive & 15}{name(PLACES, chip.drive >> 4)}, side {chip.side}, track {chip.cylinder}" if chip.drive != NO_DRIVE else "no drive"
     if chip.op in SECTOR_OPS:
         where += f", sector {chip.sector}"
     result = f", result &{chip.result:02X}" if chip.state == DONE else ""
@@ -77,10 +93,10 @@ def about_owner(status):
     text = f"The drive: {name(OWNERS, status.owner)}"
     if status.flags & IN_USE:
         text += ", using it"
-    elif status.owner < 4:
+    elif status.owner < NOBODY:
         text += f", idle for {status.idle_ms / 1000:.1f} s"
         text += f", free in {status.free_in_ms / 1000:.1f} s" if status.free_in_ms else ", free for another"
-    waiting = [who for bit, number, who in ((WANTS_8271, 2, "the 8271"), (WANTS_1770, 3, "the 1770"))
+    waiting = [who for bit, number, who in ((WANTS_8271, 2, "the 8271"), (WANTS_1770, 3, "the 1770"), (WANTS_1541, 4, "the 1541"))
                if status.flags & bit and status.owner != number]
     if waiting:
         text += "; waiting for it: " + " and ".join(waiting)
@@ -88,8 +104,10 @@ def about_owner(status):
 
 
 def report(status):
-    lines = [about_owner(status), f"8271: {about_chip(status.chip_8271)}", f"1770: {about_chip(status.chip_1770)}",
+    lines = [about_owner(status), *(f"{label}: {text}" for label, text in about_chips(status)),
              f"Since power-on: {status.handovers} hand-overs, {status.resets} resets of the computer"]
+    if status.flags & TOO_FAST:
+        lines.append(WRONG_DRIVE)
     if status.overruns:
         lines.append(f"FAULT: the board has missed accesses to the bus, {status.overruns} times or more")
     return "\n".join(lines)
@@ -104,9 +122,11 @@ def changes(was, status):
     lines = []
     if was is None or (was.owner, was.flags, was.handovers) != (status.owner, status.flags, status.handovers):
         lines.append(about_owner(status))
-    for label, then, now in (("8271", was and was.chip_8271, status.chip_8271), ("1770", was and was.chip_1770, status.chip_1770)):
+    for then, now, (label, text) in zip((was and was.chip_8271, was and was.chip_1770), (status.chip_8271, status.chip_1770), about_chips(status)):
         if then != now and now.state:
-            lines.append(f"{label}: {about_chip(now)}")
+            lines.append(f"{label}: {text}")
+    if status.flags & TOO_FAST and not (was and was.flags & TOO_FAST):
+        lines.append(WRONG_DRIVE)
     if was is not None and was.resets != status.resets:
         lines.append("The computer has been reset")
     if status.overruns != (was.overruns if was else 0):

@@ -375,7 +375,8 @@ struct packed gw_params_logical {
  * connector is plugged into. It is kept in flash, and read at power-up only.
  * GET_PARAMS returns struct gw_params_host. SET_PARAMS sends 2 bytes: the
  * setting, and 1 to restart the board when the answer has gone (USB goes
- * away and comes back) or 0 not to. ACK_OUT_OF_FLASH: it couldn't be written.
+ * away and comes back) or 0 not to. A 3rd, which may be left out, is the
+ * options; without it they stay as they are. ACK_OUT_OF_FLASH: it couldn't be written.
  * SET_PARAMS needs the board, so it can be answered ACK_DRIVE_BUSY.
  * The numbers are those of hardware/next-fdc/host_select/host_select.h. */
 #define PARAMS_HOST 0x42
@@ -384,6 +385,11 @@ struct packed gw_params_host {
     uint8_t in_use;        /* HOST_*: since the last one */
     uint8_t state;         /* HOST_IN_RESET and so on */
     uint8_t code;          /* the Next's, from its last reset. 255: none */
+    uint8_t options;       /* bit 0 (HOST_DOUBLE_STEP): two steps for each of
+                            * the host's tracks, for discs of 40 (or a
+                            * 1541's 35) in drives of 80. These are for the
+                            * next power-up, */
+    uint8_t options_in_use; /* and these since the last one */
 };
 
 /* CMD_{GET,SET}_PARAMS, index 0 */
@@ -426,7 +432,8 @@ struct packed gw_logical_info {
 struct packed gw_hostbus_chip {
     uint8_t state;         /* HBS_*: how its last request is going */
     uint8_t op;            /* HBOP_*: what that was */
-    uint8_t drive;         /* the host computer's number for it. 255: none */
+    uint8_t drive;         /* the host computer's number for it, + HBP_*:
+                            * where that is. 255: none */
     uint8_t side;
     uint8_t cylinder;      /* where the controller has its head */
     uint8_t sector;        /* reads and writes: the first one's number */
@@ -452,17 +459,30 @@ struct packed gw_hostbus_info {
 #define HBO_RS232   1
 #define HBO_8271    2
 #define HBO_1770    3
-#define HBO_NOBODY  4 /* the first to ask has it at once */
+#define HBO_1541    4
+#define HBO_NOBODY  5 /* the first to ask has it at once */
 #define HBF_IN_USE     (1u<<0) /* by its owner: a command, a drive selected or
                                 * a motor on. Another has to wait 10 minutes */
 #define HBF_8271_WANTS (1u<<1) /* the drive, or is using it */
 #define HBF_1770_WANTS (1u<<2)
+#define HBF_1541       (1u<<3) /* the board is a 1541 for a Commodore, and
+                                * chip_8271 is about that: result is the
+                                * 1541's error number, such as 74 */
+#define HBF_1541_WANTS (1u<<4)
+#define HBF_TOO_FAST   (1u<<5) /* FAULT: the drive last used turns at 360 rpm.
+                                * It isn't one for these discs, and the
+                                * computer is told that it isn't ready */
 #define HBS_NONE       0 /* nothing yet. A 1770 whose motor waits for index
                           * pulses hasn't asked either */
 #define HBS_WAITING    1 /* for the drive, or for a disc that turns */
 #define HBS_UNDER_WAY  2
 #define HBS_DONE       3
 #define HBS_CALLED_OFF 4 /* by the computer, or its reset */
+#define HBP_UNKNOWN 0x00 /* it hasn't been looked for yet */
+#define HBP_DS0     0x10 /* Shugart drive 0, */
+#define HBP_DS1     0x20 /* 1 (or a PC's drive B) */
+#define HBP_DS2     0x30 /* or 2 */
+#define HBP_PC_A    0x40 /* a PC's drive A, beyond the twist in the cable */
 #define HBOP_SEEK       0
 #define HBOP_READ       1
 #define HBOP_WRITE      2

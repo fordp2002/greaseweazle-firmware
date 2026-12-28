@@ -311,7 +311,7 @@ static void finish_transfer(void)
     unsigned int i;
 
     touch(FALSE);
-    if (!turning() || (phys.unit != UNIT)) {
+    if (!turning()) {
         end_command(ACK_NO_INDEX, 2);
         return;
     }
@@ -356,6 +356,21 @@ static void floppy_process(void)
             finish_transfer();
         break;
     }
+}
+
+/* There is no 1541 here (test_1541.c). */
+void floppy_host_1541_start(unsigned int track)
+{
+    (void)track;
+    violation("a 1541's job");
+}
+bool_t floppy_host_1541_poll(void) { return TRUE; }
+bool_t floppy_host_1541_found(void) { return FALSE; }
+uint8_t floppy_host_1541_sector(unsigned int sector, uint8_t *data)
+{
+    (void)sector;
+    (void)data;
+    return 74;
 }
 
 #ifdef WORLD_ENGINE
@@ -417,16 +432,24 @@ void floppy_host_lines(int unit, bool_t motor, unsigned int side)
     if (job.running && ((unit != phys.unit) || (side != phys.side)))
         violation("the lines have changed in the middle of a job");
     real_lines(unit, motor, side);
-    if ((phys.unit != unit) || (td.motor != (motor && (unit >= 0)))
+    if ((phys.unit != unit) || ((td.selected != 0) && (td.motor != motor))
         || ((unit >= 0) && (phys.side != side)))
         violation("the lines aren't as they were asked for");
 }
 
-bool_t floppy_host_home(void)
+bool_t floppy_host_track0(void)
+{
+    bool_t there = real_track0();
+
+    touch(TRUE);
+    phys.homes += there;
+    return there;
+}
+
+bool_t floppy_host_always_selected(void)
 {
     touch(TRUE);
-    phys.homes++;
-    return real_home();
+    return real_always_selected();
 }
 
 void floppy_host_step(int dir, uint32_t step_us)
@@ -440,6 +463,7 @@ uint32_t floppy_host_index(void)
     return real_index();
 }
 
+bool_t floppy_host_too_fast(void) { return real_too_fast(); }
 bool_t floppy_host_protected(void)
 {
     return real_protected();
@@ -571,15 +595,18 @@ void floppy_host_lines(int unit, bool_t motor, unsigned int side)
     set_lines(unit, motor, side);
 }
 
-bool_t floppy_host_home(void)
+bool_t floppy_host_track0(void)
 {
     touch(TRUE);
-    if (phys.unit != UNIT)
-        violation("home with no drive selected");
-    delay_us(disc()->head * PC_STEP_US);
-    disc()->head = eng.cyl = 0;
-    phys.homes++;
-    return TRUE;
+    if (phys.unit < 0)
+        violation("track 0 with no drive selected");
+    phys.homes += track0();
+    return track0();
+}
+
+bool_t floppy_host_always_selected(void)
+{
+    return fitted[0].always || fitted[1].always;
 }
 
 void floppy_host_step(int dir, uint32_t step_us)
@@ -587,7 +614,7 @@ void floppy_host_step(int dir, uint32_t step_us)
     touch(TRUE);
     step(dir);
     eng.cyl = disc()->head;
-    delay_us(step_us);
+    delay_us(step_us ? step_us : PC_STEP_US);
 }
 
 uint32_t floppy_host_index(void)
@@ -595,6 +622,7 @@ uint32_t floppy_host_index(void)
     return phys.index;
 }
 
+bool_t floppy_host_too_fast(void) { return fitted[phys.which].fast; }
 bool_t floppy_host_protected(void)
 {
     return disc()->protected;
@@ -914,6 +942,7 @@ static struct {
         uint8_t rom[0x4000];
     } next[MAX_ROMS];
     int nr_next;
+    bool_t of40, double_step;
 } bbc;
 
 #ifdef WORLD_RIG
@@ -927,6 +956,27 @@ static struct {
 
 static void load(uint8_t *to, const char *name);
 
+/* Drive 0 has 80 tracks and its disc 40, on every other one of them. The rest
+ * have never been written. */
+static void spread(bool_t out)
+{
+    unsigned int side, t;
+
+    for (side = 0; side < 2; side++) {
+        td_track_t *track = td.drive[0].track[side];
+        for (t = 0; t < TD_TRACKS / 2; t++) {
+            unsigned int from = out ? TD_TRACKS / 2 - 1 - t : t;
+            if (out)
+                track[2 * from] = track[from];
+            else
+                track[from] = track[2 * from];
+        }
+        for (t = 0; t < TD_TRACKS; t++)
+            if (out ? (t & 1) : (t >= TD_TRACKS / 2))
+                memset(&track[t], 0, sizeof(track[t]));
+    }
+}
+
 static bool world_option(machine_t *m, int argc, char **argv, int *i)
 {
     const char *option = argv[*i];
@@ -938,10 +988,26 @@ static bool world_option(machine_t *m, int argc, char **argv, int *i)
     } else if (more && !strcmp(option, "-pc") && (pc.length < MAX_SCRIPT)) {
         pc.script[pc.length++] = argv[++*i];
     } else if (more && !strcmp(option, "-0")) {
-        if (!td_load(disc(), argv[++*i])) {
+        if (!td_load(&td.drive[0], argv[++*i])) {
             fprintf(stderr, "can't read %s\n", argv[*i]);
             exit(2);
         }
+    } else if (more && !strcmp(option, "-1")) {
+        if (!td_load(&td.drive[1], argv[++*i])) {
+            fprintf(stderr, "can't read %s\n", argv[*i]);
+            exit(2);
+        }
+    } else if (more && !strcmp(option, "-place0")) {
+        fit(0, atoi(argv[++*i]));
+    } else if (more && !strcmp(option, "-place1")) {
+        fit(1, atoi(argv[++*i]));
+    } else if (!strcmp(option, "-fast")) {
+        fitted[0].fast = fitted[1].fast = TRUE; /* after those */
+    } else if (!strcmp(option, "-of40")) {
+        bbc.of40 = TRUE;         /* after -0 */
+        spread(TRUE);
+    } else if (!strcmp(option, "-double")) {
+        bbc.double_step = TRUE;
     } else if (more && !strcmp(option, "-save0")) {
         bbc.save = argv[++*i];
     } else if (more && !strcmp(option, "-in")) {
@@ -964,12 +1030,14 @@ static bool world_option(machine_t *m, int argc, char **argv, int *i)
 
 static void world_start(machine_t *m)
 {
-    disc()->head = 33;
+    td.drive[0].head = 33;
+    td.drive[1].head = 12;
     if (bbc.in != 0)
-        disc()->present = false;
+        td.drive[0].present = false;
     td_init(&td, &heard);
     hostlink_init();
-    hostbus_init(UNIT, -1);
+    hostbus_init();
+    hostbus_double_step(bbc.double_step);
     if (pc.connected)
         hostlink_usb_configure();
     hostbus_chips_on(THE_8271(m), THE_1770,
@@ -1050,11 +1118,11 @@ static void world_run(machine_t *m)
     clock_us = now(m);
     if ((bbc.in != 0) && (clock_us >= bbc.in)) {
         bbc.in = 0;
-        disc()->present = true;
+        td.drive[0].present = true;
     }
     if ((bbc.out != 0) && (clock_us >= bbc.out)) {
         bbc.out = 0;
-        disc()->present = false;
+        td.drive[0].present = false;
     }
     if ((bbc.reset != 0) && (clock_us >= bbc.reset)) {
         bbc.reset = 0;
@@ -1106,7 +1174,9 @@ static int world_end(machine_t *m)
     }
 #endif
     flux_to_bytes();
-    if ((bbc.save != NULL) && !td_save(disc(), bbc.save))
+    if (bbc.of40)
+        spread(FALSE);
+    if ((bbc.save != NULL) && !td_save(&td.drive[0], bbc.save))
         violation("the disc can't be saved");
     printf("PC's slowest answer %u us; %u steps, %u homes; %u writes cut "
            "short, %u finished after a reset; %u violations\n",

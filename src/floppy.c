@@ -1788,9 +1788,13 @@ static void process_command(void)
 #endif
 #ifdef GW_HOSTBUS
         if (idx == PARAMS_HOST) {
-            if ((len != 5) || (u_buf[3] >= HOST_KINDS) || (u_buf[4] > 1))
+            struct gw_params_host ph;
+            if ((len < 5) || (len > 6) || (u_buf[3] >= HOST_KINDS)
+                || (u_buf[4] > 1) || ((len == 6) && (u_buf[5] & ~HOST_OPTIONS)))
                 goto bad_command;
-            if (!host_setting_store(u_buf[3]))
+            host_setting_get(&ph);
+            if (!host_setting_store(u_buf[3], (len == 6) ? u_buf[5]
+                                    : ph.options))
                 u_buf[1] = ACK_OUT_OF_FLASH;
             else if (u_buf[4])
                 host_setting_restart();

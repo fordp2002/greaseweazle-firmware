@@ -32,7 +32,14 @@ static struct {
     time_t now;
     bool_t disc;               /* one is in, and turning */
     uint32_t index;
-    int cyl;
+    int cyl;                   /* of the drive that was last selected */
+    int at;                    /* the place that is selected */
+    bool_t motor, fast, of40;  /* a disc of 40 tracks, in a drive of 80 */
+    struct model_drive {
+        int place;             /* HP_*, or -1 */
+        bool_t always, empty;  /* selected; no disc */
+        int cyl;
+    } drive[2];
     unsigned int side;
     int homes, steps;
     int starts, looks;         /* 1770 jobs, and looks at the catalogue */
@@ -48,6 +55,7 @@ time_t time_now(void) { return d.now; }
 void floppy_host_take(void) {}
 void floppy_host_release(void) { CHECK(!d.running); }
 uint32_t floppy_host_index(void) { return d.index; }
+bool_t floppy_host_too_fast(void) { return d.fast; }
 
 /* The inputs are about to be renewed: is an answer out before TRACK 0? */
 bool_t floppy_host_protected(void)
@@ -59,25 +67,57 @@ bool_t floppy_host_protected(void)
     return FALSE;
 }
 
+/* A drive set as the third answers as a PC's drive A too. */
+static bool_t hears(const struct model_drive *drive)
+{
+    return drive->always || ((d.at >= 0) && (drive->place >= 0)
+        && ((drive->place == d.at)
+            || ((drive->place == HP_DS2) && (d.at == HP_PC_A))));
+}
+
+static struct model_drive *the_drive(void)
+{
+    return hears(&d.drive[0]) ? &d.drive[0]
+        : hears(&d.drive[1]) ? &d.drive[1] : NULL;
+}
+
 void floppy_host_lines(int unit, bool_t motor, unsigned int side)
 {
-    (void)unit;
-    (void)motor;
+    d.at = unit;
+    d.motor = motor;
+    if (the_drive() != NULL)
+        d.cyl = the_drive()->cyl;
     CHECK(!d.running);
     d.side = side;
 }
 
-bool_t floppy_host_home(void)
+bool_t floppy_host_track0(void)
 {
-    d.cyl = 0;
-    d.homes++;
-    return TRUE;
+    bool_t there = (hears(&d.drive[0]) && (d.drive[0].cyl == 0))
+        || (hears(&d.drive[1]) && (d.drive[1].cyl == 0));
+
+    CHECK(d.at >= 0);
+    d.homes += there;
+    return there;
+}
+
+bool_t floppy_host_always_selected(void)
+{
+    return (d.drive[0].always && (d.drive[0].cyl == 0))
+        || (d.drive[1].always && (d.drive[1].cyl == 0));
 }
 
 void floppy_host_step(int dir, uint32_t step_us)
 {
+    int i;
+
     (void)step_us;
-    d.cyl += dir;
+    CHECK(d.at >= 0);
+    for (i = 0; i < 2; i++)
+        if (hears(&d.drive[i]) && (d.drive[i].cyl + dir >= 0))
+            d.drive[i].cyl += dir;
+    if (the_drive() != NULL)
+        d.cyl = the_drive()->cyl;
     d.steps++;
 }
 
@@ -122,6 +162,36 @@ void floppy_host_1770_poll(unsigned int given,
     d.running = !d.progress.over;
 }
 
+/* The 1541's: a track whose sectors all give this result, 0 or an error */
+static struct {
+    int starts;
+    bool_t over, found;
+    uint8_t result;
+} c;
+
+void floppy_host_1541_start(unsigned int track)
+{
+    CHECK(!d.running);
+    c.starts++;
+    CHECK(d.cyl == ((int)track - 1) * (d.of40 ? 2 : 1));
+    d.running = TRUE;
+    d.aborted = FALSE;
+}
+
+bool_t floppy_host_1541_poll(void)
+{
+    d.running = !(c.over || d.aborted);
+    return !d.running;
+}
+
+bool_t floppy_host_1541_found(void) { return c.found; }
+
+uint8_t floppy_host_1541_sector(unsigned int sector, uint8_t *data)
+{
+    memset(data, sector, 256);
+    return c.result;
+}
+
 void floppy_host_job_abort(void) { d.aborted = TRUE; }
 
 /* ---- The host, and hostlink.c ---- */
@@ -133,7 +203,8 @@ static void go(int ms)
 {
     while (ms-- > 0) {
         d.now += 1000;
-        if (d.disc && (d.now % 200000 == 0))
+        if (d.disc && d.motor && (the_drive() != NULL) && !the_drive()->empty
+            && (d.now % 200000 == 0))
             d.index++;
         hostbus_process();
     }
@@ -171,8 +242,10 @@ static void begin_test(const char *name)
     printf("%s\n", name);
     memset(&d, 0, sizeof(d));
     d.disc = TRUE;
-    d.cyl = 33;
-    hostbus_init(1, -1);
+    d.at = d.drive[1].place = -1;
+    d.drive[0].place = HP_DS1;
+    d.cyl = d.drive[0].cyl = 33;
+    hostbus_init();
     select_1770(NULL, 1, 0);
     motor_1770(NULL, TRUE);
     hostbus_take(HB_1770);
@@ -213,12 +286,36 @@ static void test_seek_put_off(void)
     CHECK((d.cyl > 0) && (d.cyl < 10));
     let_go();
     CHECK(!answered());
-    d.cyl = 60; /* the PC's */
+    d.cyl = d.drive[0].cyl = 60; /* the PC's */
     go(100);
     CHECK((d.cyl == 60) && !answered());
     hostbus_take(HB_1770);
-    go(50);
+    go(100);
     CHECK(answered() && (d.cyl == 10));
+}
+
+/* 40-track discs in a drive of 80 */
+static void test_double_step(void)
+{
+    begin_test("A 1770 with two steps for each track");
+    hostbus_double_step(TRUE);
+    ask_1770(WD1770_OP_SEEK, 7, 0);
+    go(50);
+    CHECK(answered() && (d.cyl == 14));
+    ask_1770(WD1770_OP_SEEK, -2, 0);
+    go(3);
+    let_go();                    /* perhaps between two of them */
+    hostbus_take(HB_1770);
+    go(1000);
+    CHECK(answered() && (d.cyl == 10));
+    /* Not past the drive's last, nor lost there */
+    ask_1770(WD1770_OP_SEEK, 60, 0);
+    go(200);
+    CHECK(answered() && (d.cyl == 82));
+    ask_1770(WD1770_OP_SEEK, -41, 0);
+    go(200);
+    CHECK(answered() && (d.cyl == 0));
+    CHECK(shared[HB_1770].inputs & WD1770_TRACK0);
 }
 
 static void test_job_put_off(void)
@@ -356,10 +453,417 @@ static void test_other_side(void)
     CHECK((d.starts == 1) && (d.start_side == 1));
 }
 
+/* A 1541 with the drive, its motor on, and the disc up to speed */
+static void begin_1541_test(const char *name)
+{
+    printf("%s\n", name);
+    memset(&d, 0, sizeof(d));
+    memset(&c, 0, sizeof(c));
+    c.over = c.found = TRUE;
+    d.disc = TRUE;
+    d.at = d.drive[1].place = -1;
+    d.drive[0].place = HP_DS1;
+    d.cyl = d.drive[0].cyl = 33;
+    hostbus_init();
+    hostbus_1541_motor(true);
+    CHECK(hostbus_in_use(HB_1541));
+    hostbus_take(HB_1541);
+    go(1000);
+}
+
+static int read_1541(uint8_t track, uint8_t sector, int ms)
+{
+    uint8_t data[256] = { 0 };
+    int result;
+
+    hostbus_1541_read(track, sector);
+    go(ms);
+    result = hostbus_1541_result(data);
+    CHECK((result != 0) || ((data[0] == sector) && (data[255] == sector)));
+    return result;
+}
+
+static void test_1541_track(void)
+{
+    begin_1541_test("1541: a track is read once");
+    CHECK(read_1541(18, 1, 100) == 0);
+    CHECK((c.starts == 1) && (d.homes == 1) && (d.cyl == 17));
+    CHECK((read_1541(18, 4, 2) == 0) && (c.starts == 1));
+    CHECK((read_1541(17, 4, 50) == 0) && (c.starts == 2) && (d.homes == 1));
+    /* Not off the end of the disc */
+    CHECK((read_1541(0, 0, 5) == 20) && (read_1541(36, 0, 5) == 20));
+    CHECK((c.starts == 2) && (d.cyl == 16));
+    /* A bad one is read again each time, but track 0 is not looked for. */
+    c.result = 23;
+    CHECK((read_1541(17, 5, 10) == 23) && (read_1541(17, 5, 10) == 23));
+    CHECK((c.starts == 4) && (d.homes == 1));
+    /* unless nothing of the track is there: then once */
+    c.result = 20;
+    c.found = FALSE;
+    CHECK((read_1541(17, 5, 90) == 20) && (c.starts == 6) && (d.homes == 2));
+    c.result = 74;
+    CHECK((read_1541(17, 5, 50) == 74) && (c.starts == 7) && (d.homes == 2));
+}
+
+/* A drive with 80 tracks, if the user says that it is one */
+static void test_1541_double_step(void)
+{
+    begin_1541_test("1541: two steps for each track");
+    hostbus_double_step(TRUE);
+    d.of40 = TRUE;
+    CHECK((read_1541(18, 1, 200) == 0) && (d.cyl == 34));
+    CHECK((read_1541(1, 1, 200) == 0) && (d.cyl == 0));
+    CHECK((read_1541(35, 1, 400) == 0) && (d.cyl == 68));
+    CHECK((read_1541(36, 1, 5) == 20) && (d.cyl == 68));
+    /* never unless it is asked for */
+    begin_1541_test("1541: and otherwise one");
+    CHECK((read_1541(35, 1, 400) == 0) && (d.cyl == 34));
+}
+
+static void test_1541_forgets(void)
+{
+    begin_1541_test("1541: a track is forgotten when the disc may change");
+    CHECK((read_1541(18, 1, 100) == 0) && (c.starts == 1));
+    d.disc = FALSE;
+    go(1200);
+    d.disc = TRUE;
+    CHECK((read_1541(18, 1, 1000) == 0) && (c.starts == 2));
+    hostbus_1541_motor(false);
+    go(5);
+    hostbus_1541_motor(true);
+    CHECK((read_1541(18, 1, 1000) == 0) && (c.starts == 3));
+    let_go();
+    hostbus_take(HB_1541);
+    CHECK((read_1541(18, 1, 1000) == 0) && (c.starts == 4));
+}
+
+static void test_1541_waits(void)
+{
+    begin_1541_test("1541: it waits 2 s for the drive, or 3 for a disc");
+    d.disc = FALSE;
+    go(1500);
+    /* 1.5 s, a look for another drive (it takes 181 ms here), and 1 s */
+    CHECK((read_1541(18, 1, 2650) == -1) && (c.starts == 0));
+    go(50);
+    CHECK(hostbus_1541_result(buffer) == 74);
+    CHECK(read_1541(18, 1, 2450) == -1); /* each time afresh */
+    go(300);
+    CHECK(hostbus_1541_result(buffer) == 74);
+    /* one that is put in at the last moment */
+    CHECK(read_1541(18, 1, 1600) == -1);
+    d.disc = TRUE;
+    go(900);
+    CHECK((hostbus_1541_result(buffer) == 0) && (c.starts == 1));
+    c.starts = 0;
+    let_go();
+    CHECK(read_1541(18, 1, 1990) == -1);
+    go(20);
+    CHECK((hostbus_1541_result(buffer) == 74) && (c.starts == 0));
+    CHECK(read_1541(18, 1, 500) == -1);
+    hostbus_take(HB_1541);
+    go(1400);
+    CHECK((hostbus_1541_result(buffer) == 0) && (c.starts == 1));
+}
+
+static void test_1541_ends(void)
+{
+    struct gw_hostbus_info hi = { 0 };
+
+    begin_1541_test("1541: called off, or the drive has to go");
+    CHECK(read_1541(18, 1, 100) == 0);
+    /* in the middle of the steps */
+    CHECK(read_1541(1, 1, 3) == -1);
+    CHECK(d.cyl > 0);
+    let_go();
+    CHECK(hostbus_1541_result(buffer) == 74);
+    hostbus_take(HB_1541);
+    go(1000);
+    /* in a job: it ends by itself, */
+    c.over = FALSE;
+    CHECK(read_1541(18, 1, 100) == -1);
+    CHECK(d.running && !hostbus_wind_up() && !d.aborted);
+    c.over = TRUE;
+    let_go();
+    CHECK(hostbus_1541_result(buffer) == 0);
+    hostbus_take(HB_1541);
+    go(1000);
+    /* but a reset stops it */
+    c.over = FALSE;
+    CHECK(read_1541(18, 1, 100) == -1);
+    hostbus_1541_reset();
+    CHECK(hostbus_reset_pending() && hostbus_in_use(HB_1541));
+    go(2);
+    CHECK(d.aborted && !d.running && !hostbus_in_use(HB_1541));
+    CHECK(hostbus_1541_result(buffer) == -1);
+    let_go();
+    hostbus_reset_done();
+    CHECK(!hostbus_reset_pending());
+    hostbus_get_info(&hi);
+    CHECK((hi.flags == HBF_1541) && (hi.resets == 1)
+          && (hi.chip_8271.state == HBS_CALLED_OFF));
+}
+
+/* ---- However the drives are set up ---- */
+
+/* These drives, with nobody using them yet. -1: none */
+static void begin_wiring(const char *name, int place0, int place1)
+{
+    printf("%s: %d and %d\n", name, place0, place1);
+    memset(&d, 0, sizeof(d));
+    memset(&c, 0, sizeof(c));
+    c.over = c.found = TRUE;
+    d.disc = TRUE;
+    d.at = -1;
+    d.drive[0].place = place0;
+    d.drive[1].place = place1;
+    d.drive[0].cyl = 33;
+    d.drive[1].cyl = 79;
+    hostbus_init();
+}
+
+static uint8_t drive_shown(unsigned int chip)
+{
+    struct gw_hostbus_info hi = { 0 };
+
+    hostbus_get_info(&hi);
+    return (chip == HB_1770) ? hi.chip_1770.drive : hi.chip_8271.drive;
+}
+
+/* The 1770 seeks on a drive, which is found and answers as at this place. */
+static void seeks_on(unsigned int drive, int place, int ms)
+{
+    select_1770(NULL, 1u << drive, 0);
+    motor_1770(NULL, TRUE);
+    CHECK(hostbus_in_use(HB_1770));
+    ask_1770(WD1770_OP_SEEK, -255, 0);
+    go(ms);
+    CHECK(answered() && !(shared[HB_1770].results[0] & WD1770_NOT_FOUND));
+    CHECK((d.at == place) && d.motor && (d.cyl == 0));
+    CHECK(drive_shown(HB_1770) == (drive | ((place + 1) << 4)));
+    ask_1770(WD1770_OP_SEEK, 7, 0);
+    go(10);
+    CHECK(answered() && (d.cyl == 7));
+}
+
+/* It looks again after a second, and not all the time. It keeps nobody waiting. */
+static bool_t rests_between_searches(void)
+{
+    int ms, busy = 0, steps = d.steps;
+
+    for (ms = 0; ms < 5000; ms++) {
+        int was = d.steps;
+        go(1);
+        busy += (d.steps != was);
+        if (hostbus_in_use(HB_1770))
+            return FALSE;
+    }
+    return (d.steps > steps) && (busy < 1500);
+}
+
+static void test_each_place(void)
+{
+    static const struct { int place[2], found[2]; } sets[] = {
+        { { HP_DS0, -1 }, { HP_DS0, -1 } },
+        { { HP_DS1, -1 }, { HP_DS1, -1 } },
+        { { HP_DS2, -1 }, { HP_PC_A, -1 } },
+        { { HP_PC_A, -1 }, { HP_PC_A, -1 } },
+        { { HP_DS1, HP_DS0 }, { HP_DS0, HP_DS1 } },
+        { { HP_DS2, HP_DS0 }, { HP_DS0, HP_DS2 } },
+        { { HP_DS2, HP_DS1 }, { HP_PC_A, HP_DS1 } },
+        { { HP_DS1, HP_PC_A }, { HP_PC_A, HP_DS1 } }
+    };
+    unsigned int i, first;
+
+    for (i = 0; i < ARRAY_SIZE(sets); i++) for (first = 0; first < 2; first++) {
+        begin_wiring("Drives at", sets[i].place[0], sets[i].place[1]);
+        CHECK(drive_shown(HB_1770) == 255);
+        if (first && (sets[i].found[1] < 0))
+            continue;
+        select_1770(NULL, 1, 0);
+        motor_1770(NULL, TRUE);
+        hostbus_take(HB_1770);
+        /* The host may want its drive 1 first. */
+        seeks_on(first, sets[i].found[first], 600);
+        if (sets[i].found[1] >= 0) {
+            seeks_on(!first, sets[i].found[!first], 300);
+            seeks_on(first, sets[i].found[first], 100);
+            continue;
+        }
+        /* It hasn't a drive 1: the search ends, and keeps nobody waiting. */
+        select_1770(NULL, 2, 0);
+        ask_1770(WD1770_OP_SEEK, -255, 0);
+        go(300);
+        CHECK(answered() && (shared[HB_1770].results[0] & WD1770_NOT_FOUND));
+        CHECK(!hostbus_in_use(HB_1770));
+        CHECK(rests_between_searches());
+        seeks_on(0, sets[i].found[0], 100);
+        let_go();
+        CHECK(d.at == -1);
+    }
+}
+
+/* Its jumpers have it selected all the time: it isn't two drives. */
+static void test_always_selected(void)
+{
+    begin_wiring("Always selected", HP_DS1, -1);
+    d.drive[0].always = TRUE;
+    select_1770(NULL, 1, 0);
+    motor_1770(NULL, TRUE);
+    hostbus_take(HB_1770);
+    seeks_on(0, HP_DS0, 100);
+    select_1770(NULL, 2, 0);
+    ask_1770(WD1770_OP_SEEK, -255, 0);
+    go(300);
+    CHECK(answered() && (shared[HB_1770].results[0] & WD1770_NOT_FOUND));
+    /* That has moved it, but the 1770's steps go from where it was. */
+    select_1770(NULL, 1, 0);
+    ask_1770(WD1770_OP_SEEK, 3, 0);
+    go(100);
+    CHECK(answered() && (d.cyl == 10));
+}
+
+static void test_no_drive_yet(void)
+{
+    begin_wiring("One is switched on late", -1, -1);
+    select_1770(NULL, 1, 0);
+    motor_1770(NULL, TRUE);
+    hostbus_take(HB_1770);
+    CHECK(hostbus_in_use(HB_1770));
+    go(400);
+    CHECK(!hostbus_in_use(HB_1770) && (d.at == -1) && (d.steps >= 3 * 80));
+    ask_1770(WD1770_OP_READ, 0, 3);
+    d.drive[0].place = HP_DS1;
+    go(2500);
+    CHECK((d.starts == 1) && (d.at == HP_DS1) && hostbus_in_use(HB_1770));
+    d.progress.over = TRUE;
+    go(5);
+
+    /* Another bus has the drive, and the motor goes on again. */
+    begin_wiring("... or for the next time", -1, -1);
+    select_1770(NULL, 1, 0);
+    motor_1770(NULL, TRUE);
+    hostbus_take(HB_1770);
+    go(400);
+    let_go();
+    go(100);
+    CHECK(!hostbus_in_use(HB_1770));
+    motor_1770(NULL, FALSE);
+    go(5);
+    motor_1770(NULL, TRUE);
+    go(1);
+    CHECK(hostbus_in_use(HB_1770));
+
+    /* A search is no reason not to let go. */
+    hostbus_take(HB_1770);
+    go(50);
+    CHECK((d.at >= 0) && hostbus_wind_up());
+    hostbus_release();
+    CHECK(d.at == -1);
+}
+
+static void test_moved(void)
+{
+    begin_wiring("Put on another cable, without a disc", HP_DS0, -1);
+    select_1770(NULL, 1, 0);
+    motor_1770(NULL, TRUE);
+    hostbus_take(HB_1770);
+    seeks_on(0, HP_DS0, 100);
+    d.disc = FALSE;
+    d.drive[0].place = HP_PC_A;
+    go(5000);
+    CHECK(d.at == HP_PC_A);
+    d.disc = TRUE;
+    ask_1770(WD1770_OP_READ, 0, 3);
+    go(1500);
+    CHECK((d.starts == 1) && (d.cyl == 7)); /* where the 1770 left it */
+    d.progress.over = TRUE;
+    go(5);
+    /* A drive that is still there stays. */
+    d.disc = FALSE;
+    d.steps = 0;
+    go(9000);
+    CHECK((d.at == HP_PC_A) && (d.steps == 7));
+
+    begin_wiring("... and with one", HP_DS0, -1);
+    select_1770(NULL, 1, 0);
+    motor_1770(NULL, TRUE);
+    hostbus_take(HB_1770);
+    seeks_on(0, HP_DS0, 100);
+    let_go();
+    d.drive[0].place = HP_DS1;
+    hostbus_take(HB_1770);
+    ask_1770(WD1770_OP_SEEK, -255, 0);
+    go(200);
+    CHECK(answered() && (shared[HB_1770].results[0] & WD1770_NOT_FOUND));
+    go(500);
+    seeks_on(0, HP_DS1, 100);
+}
+
+static void test_1541_drive(void)
+{
+    begin_wiring("1541: the drive with a disc", HP_DS0, HP_DS1);
+    d.drive[0].empty = TRUE;
+    hostbus_1541_motor(true);
+    hostbus_take(HB_1541);
+    CHECK(read_1541(18, 1, 3000) == 0);
+    CHECK((d.at == HP_DS1) && (d.cyl == 17) && hostbus_in_use(HB_1541));
+    CHECK(drive_shown(HB_1541) == (1 | HBP_DS1));
+    CHECK((read_1541(1, 1, 50) == 0) && (c.starts == 2));
+    /* It's put in the other one, and it's another disc. */
+    d.drive[0].empty = FALSE;
+    d.drive[1].empty = TRUE;
+    go(1500);
+    CHECK((read_1541(1, 1, 3000) == 0) && (c.starts == 3) && (d.at == HP_DS0));
+    /* With a disc in both, it stays. */
+    d.drive[1].empty = FALSE;
+    hostbus_1541_motor(false);
+    go(100);
+    CHECK(!hostbus_in_use(HB_1541));
+    hostbus_1541_motor(true);
+    CHECK((read_1541(1, 1, 1500) == 0) && (d.at == HP_DS0));
+}
+
+/* A drive that turns too fast is never ready, and the status says why. */
+static void test_too_fast(void)
+{
+    struct gw_hostbus_info hi = { 0 };
+
+    begin_wiring("A drive that turns at 360 rpm", HP_DS0, -1);
+    d.fast = TRUE;
+    select_1770(NULL, 1, 0);
+    motor_1770(NULL, TRUE);
+    hostbus_take(HB_1770);
+    seeks_on(0, HP_DS0, 100);
+    ask_1770(WD1770_OP_WRITE, 0, 3);
+    go(3000);
+    CHECK((d.starts == 0) && !answered());
+    hostbus_get_info(&hi);
+    CHECK(hi.flags & HBF_TOO_FAST);
+    /* Another in its place, with the motor on all the time */
+    d.fast = FALSE;
+    go(1000);
+    CHECK((d.starts == 1) && d.running);
+    memset(&hi, 0, sizeof(hi));
+    hostbus_get_info(&hi);
+    CHECK(!(hi.flags & HBF_TOO_FAST));
+}
+
 int main(void)
 {
+    test_each_place();
+    test_always_selected();
+    test_no_drive_yet();
+    test_moved();
+    test_1541_drive();
+    test_too_fast();
+    test_1541_track();
+    test_1541_double_step();
+    test_1541_forgets();
+    test_1541_waits();
+    test_1541_ends();
     test_restore();
     test_seek_put_off();
+    test_double_step();
     test_job_put_off();
     test_wind_up_wears_off();
     test_no_disc();

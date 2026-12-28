@@ -14,6 +14,11 @@
 #include "bus_test.h"
 #include "iec_sim.h"
 
+/* With this latency or more, the CPU is up to 100 us late, and now and then
+ * goes away for up to so long, if iec_can_wait(). The C64 allows 1 ms where it
+ * does not wait for us. */
+#define AWAY 50000
+
 static iec_hw_t board;
 static int use_pio;
 static uint64_t now;
@@ -72,11 +77,15 @@ uint32_t port_hz(void)
 
 void port_begin(const bus_run_t *how)
 {
+	bus_patience = 100000 + 4 * how->latency;
 	now = 0xfffff000u; /* the drive's 32-bit clock wraps early in the test */
 	use_pio = how->pio;
 	if (use_pio)
 	{
-		iec_sim_init(&board, &bus, how->wired, how->latency, how->fixed);
+		int away = how->latency >= AWAY;
+
+		iec_sim_init(&board, &bus, how->wired, away ? 100 : how->latency, how->fixed);
+		board.pause = away ? how->latency : 0;
 		board.pio.now = now;
 		board.random = how->seed;
 		board.races = 1;
@@ -87,6 +96,10 @@ void port_begin(const bus_run_t *how)
 
 void port_end(void)
 {
+	if (use_pio && board.pause != 0)
+	{
+		CHECK(board.pauses > 20);
+	}
 }
 
 void port_measure(int on)
@@ -289,6 +302,7 @@ int main(int argc, char **argv)
 	/* pio, wired, latency, fixed, seed */
 	static const bus_run_t runs[] = {
 		{0, 0, 0, 0, 1}, {1, 0, 0, 1, 1}, {1, 1, 0, 1, 1}, {1, 0, 300, 1, 1}, {1, 1, 300, 0, 1}, {1, 0, 400, 1, 1}, {1, 0, 400, 0, 1}, {1, 1, 400, 0, 1},
+		{1, 0, AWAY, 0, 1}, {1, 1, AWAY, 0, 2},
 	};
 	unsigned n = sizeof(runs) / sizeof(runs[0]);
 	unsigned i;

@@ -17,18 +17,20 @@
 #define RESTART_MS 200
 
 static uint8_t setting, in_use;
+static uint8_t options, options_in_use;
 static bool_t restart;
 static time_t restart_at;
 static host_button_t button;
 
 _Static_assert(HOST_STORE_SIZE == HOST_RECORD_SIZE, "one record");
 
-static uint8_t stored(void)
+/* The setting is the result. */
+static uint8_t stored(uint8_t *opts)
 {
     uint8_t record[HOST_RECORD_SIZE];
 
     host_store_read(record);
-    return host_select_unpack(record);
+    return host_select_unpack(record, opts);
 }
 
 /* The MODE button pulls the pin low (board.c gives it its pull-up). */
@@ -59,7 +61,7 @@ static void look_at_button(void)
 
     if (kind != HOST_BUTTON_NOTHING) {
         /* As PARAMS_HOST: never while someone is using the drive. */
-        if (!hostlink_in_use() && host_setting_store(kind))
+        if (!hostlink_in_use() && host_setting_store(kind, options))
             host_setting_restart();
         else
             host_button_refuse(&button, now);
@@ -71,7 +73,8 @@ static void look_at_button(void)
 
 void host_setting_init(void)
 {
-    setting = in_use = stored();
+    setting = in_use = stored(&options);
+    options_in_use = options;
     restart = FALSE;
     host_button_init(&button, button_down(), now_ms());
 }
@@ -79,6 +82,11 @@ void host_setting_init(void)
 uint8_t host_setting_in_use(void)
 {
     return in_use;
+}
+
+uint8_t host_setting_options(void)
+{
+    return options_in_use;
 }
 
 void host_setting_process(void)
@@ -97,18 +105,20 @@ void host_setting_get(struct gw_params_host *ph)
     ph->setting = setting;
     ph->in_use = in_use;
     bbcfdc_core1_host(&ph->state, &ph->code);
+    ph->options = options;
+    ph->options_in_use = options_in_use;
 }
 
-bool host_setting_store(uint8_t kind)
+bool host_setting_store(uint8_t kind, uint8_t opts)
 {
     uint8_t record[HOST_RECORD_SIZE];
 
-    if (kind == setting)
+    if ((kind == setting) && (opts == options))
         return TRUE;
-    host_select_pack(kind, record);
+    host_select_pack(kind, opts, record);
     host_store_write(record);
-    setting = stored();
-    return setting == kind;
+    setting = stored(&options);
+    return (setting == kind) && (options == opts);
 }
 
 void host_setting_restart(void)

@@ -33,12 +33,19 @@
 /* The controllers */
 #define HB_8271  0
 #define HB_1770  1
-#define HB_CHIPS 2
+#define HB_1541  2 /* not a chip: a whole drive, for a Commodore */
+#define HB_CHIPS 3
 
 /* ---- Core 0, for hostlink.c ---- */
 
-/* unit0, unit1: the drives that are the host's 0 and 1, or -1 for none. */
-void hostbus_init(int unit0, int unit1);
+void hostbus_init(void);
+
+/* The host's discs have 40 tracks (a 1541's have 35) and the drives have 80:
+ * step twice for each of the host's tracks, whichever controller asks, as a
+ * drive does whose 40/80 switch is at 40. It is the user's choice
+ * (HOST_DOUBLE_STEP). It never touches USB's or RS232's own steps. After
+ * hostbus_init(), which has it off. */
+void hostbus_double_step(bool_t on);
 
 /* Every time round the main loop, after hostlink_process(). */
 void hostbus_process(void);
@@ -81,11 +88,24 @@ void floppy_host_watchdog_off(void);
  * reset, it leaves the drive and any job alone, and arms no watchdog. */
 void floppy_host_drop_command(void);
 
-/* The drive lines. unit: -1 for none. */
-void floppy_host_lines(int unit, bool_t motor, unsigned int side);
+/* Where a drive can be: how it is set, and on which cable. (A Greaseweazle
+ * Next has no wire for a drive set to be the fourth.) */
+#define HP_NONE (-1)
+#define HP_DS0    0 /* a straight cable, and the drive set as the first, */
+#define HP_DS1    1 /* second (every PC drive; also a PC's drive B) */
+#define HP_DS2    2 /* or third */
+#define HP_PC_A   3 /* beyond the twist in a PC's cable. HP_DS2 too, but only
+                     * if there is none at HP_DS0: that has the same wire as
+                     * this one's motor */
 
-/* Step out to track 0, wherever the head is. FALSE if it isn't found. */
-bool_t floppy_host_home(void);
+/* The drive lines. place: HP_* */
+void floppy_host_lines(int place, bool_t motor, unsigned int side);
+
+/* Does the selected drive say that its head is at track 0? */
+bool_t floppy_host_track0(void);
+
+/* The same with no drive selected: then one of them always is. */
+bool_t floppy_host_always_selected(void);
 
 /* One cylinder in (+1) or out (-1), and the time for a step (0: the drive's
  * usual time). */
@@ -93,6 +113,9 @@ void floppy_host_step(int dir, uint32_t step_us);
 
 /* Index pulses so far (it wraps), and the write protect line. */
 uint32_t floppy_host_index(void);
+
+/* The last turn was too short for 300 rpm: the wrong kind of drive. */
+bool_t floppy_host_too_fast(void);
 bool_t floppy_host_protected(void);
 
 /* A READ, WRITE, READ_ID or FORMAT, with the head in place. A WRITE's bytes
@@ -118,7 +141,16 @@ void floppy_host_1770_start(const wd1770_request_t *request);
 void floppy_host_1770_poll(unsigned int given,
                            struct floppy_host_progress *progress);
 
-/* End either kind of job. A sector whose writing has begun is finished if
+/* The same for the 1541: all of a track (1 to 35), which stays in
+ * floppy_host.c until the next job of any kind. _poll() is TRUE once it's over.
+ * Then _sector() copies a sector, and returns 0 or the 1541's error number.
+ * _found(): was any sector of that track there? */
+void floppy_host_1541_start(unsigned int track);
+bool_t floppy_host_1541_poll(void);
+uint8_t floppy_host_1541_sector(unsigned int sector, uint8_t *data);
+bool_t floppy_host_1541_found(void);
+
+/* End any kind of job. A sector whose writing has begun is finished if
  * all its bytes are here. Otherwise writing stops, which leaves it with a bad
  * CRC, as the real chip would. Nothing more is stored in request->data.
  * _poll() still says when it's over: milliseconds later. */

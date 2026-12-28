@@ -23,6 +23,9 @@ void host_setting_init(void);
 /* HOST_*: as it was at power-up */
 uint8_t host_setting_in_use(void);
 
+/* HOST_DOUBLE_STEP and so on: as they were at power-up */
+uint8_t host_setting_options(void);
+
 /* Every time round the main loop */
 void host_setting_process(void);
 
@@ -31,7 +34,7 @@ void host_setting_process(void);
  * false if the flash doesn't read back right. */
 struct gw_params_host;
 void host_setting_get(struct gw_params_host *ph);
-bool host_setting_store(uint8_t kind);
+bool host_setting_store(uint8_t kind, uint8_t opts);
 
 /* Restart the board, once the answer has had time to go. */
 void host_setting_restart(void);

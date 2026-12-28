@@ -46,6 +46,14 @@ void host_select_init(host_select_t *h, uint8_t kind, uint32_t pins, uint32_t no
 		}
 		break;
 
+		case HOST_1541:
+		{
+			/* Nothing on a 1541's leads drives /RESET, and R10 holds it
+			 * low. High, it's a Next that runs. */
+			h->state = h->low ? HOST_RUNNING : HOST_WRONG;
+		}
+		break;
+
 		default:
 		{
 			h->state = HOST_NOT_BUILT;
@@ -81,6 +89,11 @@ static uint8_t state_for_code(uint8_t code)
 		case HOST_CODE_NONE:
 		{
 			return HOST_NO_CODE;
+		}
+
+		case HOST_CODE_1541:
+		{
+			return HOST_RUNNING;
 		}
 
 		case HOST_CODE_IDLE:
@@ -121,6 +134,23 @@ bool host_select_look(host_select_t *h, uint32_t pins, uint32_t now)
 {
 	uint32_t noise = h->kind == HOST_NEXT ? RESET_NEXT_US : RESET_1MHZ_US;
 
+	if (h->kind == HOST_1541)
+	{
+		if (!(pins & RESET))
+		{
+			h->low = true;
+		}
+		else if (h->low)
+		{
+			h->low = false;
+			h->low_at = now;        /* high since then */
+		}
+		else if (now - h->low_at >= RESET_NEXT_US)
+		{
+			h->state = HOST_WRONG;  /* until the next power-up */
+		}
+		return false;
+	}
 	if (h->kind != HOST_NEXT && h->kind != HOST_BUS1MHZ)
 	{
 		return false;
@@ -152,6 +182,11 @@ bool host_select_look(host_select_t *h, uint32_t pins, uint32_t now)
 	return h->kind == HOST_BUS1MHZ && h->state == HOST_RUNNING;
 }
 
+bool host_select_1541(const host_select_t *h)
+{
+	return h->state == HOST_RUNNING && h->kind != HOST_BUS1MHZ;
+}
+
 bool host_select_access(host_select_t *h, uint32_t pins)
 {
 	bool strobe = (pins & (RD | WR)) != (RD | WR);
@@ -176,22 +211,29 @@ bool host_select_access(host_select_t *h, uint32_t pins)
 	return true;
 }
 
-void host_select_pack(uint8_t kind, uint8_t record[HOST_RECORD_SIZE])
+void host_select_pack(uint8_t kind, uint8_t options, uint8_t record[HOST_RECORD_SIZE])
 {
 	memset(record, 0xff, HOST_RECORD_SIZE);
 	memcpy(record, record_name, sizeof(record_name));
 	record[4] = RECORD_VERSION;
 	record[5] = kind;
 	record[6] = (uint8_t)~kind;
+	record[7] = options;
+	record[8] = (uint8_t)~options;
 }
 
-uint8_t host_select_unpack(const uint8_t record[HOST_RECORD_SIZE])
+uint8_t host_select_unpack(const uint8_t record[HOST_RECORD_SIZE], uint8_t *options)
 {
 	uint8_t kind = record[5];
 
+	*options = 0;
 	if (memcmp(record, record_name, sizeof(record_name)) != 0 || record[4] != RECORD_VERSION || kind >= HOST_KINDS || record[6] != (uint8_t)~kind)
 	{
 		return HOST_NEXT;
+	}
+	if (record[8] == (uint8_t)~record[7])
+	{
+		*options = record[7] & HOST_OPTIONS;
 	}
 	return kind;
 }

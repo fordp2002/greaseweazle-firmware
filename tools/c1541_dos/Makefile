@@ -49,7 +49,7 @@ test: test_dos test_gcr test_disc_model $(GW_TESTS)
 	$(if $(GW_TESTS),./test_gw_disc 2>/dev/null)
 	./test_gcr
 	./test_disc_model
-	@seq 0 8 | xargs -P 9 -n 1 ./test_dos
+	@seq 0 10 | xargs -P 9 -n 1 ./test_dos
 
 clean:
 	rm -f vice_drive vice_drive_fake test_gw_disc test_dos test_gcr test_disc_model iec.pio.h

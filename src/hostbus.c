@@ -8,8 +8,15 @@
  *   leave the real head anywhere, so the first time a controller needs it
  *   after the drive has changed hands, the head goes to track 0 and then to
  *   that position.
+ * - The drives may be set up in any way: they are looked for, by stepping
+ *   out until TRK0 comes, when the host first wants one (find_drive()). The
+ *   first is its drive 0. The next is its drive 1, looked for only when the
+ *   host wants that. They are looked for again when one doesn't answer any
+ *   more, and while the host wants one that isn't there.
  * - The drive is ready once the disc has turned twice and the motor has had
- *   time to come up to speed. It isn't when the index pulses have stopped.
+ *   time to come up to speed. It isn't when the index pulses have stopped,
+ *   nor ever if it turns at 360 rpm: these discs are for 300, and a write
+ *   would spoil one. The status says so.
  * - USB may have put another disc in, or changed this one. DFS doesn't look
  *   before it goes on with a file that it has open, and would write into the
  *   wrong disc. So the catalogue (track 0, sectors 0 and 1; ADFS has its map
@@ -40,8 +47,24 @@
 /* The furthest cylinder that the head is sent to. */
 #define LAST_CYL      83
 
+/* Steps out until there must have been a TRK0 */
+#define HOME_STEPS    90
+
+/* How long until a drive that isn't there is looked for again, and until one
+ * with no disc turning in it is asked if it's still there */
+#define LOOK_AGAIN_MS 1000
+#define STILL_THERE_MS 3000
+
 /* An index pulse, as the 1770's status shows it */
 #define INDEX_MS       4
+
+/* A 1541 waits so long for the drive and for a disc that turns. */
+#define WAIT_1541_MS 2000
+/* With no disc turning in one drive for so long, it tries the other. */
+#define OTHER_1541_MS 1500
+#define NOT_READY_1541 74        /* 74, DRIVE NOT READY */
+#define NOT_FOUND_1541 20        /* 20, READ ERROR: no such header */
+#define TRACKS_1541    35
 
 /* How long hostbus_wind_up() holds off new requests */
 #define WIND_UP_MS   100
@@ -71,6 +94,10 @@ static struct shared {
 /* Written by core 1. */
 static i8271_request_t request_8271;
 static wd1770_request_t request_1770;
+static struct request_1541 {
+    uint8_t track, sector;
+} request_1541;
+static uint8_t sector_1541[256];  /* core 0's, until it has answered */
 static volatile uint32_t resets;
 static volatile uint32_t overruns;
 
@@ -89,12 +116,19 @@ struct seen_disc {
 };
 
 /* Core 0's own. */
-enum { HB_IDLE, HB_HOME, HB_STEP, HB_JOB, HB_ABORT };
+enum { HB_IDLE, HB_FIND, HB_CHECK, HB_HOME, HB_STEP, HB_JOB, HB_ABORT };
 static struct {
-    int unit[2];                 /* the host's drives */
+    int place[2];                /* the host's drives: HP_*, HP_NONE if they */
+    bool_t missing[2];           /* aren't known. Looked for, and not found */
+    time_t missed;               /* then */
+    const int8_t *looking;       /* HB_FIND: the places left to look at */
+    unsigned int out;            /* steps out so far: HB_FIND, _CHECK, _HOME */
+    time_t checked;              /* it was still there */
+    bool_t wanted[HB_CHIPS];     /* each controller had its motor on */
     int head[HB_CHIPS][2];       /* where each controller's heads should be, */
-    int real[2];                 /* where they are, */
+    int real[2];                 /* where they are, by the drive's own tracks, */
     bool_t placed[2];            /* if that is known */
+    uint8_t double_step;         /* 1: the host's are 2 of the drive's apart */
     int owner;                   /* the controller with the drive, or -1 */
     int state;
     struct seen_disc *checking;  /* the catalogue, before a write */
@@ -105,6 +139,13 @@ static struct {
     uint32_t done[HB_CHIPS];     /* and the last that came to its end */
     i8271_request_t request;     /* the owner's in hand: one of these, */
     wd1770_request_t request_1770;
+    struct request_1541 request_1541;
+    uint32_t waits;              /* the 1541's request that has to wait, */
+    time_t waits_since;          /* since then */
+    uint8_t track;               /* floppy_host.c has this one of the 1541's */
+    bool_t again;                /* it has looked for track 0 for this one */
+    bool_t other;                /* the 1541 is the host's drive 1 */
+    bool_t swapped;              /* for the request that waits */
     bool_t seeks;                /* and what kind it is */
     uint32_t step_us;
     int head_was;                /* before the seek */
@@ -120,6 +161,7 @@ static struct {
     uint32_t index;              /* floppy_host_index() last time */
     unsigned int pulses;         /* since the motor came on, up to 2 */
     time_t last_pulse;
+    bool_t too_fast;             /* the drive isn't one for these discs */
 } hb;
 
 static uint8_t cat_data[CAT_SECTORS * CAT_SIZE];
@@ -305,19 +347,75 @@ void hostbus_chips_poll(i8271_t *i8271, acorn1770_t *acorn1770, uint32_t now)
     poll_1770(&acorn1770->chip, now);
 }
 
+/* ---- Core 1: the 1541's ---- */
+
+void hostbus_1541_motor(bool on)
+{
+    shared[HB_1541].lines = on ? (I8271_OUT_SELECT0 | I8271_OUT_LOAD_HEAD) : 0;
+}
+
+void hostbus_1541_read(uint8_t track, uint8_t sector)
+{
+    request_1541.track = track;
+    request_1541.sector = sector;
+    ask(HB_1541);
+}
+
+int hostbus_1541_result(uint8_t data[256])
+{
+    const struct shared *s = &shared[HB_1541];
+    uint8_t result;
+
+    if (!has_answer(HB_1541) || !s->answered)
+        return -1;
+    __sync_synchronize();
+    result = s->results[0];
+    if (result == 0)
+        memcpy(data, sector_1541, sizeof(sector_1541));
+    return result;
+}
+
+void hostbus_1541_stop(void)
+{
+    shared[HB_1541].cancelled = shared[HB_1541].asked;
+    hostbus_1541_motor(false);
+}
+
+void hostbus_1541_reset(void)
+{
+    hostbus_1541_stop();
+    __sync_synchronize();
+    resets = resets + 1;
+}
+
 /* ---- Core 0: the drive ---- */
 
-/* The host's drive that is selected, if there is a real one for it. */
-static int selected(uint32_t lines)
+/* The host's drive that is selected, or -1 for none (or both) */
+static int drive_of(uint32_t lines)
 {
-    int drive;
-
     switch (lines & SELECTS) {
-    case I8271_OUT_SELECT0: drive = 0; break;
-    case I8271_OUT_SELECT1: drive = 1; break;
+    case I8271_OUT_SELECT0: return 0;
+    case I8271_OUT_SELECT1: return 1;
     default: return -1;
     }
-    return (hb.unit[drive] < 0) ? -1 : drive;
+}
+
+/* The same, but -1 too if it has been looked for, and isn't there */
+static int selected(uint32_t lines)
+{
+    int drive = drive_of(lines);
+
+    return ((drive >= 0) && hb.missing[drive]) ? -1 : drive;
+}
+
+/* The lines that a controller has set. The 1541 knows only one drive. */
+static uint32_t lines_of(unsigned int chip)
+{
+    uint32_t lines = shared[chip].lines;
+
+    if ((chip == HB_1541) && hb.other && (lines & I8271_OUT_SELECT0))
+        lines ^= SELECTS;
+    return lines;
 }
 
 /* Has this request, or a later one, been given up? */
@@ -345,10 +443,11 @@ static struct shared *answer_for(unsigned int chip)
     return s;
 }
 
-/* Results so far for the 8271's request. */
-static void answer_8271(const uint8_t *results, unsigned int nr)
+/* Results so far for a request that isn't the 1770's. */
+static void answer_results(unsigned int chip, const uint8_t *results,
+                           unsigned int nr)
 {
-    struct shared *s = answer_for(HB_8271);
+    struct shared *s = answer_for(chip);
     unsigned int i;
 
     for (i = s->answered; i < nr; i++)
@@ -378,26 +477,28 @@ static void answer_one(unsigned int chip, uint8_t result)
     struct floppy_host_progress p = { .over = TRUE, .result = result };
 
     hb.done[chip] = hb.seen[chip];
-    if (chip == HB_8271)
-        answer_8271(&result, 1);
-    else
+    if (chip == HB_1770)
         answer_1770(&p);
+    else
+        answer_results(chip, &result, 1);
 }
 
 static void apply_lines(uint32_t lines)
 {
     int drive = selected(lines);
-    bool_t motor = (drive >= 0) && (lines & I8271_OUT_LOAD_HEAD);
+    int place = (drive < 0) ? HP_NONE : hb.place[drive];
+    bool_t motor = (place != HP_NONE) && (lines & I8271_OUT_LOAD_HEAD);
 
+    if (motor != hb.turning)
+        hb.track = 0;            /* the disc may be changed meanwhile */
     if (motor && (!hb.turning || ((lines ^ hb.lines) & SELECTS))) {
-        hb.motor_on = hb.last_pulse = time_now();
+        hb.motor_on = hb.last_pulse = hb.checked = time_now();
         hb.pulses = 0;
         hb.index = floppy_host_index();
     }
     hb.turning = motor;
     hb.lines = lines;
-    floppy_host_lines((drive < 0) ? -1 : hb.unit[drive], motor,
-                      !!(lines & I8271_OUT_SIDE));
+    floppy_host_lines(place, motor, !!(lines & I8271_OUT_SIDE));
 }
 
 static void look_at_index(void)
@@ -411,27 +512,30 @@ static void look_at_index(void)
         hb.last_pulse = time_now();
         if (hb.pulses < 2)
             hb.pulses++;
+        if (hb.pulses == 2)
+            hb.too_fast = floppy_host_too_fast();
         shared[hb.owner].turns = shared[hb.owner].turns + 1;
     } else if (time_diff(hb.last_pulse, time_now()) > (int32_t)time_ms(NO_PULSE_MS)) {
         /* No disc: two turns again before it is ready. */
         hb.last_pulse = time_now();
         hb.pulses = 0;
+        hb.track = 0;
     }
 }
 
 static bool_t ready(void)
 {
-    return hb.turning && (hb.pulses >= 2)
+    return hb.turning && (hb.pulses >= 2) && !hb.too_fast
         && (time_diff(hb.motor_on, time_now()) >= (int32_t)time_ms(SPIN_UP_MS));
 }
 
 static uint32_t inputs_for(unsigned int chip)
 {
     bool_t owned = (hb.owner == (int)chip);
-    int drive = selected(owned ? hb.lines : shared[chip].lines);
+    int drive = selected(owned ? hb.lines : lines_of(chip));
     uint32_t inputs = 0;
 
-    if (drive < 0)
+    if ((drive < 0) || (chip == HB_1541))
         return 0;
     if (chip == HB_1770) {
         if (hb.head[chip][drive] == 0)
@@ -577,7 +681,7 @@ static struct seen_disc *must_check(void)
 /* Put the head on this side of the owner's drive. */
 static void set_side(unsigned int side)
 {
-    floppy_host_lines(hb.unit[selected(hb.lines)], hb.turning, side);
+    floppy_host_lines(hb.place[selected(hb.lines)], hb.turning, side);
 }
 
 static void check_catalogue(void)
@@ -589,6 +693,166 @@ static void check_catalogue(void)
 
     set_side(hb.checking - hb.disc[hb.owner][selected(hb.lines)]);
     floppy_host_job_start(&read_it, hb.checking->mfm);
+}
+
+/* ---- Where are the drives? ---- */
+
+/* Where to look for the host's drive 0. HP_DS0 has to be first: HP_PC_A only
+ * goes if there is none there. */
+static const int8_t *first_places(void)
+{
+    static const int8_t places[] = { HP_DS0, HP_PC_A, HP_DS1, HP_NONE };
+    return places;
+}
+
+/* And for its drive 1, by where the other is */
+static const int8_t *other_places(void)
+{
+    static const int8_t with_ds0[] = { HP_DS1, HP_DS2, HP_NONE };
+    static const int8_t with_ds1[] = { HP_DS0, HP_PC_A, HP_NONE };
+    static const int8_t with_pc_a[] = { HP_DS1, HP_NONE };
+
+    switch (hb.place[0]) {
+    case HP_DS0: return with_ds0;
+    case HP_DS1: return with_ds1;
+    default:     return with_pc_a;
+    }
+}
+
+static void look_from_here(void)
+{
+    hb.looking = (hb.place[0] == HP_NONE) ? first_places() : other_places();
+    hb.out = 0;
+}
+
+/* Has the owner selected a drive that has to be looked for now? */
+static bool_t must_find(void)
+{
+    int drive = drive_of(hb.lines);
+    bool_t motor = !!(hb.lines & I8271_OUT_LOAD_HEAD);
+
+    if ((drive < 0) || (hb.place[drive] != HP_NONE) || hb.winding
+        || hostbus_reset_pending())
+        return FALSE;
+    if (hb.missing[drive])
+        return motor && (time_diff(hb.missed, time_now())
+                         >= (int32_t)time_ms(LOOK_AGAIN_MS));
+    return motor || (shared[hb.owner].asked != hb.seen[hb.owner]);
+}
+
+/* A step out. It's 1 if TRK0 is there, 0 if not yet, and -1 if that will
+ * never be. */
+static int step_out(void)
+{
+    if (floppy_host_track0())
+        return 1;
+    if (hb.out == HOME_STEPS)
+        return -1;
+    hb.out++;
+    floppy_host_step(-1, 0);
+    return 0;
+}
+
+/* A step of the search, so that the other buses still get answers. */
+static void find_drive(void)
+{
+    int want = drive_of(hb.lines);
+    int drive = (hb.place[0] == HP_NONE) ? 0 : 1;
+    bool_t found = FALSE;
+
+    if ((want < 0) || (hb.place[want] != HP_NONE)) {
+        hb.state = HB_IDLE;
+        apply_lines(hb.lines);
+        return;
+    }
+    if (drive == 1)
+        hb.placed[0] = FALSE; /* always selected, it would move too */
+    if (*hb.looking != HP_NONE) {
+        /* With the motor on: a drive set as the first, but beyond the twist
+         * in a PC's cable, has that on its select line. */
+        floppy_host_lines(*hb.looking, TRUE, !!(hb.lines & I8271_OUT_SIDE));
+        switch (step_out()) {
+        case 0:
+            return;
+        case 1:
+            /* Perhaps it was only the first again, always selected. */
+            found = (drive == 0) || !floppy_host_always_selected();
+            break;
+        }
+    }
+    if (found) {
+        hb.place[drive] = *hb.looking;
+        hb.missing[drive] = FALSE;
+        hb.real[drive] = 0;
+        hb.placed[drive] = TRUE;
+        look_from_here();
+        return; /* that may have been the other one */
+    }
+    if (*hb.looking != HP_NONE) {
+        hb.looking++;
+        hb.out = 0;
+    }
+    if (*hb.looking == HP_NONE) {
+        hb.missing[want] = TRUE;
+        hb.missed = time_now();
+        hb.state = HB_IDLE;
+        apply_lines(hb.lines);
+    }
+}
+
+/* A drive doesn't answer any more: all of them may have been changed. */
+static void forget_drives(void)
+{
+    hb.place[0] = hb.place[1] = HP_NONE;
+    hb.missing[0] = hb.missing[1] = FALSE;
+    hb.placed[0] = hb.placed[1] = FALSE;
+    hb.other = FALSE;
+    apply_lines(hb.lines);
+}
+
+/* No disc has turned for a while. Is the drive still there? */
+static bool_t must_check_drive(void)
+{
+    return hb.turning && (hb.pulses == 0) && !hb.winding
+        && (time_diff(hb.checked, time_now())
+            >= (int32_t)time_ms(STILL_THERE_MS));
+}
+
+static void check_drive(void)
+{
+    int drive = selected(hb.lines);
+
+    if (!hb.turning || (drive < 0)) {
+        hb.state = HB_IDLE;
+        return;
+    }
+    switch (step_out()) {
+    case 0:
+        return;
+    case 1:
+        hb.real[drive] = 0;
+        hb.placed[drive] = TRUE;
+        hb.checked = time_now();
+        break;
+    default:
+        forget_drives();
+        break;
+    }
+    hb.state = HB_IDLE;
+}
+
+/* A controller has just switched its motor on: a drive that wasn't there may
+ * be now. */
+static void look_for_wants(void)
+{
+    int chip;
+
+    for (chip = 0; chip < HB_CHIPS; chip++) {
+        bool_t wants = !!(shared[chip].lines & I8271_OUT_LOAD_HEAD);
+        if (wants && !hb.wanted[chip])
+            hb.missing[0] = hb.missing[1] = FALSE;
+        hb.wanted[chip] = wants;
+    }
 }
 
 /* ---- The controllers' requests ---- */
@@ -606,9 +870,11 @@ static void begin(int drive, int steps, bool_t to_track0, bool_t writes)
             hb.placed[drive] = FALSE;
         }
         hb.head[hb.owner][drive] = (to < 0) ? 0
-            : (to > LAST_CYL) ? LAST_CYL : to;
+            : (to > (LAST_CYL >> hb.double_step))
+            ? (LAST_CYL >> hb.double_step) : to;
     }
     hb.checking = writes ? must_check() : NULL;
+    hb.out = 0;
     hb.state = hb.placed[drive] ? HB_STEP : HB_HOME;
 }
 
@@ -638,11 +904,78 @@ static bool_t begin_1770(uint32_t lines)
         answer_one(HB_1770, rq->to_track0 ? WD1770_NOT_FOUND : 0);
         return TRUE;
     }
-    if ((drive < 0) || (hb.owner != HB_1770) || (!seeks && !ready()))
+    if ((drive < 0) || (hb.owner != HB_1770)
+        || (hb.place[drive] == HP_NONE) || (!seeks && !ready()))
         return FALSE;
     hb.seeks = seeks;
     hb.step_us = rq->step_us;
     begin(drive, rq->steps, rq->to_track0, rq->op == WD1770_OP_WRITE);
+    return TRUE;
+}
+
+/* The 1541's request can't begin. May it still wait? */
+static bool_t waits_1541(int drive)
+{
+    bool_t mine = (hb.owner == HB_1541);
+
+    if (mine && (drive >= 0) && (hb.place[drive] == HP_NONE)) {
+        hb.waits_since = time_now(); /* it's being looked for */
+        return TRUE;
+    }
+    if (mine && (drive >= 0) && !hb.swapped && (hb.pulses == 0)
+        && (time_diff(hb.motor_on, time_now())
+            >= (int32_t)time_ms(OTHER_1541_MS))
+        && (time_diff(hb.waits_since, time_now())
+            >= (int32_t)time_ms(OTHER_1541_MS))) {
+        /* No disc there. Is there one in the other? */
+        hb.swapped = TRUE;
+        hb.other = !hb.other;
+        hb.waits_since = time_now();
+        return TRUE;
+    }
+    if (mine && (drive < 0) && hb.other) {
+        /* There is no other. Has the first got one by now? */
+        hb.other = FALSE;
+        hb.waits_since = time_now() - time_ms(WAIT_1541_MS / 2);
+        return TRUE;
+    }
+    return (drive >= 0) && (time_diff(hb.waits_since, time_now())
+                            < (int32_t)time_ms(WAIT_1541_MS));
+}
+
+/* FALSE: it has to wait. */
+static bool_t begin_1541(uint32_t lines)
+{
+    const struct request_1541 *rq = &hb.request_1541;
+    int drive = selected(lines);
+
+    if ((rq->track < 1) || (rq->track > TRACKS_1541)) {
+        answer_one(HB_1541, NOT_FOUND_1541);
+        return TRUE;
+    }
+    if (hb.waits != hb.seen[HB_1541]) {
+        hb.waits = hb.seen[HB_1541];
+        hb.waits_since = time_now();
+        hb.swapped = FALSE;
+    }
+    if ((drive < 0) || (hb.owner != HB_1541) || !ready()) {
+        if (waits_1541(drive))
+            return FALSE;
+        answer_one(HB_1541, NOT_READY_1541);
+        return TRUE;
+    }
+    /* A bad sector is read again: the next time round may do better. */
+    if ((hb.track == rq->track)
+        && (floppy_host_1541_sector(rq->sector, sector_1541) == 0)) {
+        answer_one(HB_1541, 0);
+        return TRUE;
+    }
+    hb.track = 0;
+    hb.again = FALSE;
+    hb.seeks = FALSE;
+    hb.step_us = 0;
+    hb.head[HB_1541][drive] = rq->track - 1;
+    begin(drive, 0, FALSE, FALSE);
     return TRUE;
 }
 
@@ -661,6 +994,8 @@ static void in_place(void)
         check_catalogue();
     } else if (hb.owner == HB_8271) {
         floppy_host_job_start(&hb.request, FALSE);
+    } else if (hb.owner == HB_1541) {
+        floppy_host_1541_start(hb.request_1541.track);
     } else {
         hb.given = 0;
         floppy_host_1770_start(&hb.request_1770);
@@ -701,7 +1036,7 @@ static void job_8271(void)
         hb.state = HB_IDLE;
     }
     if (over || (nr != 0))
-        answer_8271(results, nr);
+        answer_results(HB_8271, results, nr);
 }
 
 static void job_1770(void)
@@ -721,6 +1056,28 @@ static void job_1770(void)
     answer_1770(&p);
 }
 
+static void job_1541(void)
+{
+    const struct request_1541 *rq = &hb.request_1541;
+    uint8_t result;
+
+    if (!floppy_host_1541_poll())
+        return;
+    result = floppy_host_1541_sector(rq->sector, sector_1541);
+    if ((result != 0) && (result != NOT_READY_1541)
+        && !floppy_host_1541_found() && !hb.again) {
+        /* Perhaps the head isn't where it should be. */
+        hb.again = TRUE;
+        hb.placed[selected(hb.lines)] = FALSE;
+        hb.out = 0;
+        hb.state = HB_HOME;
+        return;
+    }
+    hb.track = (result == NOT_READY_1541) ? 0 : rq->track;
+    answer_one(HB_1541, result);
+    hb.state = HB_IDLE;
+}
+
 /* Has an aborted job wound up? */
 static bool_t job_wound_up(void)
 {
@@ -732,6 +1089,8 @@ static bool_t job_wound_up(void)
         (void)floppy_host_job_poll(results, &over);
         return over;
     }
+    if (hb.owner == HB_1541)
+        return floppy_host_1541_poll();
     floppy_host_1770_poll(hb.given, &p);
     return p.over;
 }
@@ -764,11 +1123,32 @@ static void work(void)
     }
 
     switch (hb.state) {
+    case HB_IDLE:
+        if (must_find()) {
+            look_from_here();
+            hb.state = HB_FIND;
+        } else if (must_check_drive()) {
+            hb.placed[drive] = FALSE;
+            hb.out = 0;
+            hb.state = HB_CHECK;
+        }
+        break;
+    case HB_FIND:
+        find_drive();
+        break;
+    case HB_CHECK:
+        check_drive();
+        break;
     case HB_HOME:
-        if (!floppy_host_home()) {
+        to = step_out();
+        if (to == 0)
+            break;
+        if (to < 0) {
             answer_one(hb.owner, (hb.owner == HB_8271) ? I8271_NO_TRACK0
+                       : (hb.owner == HB_1541) ? NOT_READY_1541
                        : WD1770_NOT_FOUND);
             hb.state = HB_IDLE;
+            forget_drives();
             break;
         }
         hb.real[drive] = 0;
@@ -777,7 +1157,7 @@ static void work(void)
         break;
     case HB_STEP:
         /* A step at a time, so that the other buses still get answers. */
-        to = hb.checking ? 0 : hb.head[hb.owner][drive];
+        to = hb.checking ? 0 : hb.head[hb.owner][drive] << hb.double_step;
         if (hb.real[drive] != to) {
             int dir = (hb.real[drive] < to) ? 1 : -1;
             floppy_host_step(dir, hb.step_us);
@@ -792,6 +1172,8 @@ static void work(void)
             hb.state = HB_ABORT;
         } else if (hb.checking || (hb.owner == HB_8271)) {
             job_8271();
+        } else if (hb.owner == HB_1541) {
+            job_1541();
         } else {
             job_1770();
         }
@@ -811,15 +1193,19 @@ static void work(void)
     }
 }
 
-void hostbus_init(int unit0, int unit1)
+void hostbus_init(void)
 {
     memset(&shared, 0, sizeof(shared));
     memset(&chip_side, 0, sizeof(chip_side));
     memset(&hb, 0, sizeof(hb));
     resets = overruns = 0;
     hb.owner = -1;
-    hb.unit[0] = unit0;
-    hb.unit[1] = unit1;
+    hb.place[0] = hb.place[1] = HP_NONE;
+}
+
+void hostbus_double_step(bool_t on)
+{
+    hb.double_step = on ? 1 : 0;
 }
 
 static void look_for_request(int chip)
@@ -836,9 +1222,11 @@ static void look_for_request(int chip)
     __sync_synchronize();
     if (chip == HB_8271)
         hb.request = request_8271;
+    else if (chip == HB_1541)
+        hb.request_1541 = request_1541;
     else
         hb.request_1770 = request_1770;
-    lines = s->lines;
+    lines = lines_of(chip);
     __sync_synchronize();
     /* Not while it is changing, nor before its drive lines are out. */
     if ((asked != s->asked) || (owned && (lines != hb.lines)))
@@ -849,7 +1237,7 @@ static void look_for_request(int chip)
         return;
     if (chip == HB_8271)
         begin_8271(lines);
-    else if (!begin_1770(lines))
+    else if (!((chip == HB_1541) ? begin_1541(lines) : begin_1770(lines)))
         hb.seen[chip]--;
 }
 
@@ -859,8 +1247,9 @@ void hostbus_process(void)
 
     if (hb.winding && (time_diff(hb.wound, time_now()) > (int32_t)time_ms(WIND_UP_MS)))
         hb.winding = FALSE;
+    look_for_wants();
     if (hb.owner >= 0) {
-        uint32_t lines = shared[hb.owner].lines;
+        uint32_t lines = lines_of(hb.owner);
         /* The lines wait for a job to wind up: it may still be writing. */
         if ((lines != hb.lines) && (hb.state != HB_JOB)
             && (hb.state != HB_ABORT))
@@ -875,9 +1264,11 @@ void hostbus_process(void)
 
 bool_t hostbus_in_use(unsigned int chip)
 {
-    uint32_t lines = shared[chip].lines;
+    uint32_t lines = lines_of(chip);
 
-    return ((hb.owner == (int)chip) && (hb.state != HB_IDLE))
+    /* Looking once more for a drive that isn't there keeps nobody waiting. */
+    return ((hb.owner == (int)chip) && (hb.state != HB_IDLE)
+            && ((hb.state != HB_FIND) || (selected(lines) >= 0)))
         || ((selected(lines) >= 0) && (lines & I8271_OUT_LOAD_HEAD));
 }
 
@@ -905,7 +1296,7 @@ static void get_chip_info(int chip, struct gw_hostbus_chip *c)
     int drive = selected(lines);
 
     memset(c, 0, sizeof(*c));
-    c->drive = (drive < 0) ? 255 : drive;
+    c->drive = (drive < 0) ? 255 : drive | ((hb.place[drive] + 1) << 4);
     if (copied == 0)
         return; /* HBS_NONE */
     if ((hb.owner == chip) && (hb.state != HB_IDLE))
@@ -919,6 +1310,9 @@ static void get_chip_info(int chip, struct gw_hostbus_chip *c)
     if (chip == HB_8271) {
         c->op = ops_8271[hb.request.op];
         c->sector = hb.request.sector;
+    } else if (chip == HB_1541) {
+        c->op = HBOP_READ;
+        c->sector = hb.request_1541.sector;
     } else {
         c->op = ops_1770[hb.request_1770.op];
         c->sector = hb.request_1770.sector;
@@ -938,8 +1332,18 @@ void hostbus_get_info(struct gw_hostbus_info *info)
         info->flags |= HBF_8271_WANTS;
     if (hostbus_in_use(HB_1770))
         info->flags |= HBF_1770_WANTS;
+    if (hb.too_fast)
+        info->flags |= HBF_TOO_FAST;
     info->resets = resets;
     info->overruns = overruns;
+    /* A board is one or the other. */
+    if (shared[HB_1541].asked != 0) {
+        info->flags |= HBF_1541;
+        if (hostbus_in_use(HB_1541))
+            info->flags |= HBF_1541_WANTS;
+        get_chip_info(HB_1541, &info->chip_8271);
+        return;
+    }
     get_chip_info(HB_8271, &info->chip_8271);
     get_chip_info(HB_1770, &info->chip_1770);
 }
@@ -949,6 +1353,13 @@ bool_t hostbus_wind_up(void)
     hb.winding = TRUE;
     hb.wound = time_now();
     switch (hb.state) {
+    case HB_FIND:
+        hb.state = HB_IDLE;
+        apply_lines(hb.lines);
+        break;
+    case HB_CHECK:
+        hb.state = HB_IDLE;
+        break;
     case HB_HOME:
     case HB_STEP:
         hb.state = HB_IDLE;
@@ -956,11 +1367,13 @@ bool_t hostbus_wind_up(void)
             break;
         if (hb.owner == HB_8271)
             answer_one(HB_8271, I8271_NOT_READY);
+        else if (hb.owner == HB_1541)
+            answer_one(HB_1541, NOT_READY_1541);
         else
             put_off();
         break;
     case HB_JOB:
-        /* The 8271's jobs end by themselves. The 1770's may not. */
+        /* Only the 1770's jobs may not end by themselves. */
         if (cancelled() || (hb.owner == HB_1770)) {
             floppy_host_job_abort();
             hb.state = HB_ABORT;
@@ -994,6 +1407,7 @@ void hostbus_take(unsigned int chip)
     for (i = 0; i < 4; i++)
         hb.disc[chip][i >> 1][i & 1].trusted = FALSE;
     hb.turning = FALSE;
+    hb.track = 0;
     hb.lines = 0;
 }
 

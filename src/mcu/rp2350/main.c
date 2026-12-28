@@ -22,6 +22,7 @@ void fdc_core1_start(void);
 /* The Master rig's image only (greaseweazle-rp2350-next-bbcfdc): a BBC
  * Master's disc controllers. Its drives 0 and 1 are units 0 and 1. */
 #include "hostbus.h"
+#include "host_select.h"
 #include "host_setting.h"
 #endif
 #ifdef GW_ECHO_CORE1
@@ -79,8 +80,9 @@ int main(void)
 #endif
 
 #ifdef GW_HOSTBUS
-    hostbus_init(0, 1);
+    hostbus_init();
     host_setting_init();
+    hostbus_double_step(host_setting_options() & HOST_DOUBLE_STEP);
 #endif
 
 #ifdef GW_FDC

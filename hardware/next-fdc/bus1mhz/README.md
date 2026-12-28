@@ -88,6 +88,40 @@ how soon read data is there on the real chip, quiet and with other DMA running f
 
 `l` on the board's serial port shows the last 64 accesses.
 
+## The drive
+
+`src/hostbus.c` looks for the drives itself when the computer first wants one (`find_drive()`), so they may be connected
+in any way that works:
+
+| Connected as | The status calls it |
+|---|---|
+| Set as the first drive, on a straight cable | select 0 |
+| Set as the second, on a straight cable: every PC drive, and a PC's drive B | select 1 |
+| Set as the third, on a straight cable | select 2 (or PC drive A, if there is none at select 0) |
+| Beyond the twist in a PC's cable | PC drive A |
+
+A Greaseweazle Next has no wire for a drive set as the fourth (pin 6).
+
+- **The computer's drive 0** is the first that answers, in the order select 0, PC drive A, select 1. **Its drive 1** is
+  the next, looked for only when the computer wants it. A drive answers when TRK0 comes as its head is stepped out.
+- It takes about half a second for each place with no drive, once after power-on. **A reset doesn't repeat it.**
+- **A drive that is moved to another place, or switched on late,** is found without a reset, while the computer wants it.
+- A drive that is always selected (a jumper on some) counts once.
+
+**The drive must suit the discs.** These all need 300 rpm. One that turns at 360 rpm, as PC drives for 1.2M discs do, is
+never ready: a write at the wrong speed would spoil the disc. `rig_status.py` and gwl_image say so. Nothing else is done
+for a drive of the wrong kind.
+
+**40-track discs in an 80-track drive** need two steps for each track. `gwl_image.py host --double-step` makes the board
+do that, as an old drive did with its 40/80 switch at 40 (`HOST_DOUBLE_STEP`; off as it comes, and kept in flash):
+
+- It is done where any controller's cylinder becomes the drive's (`src/hostbus.c`), so the 8271, the 1770 and the 1541
+  all have it, and so will later ones. It holds for both of the computer's drives.
+- USB and RS232 still count the drive's own tracks.
+- Don't use it with a drive that is switched to 40 itself, or a filing system that steps twice by itself.
+- **Writing:** an 80-track drive's head writes a narrower track. A disc that a 40-track drive wrote, and this one has
+  written over, may not read well in a 40-track drive again.
+
 ## The rig's image: the 8271 and the 1770
 
 `greaseweazle-rp2350-next-bbcfdc.uf2` (28 December 2026) has the whole Greaseweazle, the FDC engine and
@@ -127,7 +161,7 @@ each byte takes about 27 µs of the 32.
 An example, from a run on the PC:
 
     The drive: the 8271, using it
-    8271: read (drive 0, side 0, track 0, sector 0): done, result &00
+    8271: read (drive 0 at select 1, side 0, track 0, sector 0): done, result &00
     1770: nothing asked of the disc yet
     Since power-on: 1 hand-overs, 0 resets of the computer
 

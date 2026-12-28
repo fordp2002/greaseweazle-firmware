@@ -62,7 +62,7 @@ static void next_with_code(void)
 {
 	for (uint32_t code = 0; code < 16; code++)
 	{
-		uint8_t state = code == HOST_CODE_IDLE ? HOST_TOLD_IDLE : HOST_NOT_BUILT;
+		uint8_t state = code == HOST_CODE_IDLE ? HOST_TOLD_IDLE : code == HOST_CODE_1541 ? HOST_RUNNING : HOST_NOT_BUILT;
 
 		power_up(HOST_NEXT, QUIET);
 		check(is(HOST_IN_RESET, HOST_CODE_NONE), "a Next that is off");
@@ -71,6 +71,7 @@ static void next_with_code(void)
 		check(is(HOST_IN_RESET, HOST_CODE_NONE), "no code before the reset ends");
 		pins_for(QUIET | RESET, 20);
 		check(is(state, (uint8_t)code) && !served, "the code, at the first look after /RESET rose");
+		check(host_select_1541(&h) == (code == 5), "code 5, and no other, is the 1541");
 		pins_for(QUIET | RESET | 0x500, 1000);
 		check(is(state, (uint8_t)code), "the address doesn't matter later");
 	}
@@ -118,7 +119,7 @@ static void next_doubtful_codes(void)
 		{
 			pins_for(pins | code << HOST_PIN_A0, 400);
 			pins_for(QUIET | RESET, 40);
-			check(is(HOST_NO_CODE, HOST_CODE_NONE), "no proof, no code");
+			check(is(HOST_NO_CODE, HOST_CODE_NONE) && !host_select_1541(&h), "no proof, no code");
 		}
 	}
 	power_up(HOST_NEXT, QUIET | RESET);
@@ -187,36 +188,76 @@ static void bbc_setting_in_a_next(void)
 static void serial_bus(void)
 {
 	power_up(HOST_1541, QUIET);
+	check(is(HOST_RUNNING, HOST_CODE_NONE) && host_select_1541(&h), "1541: at once, with /RESET low");
 	pins_for(CODE(3), 1000);
-	pins_for(QUIET | RESET, 1000);
-	check(is(HOST_NOT_BUILT, HOST_CODE_NONE) && !served, "1541: idle in this image, and no code is read");
-	check(!host_select_access(&h, RESET | WR), "nor any access");
+	check(is(HOST_RUNNING, HOST_CODE_NONE) && host_select_1541(&h) && !served, "and no code is read");
+	/* A Next that is switched on after the board */
+	pins_for(QUIET | RESET, 10);
+	pins_for(QUIET, 1000);
+	pins_for(QUIET | RESET, 10);
+	check(host_select_1541(&h), "a flicker on /RESET is no Next");
+	pins_for(QUIET | RESET, 100);
+	check(is(HOST_WRONG, HOST_CODE_NONE) && !host_select_1541(&h) && !served, "/RESET high: a Next that runs");
+	check(!host_select_access(&h, RESET | WR), "nor is it the 1 MHz bus");
+	pins_for(QUIET, 1000);
+	check(is(HOST_WRONG, HOST_CODE_NONE) && !host_select_1541(&h), "it stays so");
+	power_up(HOST_1541, QUIET | RESET);
+	check(is(HOST_WRONG, HOST_CODE_NONE) && !host_select_1541(&h), "and with a Next that is on already");
+
+	/* The same drive on a Next, and its reset */
+	power_up(HOST_NEXT, QUIET);
+	pins_for(CODE(5), 400);
+	check(!host_select_1541(&h), "not before the reset ends");
+	pins_for(QUIET | RESET, 40);
+	check(host_select_1541(&h), "code 5: a 1541");
+	pins_for(QUIET, 60);
+	check(is(HOST_IN_RESET, HOST_CODE_NONE) && !host_select_1541(&h), "and its reset ends that");
+	pins_for(QUIET | RESET, 40);
+	check(!host_select_1541(&h), "until there is a code again");
+
+	power_up(HOST_BUS1MHZ, QUIET);
+	pins_for(QUIET | RESET, 100);
+	check(is(HOST_RUNNING, HOST_CODE_NONE) && !host_select_1541(&h), "the 1 MHz bus is no 1541");
 }
 
 static void records(void)
 {
 	uint8_t r[HOST_RECORD_SIZE];
+	uint8_t got;
 
 	for (uint8_t kind = 0; kind < HOST_KINDS; kind++)
 	{
-		host_select_pack(kind, r);
-		check(host_select_unpack(r) == kind, "a setting comes back");
+		for (uint8_t options = 0; options <= HOST_OPTIONS; options++)
+		{
+			host_select_pack(kind, options, r);
+			check(host_select_unpack(r, &got) == kind && got == options, "a setting comes back");
+		}
+	}
+	/* As it was before there were options */
+	host_select_pack(HOST_1541, HOST_DOUBLE_STEP, r);
+	r[7] = r[8] = 0xff;
+	check(host_select_unpack(r, &got) == HOST_1541 && got == 0, "an older record has no options");
+	for (int bit = 7 * 8; bit < 9 * 8; bit++)
+	{
+		host_select_pack(HOST_1541, HOST_DOUBLE_STEP, r);
+		r[bit / 8] ^= (uint8_t)(1 << bit % 8);
+		check(host_select_unpack(r, &got) == HOST_1541 && got == 0, "nor has a damaged one");
 	}
 	memset(r, 0xff, sizeof(r));
-	check(host_select_unpack(r) == HOST_NEXT, "erased flash is the Next");
+	check(host_select_unpack(r, &got) == HOST_NEXT && got == 0, "erased flash is the Next");
 	memset(r, 0, sizeof(r));
-	check(host_select_unpack(r) == HOST_NEXT, "so are zeros");
+	check(host_select_unpack(r, &got) == HOST_NEXT, "so are zeros");
 	/* A write cut short, or a bit lost */
 	for (int bit = 0; bit < 7 * 8; bit++)
 	{
-		host_select_pack(HOST_BUS1MHZ, r);
+		host_select_pack(HOST_BUS1MHZ, HOST_DOUBLE_STEP, r);
 		r[bit / 8] ^= (uint8_t)(1 << bit % 8);
-		check(host_select_unpack(r) == HOST_NEXT, "and any damage");
+		check(host_select_unpack(r, &got) == HOST_NEXT && got == 0, "and any damage");
 	}
 	for (int kind = HOST_KINDS; kind < 256; kind++)
 	{
-		host_select_pack((uint8_t)kind, r);
-		check(host_select_unpack(r) == HOST_NEXT, "and a setting from later firmware");
+		host_select_pack((uint8_t)kind, 0, r);
+		check(host_select_unpack(r, &got) == HOST_NEXT, "and a setting from later firmware");
 	}
 }
 

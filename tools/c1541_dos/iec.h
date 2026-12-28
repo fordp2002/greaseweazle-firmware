@@ -110,6 +110,14 @@ struct iec
 
 void iec_init(iec_t *dev, const iec_ops_t *ops, void *ctx, unsigned device, uint32_t hz);
 
+/* With hardware for the bit timing (phy): may the caller now leave the bus
+ * alone, for seconds if it likes? The C64 waits as long as it must, except
+ * while it sends a byte: it wants that accepted within a millisecond. */
+int iec_can_wait(const iec_t *dev);
+
+/* Is nothing going on, and nobody listening or talking here? */
+int iec_idle(const iec_t *dev);
+
 /* The lines as they are now, our own pulls included. Call it when a line
  * changes and when the wake time comes. Returns 1 when it must be called
  * again at once (with the lines as they then are). */

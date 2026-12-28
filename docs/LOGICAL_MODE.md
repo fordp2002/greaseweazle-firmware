@@ -120,29 +120,31 @@ struct packed gw_logical_info {
 | Bytes | Field | Value |
 |---|---|---|
 | 0 | `api_version` | 1 |
-| 1 | `owner` | 0 USB, 1 RS232, 2 the 8271, 3 the 1770, 4 nobody |
+| 1 | `owner` | 0 USB, 1 RS232, 2 the 8271, 3 the 1770, 4 the 1541, 5 nobody |
 | 2 | `asker` | The bus this reply goes to, numbered in the same way |
-| 3 | `flags` | Bit 0: the owner is using it. Bits 1 and 2: the 8271 or the 1770 wants it, or is using it |
+| 3 | `flags` | Bit 0: the owner is using it. Bits 1, 2 and 4: the 8271, the 1770 or the 1541 wants it, or is using it. Bit 3: the board is a 1541, and `chip_8271` is about that. Bit 5: a fault, the drive turns at 360 rpm, so it isn't used |
 | 4–7 | `idle_ms` | How long the owner hasn't used it |
 | 8–11 | `free_in_ms` | When another may have it, if the owner does nothing more |
 | 12–17 | `handovers`, `resets`, `overruns` | 16-bit counts since power-on. More than 0 overruns is a fault |
-| 18–24 | `chip_8271` | Its last request to the disc: state, operation, drive, side, cylinder, sector, result |
+| 18–24 | `chip_8271` | Its last request to the disc: state, operation, drive, side, cylinder, sector, result. A 1541's result is its DOS's error number, such as 74. Drive: the computer's number for it in bits 0–3, and in bits 4–6 where the board found it: 0 not looked for yet, 1 to 3 Shugart drive 0 to 2, 4 a PC's drive A. 255: none |
 | 25–31 | `chip_1770` | The same |
 
 ## What the board is plugged into (the Master rig's image only)
 
 `CMD_GET_PARAMS` and `CMD_SET_PARAMS` with index `PARAMS_HOST` (0x42). Every other image answers `ACK_BAD_COMMAND`. The board keeps the setting in flash and reads it at power-up only.
 
-- **Get:** `05 04 42 04`. Reply: `05 00` and 4 bytes, `struct gw_params_host`:
+- **Get:** `05 04 42 06`. Reply: `05 00` and 6 bytes, `struct gw_params_host` (ask for fewer, and you get the first ones):
 
 | Byte | Field | Value |
 |---|---|---|
 | 0 | `setting` | For the next power-up: 0 a Spectrum Next, 1 a BBC Master's 1 MHz bus, 2 a Commodore serial bus |
 | 1 | `in_use` | Since the last one |
-| 2 | `state` | 0 the host is off or being reset, 1 the controllers are on its bus, 2 the Next has sent no code, 3 the Next wants no controller, 4 not in this firmware, 5 this isn't the 1 MHz bus |
+| 2 | `state` | 0 the host is off or being reset, 1 the controllers are on its bus, 2 the Next has sent no code, 3 the Next wants no controller, 4 not in this firmware, 5 this isn't the 1 MHz bus, or not a Commodore's serial bus |
 | 3 | `code` | The Next's code from its last reset; 255 for none |
+| 4 | `options` | For the next power-up. Bit 0: two steps for each of that computer's tracks, for 40-track discs in an 80-track drive. USB's and RS232's steps stay the drive's own |
+| 5 | `options_in_use` | Since the last one |
 
-- **Set:** `04 05 42 <setting> <restart>`. With `restart` 1 the board restarts 0.2 s after its reply, so USB goes away and comes back. `ACK_OUT_OF_FLASH` means that it couldn't be written. It needs the drive, so it can be answered `ACK_DRIVE_BUSY`.
+- **Set:** `04 06 42 <setting> <restart> <options>`, or `04 05 42 <setting> <restart>`, which leaves the options as they are. An option that the firmware doesn't know is `ACK_BAD_COMMAND`. With `restart` 1 the board restarts 0.2 s after its reply, so USB goes away and comes back. `ACK_OUT_OF_FLASH` means that it couldn't be written. It needs the drive, so it can be answered `ACK_DRIVE_BUSY`.
 
 ## Commands
 
