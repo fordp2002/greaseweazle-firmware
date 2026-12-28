@@ -136,7 +136,8 @@ struct i8271
 	uint8_t result;
 	uint8_t data;
 	uint8_t outputs;
-	uint8_t ready;       /* I8271_IN_READY*: goes off by itself, on only when read */
+	uint8_t ready;       /* I8271_IN_READY*: goes off by itself, and on only
+	                      * when READ DRIVE STATUS has been done */
 	uint8_t command;
 	uint8_t wanted;      /* parameters still to come */
 	uint8_t next;        /* the register that the next one goes to */
@@ -199,8 +200,8 @@ static inline bool i8271_int(const i8271_t *chip)
 void i8271_poll(i8271_t *chip, uint32_t now);
 
 /* From the disc: a seek, a format, or one more sector or ID, is done. Its
- * bytes are in place. After anything but I8271_OK (or I8271_DELETED), the
- * disc has stopped. */
+ * bytes are in place, those with a bad CRC too. After anything but I8271_OK
+ * (or I8271_DELETED), the disc has stopped. */
 void i8271_report(i8271_t *chip, uint8_t result);
 
 /* From the disc: an index pulse has begun. */

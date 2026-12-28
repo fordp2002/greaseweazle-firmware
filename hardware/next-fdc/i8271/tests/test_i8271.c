@@ -211,6 +211,26 @@ static void test_ready(void)
 	COMMAND(0x53, 0, 0, 0x21);
 	check("a read with no disc", finish(5, false), I8271_NOT_READY);
 	disc.drive[0].present = true;
+
+	/* Another disc, while the motor turns and nothing is asked */
+	set_up();
+	COMMAND(0x7a, 0x0f, 0xf0);
+	disc.drive[0].present = false;
+	wait_ms(50);
+	disc.drive[0].present = true;
+	wait_ms(700);
+	COMMAND(0x53, 0, 0, 0x21);
+	check("a disc that has been out is remembered", finish(5, false), I8271_NOT_READY);
+	COMMAND(0x6c);
+	(void)i8271_read(&chip, now, I8271_RESULT);
+	COMMAND(0x53, 0, 0, 0x21);
+	check("until the drive status is read", finish(5, false), I8271_OK);
+	COMMAND(0x69, 60);
+	wait_ms(100);
+	disc.drive[0].present = false;
+	check("a seek looks at the end too", finish(5, false), I8271_NOT_READY);
+	check("and has moved the head", disc.drive[0].head, 60);
+	disc.drive[0].present = true;
 }
 
 static void test_read(void)
@@ -310,6 +330,12 @@ static void test_format(void)
 	check("read their IDs", finish(20, false), I8271_OK);
 	check("four bytes each", bytes, 64);
 	check("the last one's number", moved[62], 16);
+	disc.drive[0].track[0][70].sector[2].fault = I8271_ID_CRC;
+	COMMAND(0x5b, 70, 0, 16);
+	check("read IDs, the third of them bad", finish(20, false), I8271_ID_CRC);
+	check("and it is the last", bytes, 12);
+	check("with its bytes", moved[10], 3);
+	disc.drive[0].track[0][70].sector[2].fault = 0;
 	memset(moved, 0x77, 128);
 	COMMAND(0x4a, 70, 16);
 	check("write one of 128 bytes", finish(20, true), I8271_OK);
@@ -345,6 +371,11 @@ static void test_tracks(void)
 	COMMAND(0x69, 0);
 	(void)finish(5, false);
 	check("always looks for track 0", disc.starts, starts + 1);
+	disc.drive[0].no_track0 = true;
+	COMMAND(0x69, 0);
+	check("a track 0 that never comes", finish(5, false), I8271_NO_TRACK0);
+	check("one interrupt for it", rises, 1);
+	disc.drive[0].no_track0 = false;
 	COMMAND(0x75, 0x10, 0xff, 0xff, 40);
 	COMMAND(0x69, 45);
 	(void)finish(5, false);
@@ -353,6 +384,25 @@ static void test_tracks(void)
 
 static void test_drives(void)
 {
+	set_up();
+	/* Drive 0 is left on an inner track, and drive 1 on an outer one. */
+	COMMAND(0x69, 50);
+	(void)finish(5, false);
+	COMMAND(0xba, 0x23, 0x88);
+	wait_ms(700);
+	COMMAND(0xac);
+	(void)i8271_read(&chip, now, I8271_RESULT);
+	COMMAND(0xa9, 10);
+	(void)finish(5, false);
+	check("drive 1's head is further out", disc.outputs & I8271_OUT_LOW_CURRENT, 0);
+	COMMAND(0x7a, 0x23, 0x48);
+	wait_ms(700);
+	COMMAND(0x6c);
+	(void)i8271_read(&chip, now, I8271_RESULT);
+	COMMAND(0x69, 50);
+	check("back to drive 0, already there", finish(5, false), I8271_OK);
+	check("less current for it again", disc.outputs & I8271_OUT_LOW_CURRENT, I8271_OUT_LOW_CURRENT);
+
 	set_up();
 	COMMAND(0x3a | 0x40, 0x23, 0x68);
 	COMMAND(0x53, 0, 0, 0x21);

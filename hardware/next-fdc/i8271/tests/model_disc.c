@@ -46,7 +46,7 @@ static uint8_t inputs(void *context)
 	{
 		return 0;
 	}
-	lines |= drive->head == 0 ? I8271_IN_TRACK0 : 0;
+	lines |= drive->head == 0 && !drive->no_track0 ? I8271_IN_TRACK0 : 0;
 	lines |= drive->protected ? I8271_IN_PROTECTED : 0;
 	if (turning(disc) && disc->turns >= 2)
 	{
@@ -164,7 +164,7 @@ static uint32_t do_seek(model_disc_t *disc)
 		to = 0;
 	}
 	drive->head = to >= TRACKS ? TRACKS - 1 : to;
-	return I8271_OK;
+	return disc->request.to_track0 && drive->no_track0 ? I8271_NO_TRACK0 : I8271_OK;
 }
 
 static uint32_t do_format(model_disc_t *disc)
@@ -202,7 +202,7 @@ static uint32_t do_sector(model_disc_t *disc)
 			return I8271_NOT_FOUND;
 		}
 		memcpy(data, &track->sector[disc->reported % track->sectors].c, 4);
-		return I8271_OK;
+		return track->sector[disc->reported % track->sectors].fault == I8271_ID_CRC ? I8271_ID_CRC : I8271_OK;
 	}
 	which = find(track, request, request->sector + disc->reported);
 	if (which < 0)

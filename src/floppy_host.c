@@ -360,11 +360,11 @@ unsigned int floppy_host_job_poll(uint8_t *results, bool_t *over)
     if (rq->op == I8271_OP_READ_ID) {
         unsigned int nr = fdc_job.chip.arrived / 4;
         memset(results, I8271_OK, nr);
-        if (nr == rq->count)
-            return nr;
-        results[nr] = (fdc_job.chip.result & FDC_CHIP_CRC) ? I8271_ID_CRC
-            : I8271_NOT_FOUND;
-        return nr + 1;
+        if (fdc_job.chip.result & FDC_CHIP_CRC)
+            results[nr - 1] = I8271_ID_CRC;
+        else if (nr != rq->count)
+            results[nr++] = I8271_NOT_FOUND;
+        return nr;
     }
 
     /* The status is first in a write track's reply too. */

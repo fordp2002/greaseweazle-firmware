@@ -40,6 +40,7 @@ struct drive
 {
 	bool present;
 	bool protected;
+	bool no_track0;  /* the sensor is broken */
 	uint32_t head;
 	track_t track[2][TRACKS];
 };

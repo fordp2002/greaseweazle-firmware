@@ -224,6 +224,13 @@ static void test_8271_ids(void)
         CHECK((bytes[i * 4] == 33) && (bytes[i * 4 + 1] == 0)
               && (bytes[i * 4 + 2] == i) && (bytes[i * 4 + 3] == 1)
               && (results[i] == I8271_OK));
+    /* A bad one ends it, and its bytes are there. */
+    td_spoil(&disc()->track[0][33], 4, I8271_ID_CRC);
+    flux_forget();
+    ask(I8271_OP_READ_ID, 0, 0, 10, FALSE);
+    CHECK(finish(1000) && (nr == 5) && (results[3] == I8271_OK)
+          && (results[4] == I8271_ID_CRC));
+    CHECK(bytes[13] == 0 && bytes[14] == 3);
     new_disc(TRUE); /* there are none in FM */
     ask(I8271_OP_READ_ID, 0, 0, 1, FALSE);
     CHECK(finish(2500) && (nr == 1) && (results[0] == I8271_NOT_FOUND));

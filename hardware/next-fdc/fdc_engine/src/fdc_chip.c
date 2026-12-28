@@ -8,7 +8,7 @@
  * ordinary FDC images don't have it.
  *
  *   verify       find any good ID with this track number.
- *   IDs          the next good IDs that come, C H R N each.
+ *   IDs          the next IDs that come, C H R N each. A bad one is the last.
  *   read         one sector, its bytes told of as each is decoded.
  *   write        one sector, WGATE on 11 (FM) or 22 (MFM) bytes after its ID,
  *                its bytes taken as the processor gives them.
@@ -110,19 +110,13 @@ static bool chip_id(fdc_chip_job_t *c, bool *found, bool *bad_id)
 		c->result = id->crc_ok ? 0 : FDC_CHIP_CRC;
 		return true;
 	}
-	if (!id->crc_ok)
+	if (!id->crc_ok && c->op != FDC_CHIP_IDS)
 	{
 		*bad_id = true;
 		return false;
 	}
 	*bad_id = false;
 	*found = true;
-	/* The chip looks at two bits of the size. */
-	sec.id.n &= 3u;
-	if (c->op == FDC_CHIP_VERIFY)
-	{
-		return true;
-	}
 	if (c->op == FDC_CHIP_IDS)
 	{
 		uint8_t *p = &c->data[c->arrived];
@@ -133,7 +127,14 @@ static bool chip_id(fdc_chip_job_t *c, bool *found, bool *bad_id)
 		p[3] = id->n;
 		__sync_synchronize();
 		c->arrived += 4;
-		return c->arrived == (uint32_t)c->count * 4u;
+		c->result = id->crc_ok ? 0 : FDC_CHIP_CRC;
+		return !id->crc_ok || c->arrived == (uint32_t)c->count * 4u;
+	}
+	/* The 1770 looks at two bits of the size. */
+	sec.id.n &= 3u;
+	if (c->op == FDC_CHIP_VERIFY)
+	{
+		return true;
 	}
 	c->size = 128u << id->n;
 	return false;

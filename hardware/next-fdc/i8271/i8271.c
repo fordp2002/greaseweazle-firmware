@@ -89,7 +89,8 @@ static void set_outputs(i8271_t *chip, uint32_t lines)
 	}
 }
 
-/* A drive that is not ready is remembered, until a READ DRIVE STATUS. */
+/* A drive that is not ready is remembered, until a READ DRIVE STATUS: at any
+ * time, and not only when a command looks. So a changed disc shows. */
 static uint32_t look_at_inputs(i8271_t *chip)
 {
 	uint32_t lines = chip->host->inputs(chip->host->context);
@@ -211,6 +212,12 @@ static void ask(i8271_t *chip, enum i8271_op op, uint32_t count, enum i8271_phas
 	chip->host->start(chip->host->context, &chip->request);
 }
 
+/* For the inner tracks of the drive that is selected now */
+static void set_low_current(i8271_t *chip, uint32_t track)
+{
+	set_outputs(chip, (chip->outputs & ~I8271_OUT_LOW_CURRENT) | (track >= 43 ? I8271_OUT_LOW_CURRENT : 0));
+}
+
 /* Returns false if the head is there already. */
 static bool seek(i8271_t *chip)
 {
@@ -226,6 +233,7 @@ static bool seek(i8271_t *chip)
 		track += bad[1] <= track;
 	}
 	steps = track - *at;
+	set_low_current(chip, track);
 	if (steps == 0 && track != 0)
 	{
 		return false;
@@ -236,7 +244,6 @@ static bool seek(i8271_t *chip)
 		chip->reg[R_HEAD_AT] = track;
 		chip->reg[R_HEAD_AT + 8] = track;
 	}
-	set_outputs(chip, (chip->outputs & ~I8271_OUT_LOW_CURRENT) | (track >= 43 ? I8271_OUT_LOW_CURRENT : 0));
 	chip->request.steps = steps;
 	chip->request.step_us = chip->reg[R_STEP_TIME] * STEP_UNIT_US;
 	ask(chip, I8271_OP_SEEK, 1, I8271_SEEKING);
@@ -357,7 +364,8 @@ static bool wants_bytes(const i8271_t *chip, uint32_t report)
 	{
 		return false;
 	}
-	return result == I8271_OK || result == I8271_DATA_CRC;
+	/* The bytes have gone before their CRC comes: an ID's too. */
+	return result == I8271_OK || result == I8271_DATA_CRC || (command == READ_ID && result == I8271_ID_CRC);
 }
 
 static void ask_for_byte(i8271_t *chip, uint32_t now)
@@ -660,13 +668,17 @@ void i8271_write(i8271_t *chip, uint32_t now, uint32_t address, uint8_t value)
 
 void i8271_poll(i8271_t *chip, uint32_t now)
 {
+	if (chip->ready != 0)
+	{
+		(void)look_at_inputs(chip);
+	}
 	if (chip->phase == I8271_SEEKING && chip->reported != 0)
 	{
 		uint32_t report = chip->reports[0];
 
 		if (report != I8271_OK || command_of(chip) == SEEK)
 		{
-			finish(chip, report);
+			finish(chip, report == I8271_OK && !drive_ready(chip) ? I8271_NOT_READY : report);
 		}
 		else
 		{
