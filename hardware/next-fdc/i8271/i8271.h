@@ -153,6 +153,11 @@ struct i8271
 
 void i8271_power_on(i8271_t *chip, const i8271_host_t *host);
 
+/* The computer's /RESET. All that SPECIFY and WRITE SPECIAL REGISTER have set
+ * stays, as in the real chip. So does the mode register, which there may not:
+ * after BREAK, a Master doesn't ask its ROMs to set their hardware up again. */
+void i8271_reset(i8271_t *chip);
+
 /* What a read of an address gives, without doing it: for a bus that has to
  * have the answer ready. i8271_was_read() then says that it has happened.
  * Here, and not in i8271.c, so that a fixed address costs only the load. */

@@ -575,20 +575,16 @@ static void write_parameter(i8271_t *chip, uint32_t now, uint32_t value)
 	}
 }
 
-/* The result and the data are left as they were, and so are the registers. */
-static void write_reset(i8271_t *chip, uint32_t value)
-{
-	chip->held = (value & 1) != 0;
-	if (chip->held)
-	{
-		stop(chip);
-		set_outputs(chip, 0);
-		chip->status = 0;
-		chip->reg[R_MODE] = 0;
-	}
-}
-
 /* ---- For the outside ---- */
+
+/* The result and the data are left as they were. */
+void i8271_reset(i8271_t *chip)
+{
+	stop(chip);
+	set_outputs(chip, 0);
+	chip->status = 0;
+	chip->held = false;
+}
 
 void i8271_power_on(i8271_t *chip, const i8271_host_t *host)
 {
@@ -637,7 +633,12 @@ void i8271_write(i8271_t *chip, uint32_t now, uint32_t address, uint8_t value)
 		break;
 		case I8271_RESET:
 		{
-			write_reset(chip, value);
+			if (value & 1)
+			{
+				i8271_reset(chip);
+				chip->reg[R_MODE] = 0;
+			}
+			chip->held = (value & 1) != 0;
 		}
 		break;
 		case 3:

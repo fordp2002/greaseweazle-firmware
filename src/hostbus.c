@@ -224,7 +224,9 @@ void hostbus_chips_reset(i8271_t *i8271, acorn1770_t *acorn1770)
     shared[HB_8271].lines = shared[HB_1770].lines = 0;
     __sync_synchronize();
     resets = resets + 1;
-    hostbus_chips_on(i8271, acorn1770, acorn1770->wiring);
+    /* Not a power-on: a Master's DFS 1.20 won't set it up again. */
+    i8271_reset(i8271);
+    acorn1770_power_on(acorn1770, acorn1770->wiring, &host_1770, select_1770);
 }
 
 /* Has core 0 anything to say about the last request? */

@@ -6,6 +6,7 @@
  *
  *     -rig           the chip is at &FC88 to &FC8F, on the 1 MHz bus, and
  *                    nothing is at &FE80
+ *                    (or at &FE24, in a Master)
  *     -whole         the disc gives whole sectors at once, not byte by byte
  *     -late US       what the board adds to each interrupt, in microseconds
  *
@@ -92,7 +93,7 @@ static void world_start(machine_t *m)
 		fdc.disc.drive[i].protected = fdc.protected;
 	}
 	td_init(&fdc.disc, &fdc.board.chip);
-	acorn1770_power_on(&fdc.board, ACORN1770_BBC_B, &fdc.disc.host, td_select);
+	acorn1770_power_on(&fdc.board, m->latch_master || (m->master.on && !fdc.rig) ? ACORN1770_MASTER : ACORN1770_BBC_B, &fdc.disc.host, td_select);
 }
 
 static void world_run(machine_t *m)
@@ -141,6 +142,20 @@ static void world_fdc_write(machine_t *m, uint32_t address, uint32_t value)
 	if (!fdc.rig && !(address & 0x18))
 	{
 		fdc_write(m, address, value);
+	}
+}
+
+/* A Master has the latch at 4 to 7, and the chip at 8 to 15. */
+static uint32_t world_master_fdc_read(machine_t *m, uint32_t address)
+{
+	return fdc.rig ? 0xff : fdc_read(m, (address & 8) ? 4 + (address & 3) : 0);
+}
+
+static void world_master_fdc_write(machine_t *m, uint32_t address, uint32_t value)
+{
+	if (!fdc.rig)
+	{
+		fdc_write(m, (address & 8) ? 4 + (address & 3) : 0, value);
 	}
 }
 

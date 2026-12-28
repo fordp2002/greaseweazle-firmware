@@ -21,12 +21,21 @@ Sizes for the RP2350: 3 KB of code, and 4.2 KB of memory for each chip, of which
 
 ```bash
 make test        # register by register, on a model disc: under a second
-make test-dfs    # Acorn's DFS on a small BBC Micro: a few seconds
+make test-dfs    # Acorn's DFS on a small BBC Micro and a Master: a few seconds
+make test-65c12 SST=folder   # the Master's processor
 ```
 
 `make test-dfs` needs Acorn's ROMs (`ROMS=` a folder like jsbeeb's `public/roms`), which are **not** in the repository. The small BBC Micro (`tests/bbc_b.c`) is built round our own 6502 (`tools/c1541_6502`). The tests catalogue, load, save, copy, back up a whole disc, compact, rename, format, and meet faults, and compare the discs byte for byte.
 
 Results, 27 December 2026: 14 of 14 with each of **DFS 0.90, 0.98, 1.00, 1.20 and 1.22**.
+
+**On a Master 128 too, 28 December 2026** (`-master`; `tests/bbc_master.h`): Acorn's own MOS 3.20, with DFS 1.20 patched for &FC80 in sideways RAM, passes the same 14. Its 65C12 (`tests/mos65c12.h`) is right on every bus cycle in 233,000 recorded instructions ([SingleStepTests](https://github.com/SingleStepTests/65x02), MIT, not in the repository), and Klaus Dormann's 6502 and 65C12 test programs pass on it. Opcodes that Acorn's chip has as one-byte NOPs, and the recorded chip hasn't, are only in the second.
+
+What the Master showed:
+
+- **After BREAK, a Master doesn't ask its ROMs to set their hardware up again** (no service calls 1 and 2, until CTRL-BREAK or power-on). So /RESET must not clear what DFS 1.20 has set in the 8271: with the motor time at 0, the drive never became ready. `i8271_reset()` keeps the registers. ⚠ It keeps the mode register too, which the chip's own software reset clears.
+- **`*INFO` does nothing** in DFS 1.20 and 2.26 on a Master: MOS 3.20 gives it to the filing system as call 10, which they don't have.
+- `*HELP` fills the screen and waits for SHIFT.
 
 What the tests showed about DFS:
 

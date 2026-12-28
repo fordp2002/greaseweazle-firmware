@@ -107,5 +107,7 @@ core 1, with the FDC engine running underneath:
 | `time_engine.py` | The FDC engine needs about 250 to 465 clocks, on average, for each flux, of the 600 between two of them |
 | `test_late.py` | DFS 1.20, DFS 2.26 and ADFS 1.30 load and save rightly, with the engine given only the time that is left, even if all of core 1's bus work took **twice** its longest time |
 
-ADFS is the strictest. It writes the 1770's sector register and reads it back 3 µs later, and its interrupt for
+The same holds on a Master 128 with DFS 1.20 and its own DFS 2.24 and ADFS 1.50 (`--master`).
+
+ADFS 1.30 is the strictest. It writes the 1770's sector register and reads it back 3 µs later, and its interrupt for
 each byte takes about 27 µs of the 32.

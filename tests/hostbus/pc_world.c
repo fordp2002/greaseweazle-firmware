@@ -913,7 +913,8 @@ static void world_start(machine_t *m)
     hostbus_init(UNIT, -1);
     if (pc.connected)
         hostlink_usb_configure();
-    hostbus_chips_on(THE_8271(m), THE_1770, ACORN1770_BBC_B);
+    hostbus_chips_on(THE_8271(m), THE_1770,
+                     m->latch_master ? ACORN1770_MASTER : ACORN1770_BBC_B);
     rig_start(m);
 }
 
@@ -928,7 +929,7 @@ static void reset(machine_t *m, bool power)
     rig_start(m);
     if (power)
         memset(&m->via, 0, sizeof(m->via));
-    cpu_reset(m);
+    machine_reset(m);
     m->cpu.cycle = cycle;
     m->via.t1_due = m->via.vsync_due = now(m) + 20000;
 }
@@ -961,6 +962,8 @@ static bool world_line(machine_t *m, const char *line)
 #ifndef WORLD_RIG
 static uint32_t world_bus_read(machine_t *m, uint32_t address)
 {
+    if ((address & 0xfff8) == 0xfc80)
+        return chip_read(m, address);
     if ((address & 0xfff8) != 0xfc88)
         return 0xff;
     return acorn1770_read(&bbc.fdc, now(m), address);
@@ -968,7 +971,9 @@ static uint32_t world_bus_read(machine_t *m, uint32_t address)
 
 static void world_bus_write(machine_t *m, uint32_t address, uint32_t value)
 {
-    if ((address & 0xfff8) == 0xfc88)
+    if ((address & 0xfff8) == 0xfc80)
+        chip_write(m, address, value);
+    else if ((address & 0xfff8) == 0xfc88)
         acorn1770_write(&bbc.fdc, now(m), address, value);
 }
 

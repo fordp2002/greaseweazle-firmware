@@ -64,6 +64,17 @@ Results, 27 December 2026:
 
 So double density should work on the 1 MHz bus, and those 12 µs are what the firmware has to keep within, from a byte being due to /NMI going low.
 
+**On a Master 128, 28 December 2026** (the 8271's README says what the test machine is):
+
+| | In the MegaROM, &FE24 | Patched, in sideways RAM, on the 1 MHz bus |
+|---|---|---|
+| DFS 2.24 | 16 of 16 | 16 of 16, 31 places patched |
+| ADFS 1.50 | 12 of 12, 14 µs | 12 of 12, 12 µs, 21 places patched |
+| DFS 2.26, with the Model B's latch | – | 16 of 16, but `*INFO` does nothing |
+| ADFS 1.30, with the Model B's latch | – | 12 of 12, 12 µs |
+
+The times are how late an interrupt may be. DFS 2.24 also reads the latch, at &90C9, and waits until bits 0 and 1 aren't both 0: ours reads as &FF.
+
 ## Where the facts are from
 
 - Western Digital's data sheet for the WD1770 and 1772. ⚠ **As the model that wrote this knows it:** it hasn't been checked line by line against the sheet.
@@ -72,7 +83,6 @@ So double density should work on the 1 MHz bus, and those 12 µs are what the fi
 
 ## What is left out, or not checked
 
-- **The Master's own DFS 2.24 and ADFS 1.50.** They need a 65C12 and the Master's MOS, which the small BBC Micro hasn't got. The Master's latch is only tested by itself.
 - `*FORMAT` in ADFS, which is on Acorn's utilities disc. WRITE TRACK in double density is tested register by register.
 - The 1772 and its faster stepping.
 - Write precompensation: the model ignores that bit, and the drive side will decide.

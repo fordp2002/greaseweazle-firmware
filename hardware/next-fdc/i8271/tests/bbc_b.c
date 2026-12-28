@@ -4,8 +4,13 @@
  * VIA's timer and vertical sync, and the model disc. No screen: what is
  * printed goes to stdout, and what is typed comes from the command line.
  *
+ * Or, with -master, a Master 128 (bbc_master.h).
+ *
  *   bbc_b [options] text...
  *     -os FILE       the 16 KB operating system
+ *     -master FILE   a Master, with that 128 KB MegaROM
+ *     -cmos N VALUE  that byte of a Master's *CONFIGURE is VALUE, in hex
+ *     -latch-master  a 1770 on the 1 MHz bus has the Master's control latch
  *     -rom N FILE    a paged ROM
  *     -0 FILE        the disc in drive 0, .ssd or .dsd (-1: drive 1)
  *     -save0 FILE    write that disc there at the end (-save1)
@@ -31,6 +36,7 @@
 #include <string.h>
 
 #include "mos6502_state.h"
+#include "bbc_master.h"
 #include "model_disc.h"
 
 typedef struct machine machine_t;
@@ -53,6 +59,8 @@ struct machine
 	i8271_t chip;
 	model_disc_t disc;
 	via_t via;
+	master_t master;
+	bool latch_master;
 	bool slow;
 	bool nmi_was;
 	uint32_t disc_in;  /* the cycle that the discs go in, */
@@ -77,6 +85,34 @@ static bool machine_irq(machine_t *m);
 #define CPU_IRQ_AT(m, when) ((void)(when), machine_irq(m))
 #define CPU_SO_SYNC(m) (void)(m)
 #include "mos6502.h"
+#include "mos65c12.h"
+
+static uint32_t now(const machine_t *m)
+{
+	return m->cpu.cycle / 2;
+}
+
+static inline void data_moved(machine_t *m, uint32_t address)
+{
+	if ((address & 4) && (m->chip.status & I8271_DATA_REQUEST))
+	{
+		uint32_t took = m->cpu.cycle - m->raised;
+
+		m->slowest = took > m->slowest ? took : m->slowest;
+		m->bytes++;
+	}
+}
+static inline uint32_t chip_read(machine_t *m, uint32_t address)
+{
+	data_moved(m, address);
+	return i8271_read(&m->chip, now(m), address);
+}
+
+static inline void chip_write(machine_t *m, uint32_t address, uint32_t value)
+{
+	data_moved(m, address);
+	i8271_write(&m->chip, now(m), address, value);
+}
 
 /* Something on the 1 MHz bus, if a test has it: world_bus_read,
  * world_bus_write and world_nmi are in BBC_WORLD's file. */
@@ -85,18 +121,20 @@ static uint32_t world_bus_read(machine_t *m, uint32_t address);
 static void world_bus_write(machine_t *m, uint32_t address, uint32_t value);
 static bool world_nmi(machine_t *m);
 #else
+/* The Master rig's 8271, at &FC80. A Model B has it at &FE80 instead. */
+#define IS_RIG_8271(m, address) ((m)->master.on && ((address) & 0xfff8) == 0xfc80)
+
 static uint32_t world_bus_read(machine_t *m, uint32_t address)
 {
-	(void)m;
-	(void)address;
-	return 0xff;
+	return IS_RIG_8271(m, address) ? chip_read(m, address) : 0xff;
 }
 
 static void world_bus_write(machine_t *m, uint32_t address, uint32_t value)
 {
-	(void)m;
-	(void)address;
-	(void)value;
+	if (IS_RIG_8271(m, address))
+	{
+		chip_write(m, address, value);
+	}
 }
 
 static bool world_nmi(machine_t *m)
@@ -112,6 +150,26 @@ static uint32_t world_fdc_read(machine_t *m, uint32_t address);
 static void world_fdc_write(machine_t *m, uint32_t address, uint32_t value);
 #endif
 
+/* A Master's own 1770: its latch is at &FE24, and the chip at &FE28. */
+#ifdef BBC_WORLD_MASTER_FDC
+static uint32_t world_master_fdc_read(machine_t *m, uint32_t address);
+static void world_master_fdc_write(machine_t *m, uint32_t address, uint32_t value);
+#else
+static uint32_t world_master_fdc_read(machine_t *m, uint32_t address)
+{
+	(void)m;
+	(void)address;
+	return 0xff;
+}
+
+static void world_master_fdc_write(machine_t *m, uint32_t address, uint32_t value)
+{
+	(void)m;
+	(void)address;
+	(void)value;
+}
+#endif
+
 /* A line of the text that is not to be typed, but done */
 #ifdef BBC_WORLD_LINES
 static bool world_line(machine_t *m, const char *line);
@@ -123,11 +181,6 @@ static bool world_line(machine_t *m, const char *line)
 	return false;
 }
 #endif
-
-static uint32_t now(const machine_t *m)
-{
-	return m->cpu.cycle / 2;
-}
 
 static void via_run(machine_t *m)
 {
@@ -148,7 +201,7 @@ static void via_run(machine_t *m)
 static bool machine_irq(machine_t *m)
 {
 	via_run(m);
-	return (m->via.ifr & m->via.ier & 0x7f) != 0;
+	return (m->via.ifr & m->via.ier & 0x7f) != 0 || (m->master.acccon & ACC_IRR);
 }
 
 static uint32_t via_read(machine_t *m, uint32_t number)
@@ -161,7 +214,7 @@ static uint32_t via_read(machine_t *m, uint32_t number)
 		case 1:
 		case 15:
 		{
-			return via->ora & 0x7f; /* no key is down */
+			return m->master.on ? master_port_a(&m->master, via->ora) : via->ora & 0x7fu; /* no key is down */
 		}
 		case 4:
 		{
@@ -194,10 +247,20 @@ static void via_write(machine_t *m, uint32_t number, uint32_t value)
 	via_run(m);
 	switch (number)
 	{
+		case 0:
+		{
+			master_port_b(&m->master, via->ora, value);
+		}
+		break;
 		case 1:
 		case 15:
 		{
 			via->ora = value;
+		}
+		break;
+		case 3:
+		{
+			m->master.ddr_a = value;
 		}
 		break;
 		case 4:
@@ -246,22 +309,76 @@ static void stretch(machine_t *m, uint32_t address)
 	}
 }
 
-#ifndef BBC_WORLD_FDC
-static void data_moved(machine_t *m, uint32_t address)
+/* &FE20 to &FE3F in a Master: all of it runs at 2 MHz. */
+static uint32_t master_read(machine_t *m, uint32_t address)
 {
-	if ((address & 4) && (m->chip.status & I8271_DATA_REQUEST))
+	switch (address >> 2 & 7)
 	{
-		uint32_t took = m->cpu.cycle - m->raised;
-
-		m->slowest = took > m->slowest ? took : m->slowest;
-		m->bytes++;
+		case 1:
+		case 2:
+		case 3:
+		{
+			return world_master_fdc_read(m, address);
+		}
+		case 4:
+		{
+			return m->master.romsel;
+		}
+		case 5:
+		{
+			return m->master.acccon;
+		}
+		default:
+		{
+			return 0xfe;
+		}
 	}
 }
-#endif
+
+static void master_write(machine_t *m, uint32_t address, uint32_t value)
+{
+	switch (address >> 2 & 7)
+	{
+		case 1:
+		case 2:
+		case 3:
+		{
+			world_master_fdc_write(m, address, value);
+		}
+		break;
+		case 4:
+		{
+			m->master.romsel = value;
+			m->rom = value & 15;
+		}
+		break;
+		case 5:
+		{
+			m->master.acccon = value;
+		}
+		break;
+		default:
+		{
+		}
+		break;
+	}
+}
 
 static uint32_t io_read(machine_t *m, uint32_t address)
 {
+	if (m->master.acccon & ACC_TST)
+	{
+		return m->os[address & 0x3fff];
+	}
 	stretch(m, address);
+	if (address < 0xfe00 && (m->master.acccon & ACC_IFJ))
+	{
+		return 0xff;
+	}
+	if (m->master.on && (address & 0xffe0) == 0xfe20)
+	{
+		return master_read(m, address);
+	}
 	if (address < 0xfe00)
 	{
 		return world_bus_read(m, address);
@@ -280,11 +397,14 @@ static uint32_t io_read(machine_t *m, uint32_t address)
 		}
 		case 4:
 		{
+			if (m->master.on)
+			{
+				return 0xfe;
+			}
 #ifdef BBC_WORLD_FDC
 			return world_fdc_read(m, address);
 #else
-			data_moved(m, address);
-			return i8271_read(&m->chip, now(m), address);
+			return chip_read(m, address);
 #endif
 		}
 		default:
@@ -299,7 +419,15 @@ static void io_write(machine_t *m, uint32_t address, uint32_t value)
 	stretch(m, address);
 	if (address < 0xfe00)
 	{
-		world_bus_write(m, address, value);
+		if (!(m->master.acccon & ACC_IFJ))
+		{
+			world_bus_write(m, address, value);
+		}
+		return;
+	}
+	if (m->master.on && (address & 0xffe0) == 0xfe20)
+	{
+		master_write(m, address, value);
 		return;
 	}
 	switch (address >> 5 & 7)
@@ -316,11 +444,14 @@ static void io_write(machine_t *m, uint32_t address, uint32_t value)
 		break;
 		case 4:
 		{
+			if (m->master.on)
+			{
+				break;
+			}
 #ifdef BBC_WORLD_FDC
 			world_fdc_write(m, address, value);
 #else
-			data_moved(m, address);
-			i8271_write(&m->chip, now(m), address, value);
+			chip_write(m, address, value);
 #endif
 		}
 		break;
@@ -333,9 +464,14 @@ static void io_write(machine_t *m, uint32_t address, uint32_t value)
 
 static uint32_t machine_read(machine_t *m, uint32_t address)
 {
+	uint8_t *ram = m->master.on ? master_ram(&m->master, address) : NULL;
 	uint32_t value;
 
-	if (address < 0x8000)
+	if (ram != NULL)
+	{
+		value = *ram;
+	}
+	else if (address < 0x8000)
 	{
 		value = m->ram[address];
 	}
@@ -357,9 +493,19 @@ static uint32_t machine_read(machine_t *m, uint32_t address)
 
 static void machine_write(machine_t *m, uint32_t address, uint32_t value)
 {
-	if (address < 0x8000)
+	uint8_t *ram = m->master.on ? master_ram(&m->master, address) : NULL;
+
+	if (ram != NULL)
+	{
+		*ram = value;
+	}
+	else if (address < 0x8000)
 	{
 		m->ram[address] = value;
+	}
+	else if (address < 0xc000 && m->master.on && IS_SIDEWAYS_RAM(m->rom))
+	{
+		m->roms[m->rom][address & 0x3fff] = value;
 	}
 	else if (address >= 0xfc00 && address < 0xff00)
 	{
@@ -383,27 +529,35 @@ static void look_at_nmi(machine_t *m)
 		cpu_push(m, m->cpu.pc & 0xff);
 		cpu_push(m, cpu_p(&m->cpu, 0));
 		m->cpu.i = 1;
+		m->cpu.d = m->master.on ? 0 : m->cpu.d;
 		m->cpu.pc = CPU_RD(m, 0xfffa);
 		m->cpu.pc |= CPU_RD(m, 0xfffb) << 8;
 	}
 	m->nmi_was = is;
 }
 
+/* The operating system's nine buffers, of which the keyboard's is the first: is
+ * each empty, then where its next byte comes from, then where one goes */
+#define BUFFERS(m) ((m)->master.on ? 0x2ce : 0x2cf)
+
 /* In the operating system's keyboard buffer, as if it had been typed */
 static void type(machine_t *m, uint32_t c)
 {
-	uint32_t end = m->ram[0x2e1];
+	uint8_t *buffer = m->ram + BUFFERS(m);
+	uint32_t end = buffer[18];
 
 	m->ram[0x300 + end] = c;
-	m->ram[0x2e1] = end == 0xff ? 0xe0 : end + 1;
-	m->ram[0x2cf] &= 0x7f;
+	buffer[18] = end == 0xff ? 0xe0 : end + 1;
+	buffer[0] &= 0x7f;
 }
 
 /* Nothing in the keyboard buffer, and no function key being read out. (A
  * reset puts the BREAK key's own function key there.) */
 static bool keyboard_empty(const machine_t *m)
 {
-	return m->ram[0x2d8] == m->ram[0x2e1] && m->ram[0x268] == 0;
+	const uint8_t *buffer = m->ram + BUFFERS(m);
+
+	return buffer[9] == buffer[18] && m->ram[0x268] == 0;
 }
 
 /* Returns false at the end of the text. */
@@ -439,6 +593,24 @@ static void print(uint32_t c)
 	}
 }
 
+/* The MegaROM: the operating system, and then banks 9 to 15 */
+static void load_master(machine_t *m, const char *name)
+{
+	static uint8_t megarom[MEGAROM_SIZE];
+	FILE *f = fopen(name, "rb");
+
+	if (f == NULL || fread(megarom, 1, MEGAROM_SIZE, f) != MEGAROM_SIZE)
+	{
+		fprintf(stderr, "can't read %s\n", name);
+		exit(2);
+	}
+	fclose(f);
+	memcpy(m->os, megarom, 0x4000);
+	memcpy(m->roms[9], megarom + 0x4000, 7 * 0x4000);
+	m->master.on = true;
+	master_configure(&m->master);
+}
+
 static void load(uint8_t *to, const char *name)
 {
 	FILE *f = fopen(name, "rb");
@@ -454,6 +626,27 @@ static void load(uint8_t *to, const char *name)
 		memcpy(to + 0x2000, to, 0x2000);
 	}
 	fclose(f);
+}
+
+/* The /RESET line, which the clock chip and the system VIA aren't on */
+static void machine_reset(machine_t *m)
+{
+	m->master.acccon = 0;
+	m->master.romsel = 0;
+	cpu_reset(m);
+}
+
+static void machine_step(machine_t *m)
+{
+	if (m->master.on)
+	{
+		master_fetch(&m->master, m->cpu.pc);
+		cpu_step_c12(m);
+	}
+	else
+	{
+		cpu_step(m);
+	}
 }
 
 /* What the 8271 is joined to: the model disc, unless another test has more of
@@ -507,7 +700,7 @@ static int run(machine_t *m, char **text, int count)
 	bool reading = false; /* a program has asked for a key, */
 	uint32_t waited = 0;  /* and got nothing for so many instructions */
 
-	cpu_reset(m);
+	machine_reset(m);
 	while (m->cpu.cycle < m->minutes * 120000000u)
 	{
 		uint32_t pc = m->cpu.pc;
@@ -534,7 +727,7 @@ static int run(machine_t *m, char **text, int count)
 				return 0;
 			}
 		}
-		cpu_step(m);
+		machine_step(m);
 		people(m);
 		world_run(m);
 		i8271_poll(&m->chip, now(m));
@@ -563,6 +756,19 @@ int main(int argc, char **argv)
 		if (world_option(m, argc, argv, &i))
 		{
 			/* It has dealt with it. */
+		}
+		else if (i + 1 < argc && strcmp(option, "master") == 0)
+		{
+			load_master(m, argv[++i]);
+		}
+		else if (i + 2 < argc && strcmp(option, "cmos") == 0)
+		{
+			m->master.cmos[(CMOS_USER + atoi(argv[i + 1])) & 63] = strtoul(argv[i + 2], NULL, 16);
+			i += 2;
+		}
+		else if (strcmp(option, "latch-master") == 0)
+		{
+			m->latch_master = true;
 		}
 		else if (strcmp(option, "p") == 0)
 		{

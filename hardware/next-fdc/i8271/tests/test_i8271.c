@@ -381,6 +381,25 @@ static void test_reset(void)
 	COMMAND(0x2c);
 	check("and then there are", STATUS, 0x10);
 	check("the bad tracks are still there", register_is(0, 0x10), 0xff);
+	check("but not the mode", register_is(0, 0x17), 0);
+
+	/* The computer's /RESET: DFS must be able to go on without a SPECIFY. */
+	set_up();
+	COMMAND(0x53, 5, 2, 0x24);
+	wait_ms(150);
+	i8271_reset(&chip);
+	check("/RESET in a read", STATUS, 0);
+	check("lets the drive go", disc.outputs, 0);
+	check("and stops it", disc.busy, false);
+	check("the mode is still there", register_is(0, 0x17), 0xc1);
+	COMMAND(0x3a, 0x23, 0x48);
+	wait_ms(20);
+	check("the head stays loaded when nothing is done", disc.outputs, 0x48);
+	wait_ms(600);
+	COMMAND(0x6c);
+	COMMAND(0x53, 5, 2, 0x24);
+	check("and it reads", finish(12, false), I8271_OK);
+	check("the right bytes, again", memcmp(moved, on_disc(5, 2), 256), 0);
 
 	set_up();
 	COMMAND(0x53, 5, 2, 0x24);

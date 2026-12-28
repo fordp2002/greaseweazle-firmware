@@ -27,7 +27,8 @@ DEPS := pc_world.c drive.c ../hostlink/shim.h $(CHIP)/i8271.h \
 	$(CHIP)/tests/model_disc.h $(FDC)/wd1770.h $(FDC)/acorn1770.h \
 	$(FDC)/tests/track_disc.h $(ROOT)/inc/hostlink.h \
 	$(ROOT)/inc/hostbus.h $(ROOT)/inc/hostbus_chips.h $(ROOT)/inc/cdc_acm_protocol.h \
-	$(wildcard $(CPU)/mos6502*.h)
+	$(wildcard $(CPU)/mos6502*.h) \
+	$(CHIP)/tests/bbc_master.h $(CHIP)/tests/mos65c12.h
 
 # The same with the real src/floppy_host.c and the FDC engine (flux_drive.c).
 # No address checks: the engine changes stacks.
@@ -117,9 +118,12 @@ test: all
 	./test_moments
 	./test_floppy_host
 	python3 test_hostbus.py ./world $(ROMS) $(ONLY)
+	python3 test_hostbus.py ./world $(ROMS) $(ONLY) --master
 	python3 test_hostbus.py ./world-engine $(ROMS) $(ONLY)
 	python3 test_hostbus.py ./world-rig $(ROMS) $(ONLY)
+	python3 test_hostbus.py ./world-rig $(ROMS) $(ONLY) --master
 	python3 test_late.py $(ROMS)
+	python3 test_late.py $(ROMS) --master
 
 clean:
 	rm -f world-rig world-rig-plain world world-plain world-engine world-engine-plain test_moments test_floppy_host

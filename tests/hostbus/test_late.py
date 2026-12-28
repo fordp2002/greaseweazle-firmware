@@ -2,9 +2,10 @@
 """How slow core 1 may be on the Master rig's bus (rig.c) before Acorn's own
 software goes wrong.
 
-    test_late.py ROMS [SCALE]
+    test_late.py ROMS [SCALE] [--master]
 
-DFS 1.20, DFS 2.26 and ADFS 1.30 each load a file and save it, and the disc is
+DFS 1.20, DFS 2.26 and ADFS 1.30 (on a Master DFS 1.20, DFS 2.24 and ADFS 1.50)
+each load a file and save it, and the disc is
 compared: with core 1 taking so many percent of its measured times, always the
 longest, and its looks at random moments; and then with the same time, in
 microseconds, for every access, and the looks free. It fails if anything goes
@@ -25,7 +26,6 @@ from pathlib import Path
 
 from test_hostbus import Tests, adfs_files, files_of, one_after_other
 
-NAMES = ("DFS 1.20", "DFS 2.26", "ADFS 1.30")
 SCALES = (50, 100, 115, 130, 150, 175, 200, 250, 300)
 LATES = (0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 12)
 JITTER = 300               # clocks: 2 us
@@ -34,9 +34,9 @@ SEEDS = 12
 
 def run(tests, with_files, name, scale, late, seed):
     """The bus's figures, or None if it went wrong"""
-    adfs = name == "ADFS 1.30"
+    adfs = name.startswith("ADFS")
     options = ("-scale", scale, "-late", int(late * 150), "-jitter", JITTER, "-seed", seed, "-minutes", 1)
-    rom = {"DFS 1.20": tests.dfs8271, "DFS 2.26": tests.dfs1770, "ADFS 1.30": tests.adfs}[name]
+    rom = tests.adfs if adfs else tests.dfs8271 if name == "DFS 1.20" else tests.dfs1770
     try:
         if adfs:
             text, disc = tests.run("*ADFS", "*MOUNT 0", "*LOAD F1 3000", "*SAVE NEW 3000+4000", "*CAT", usb=False, dfs=rom,
@@ -51,15 +51,18 @@ def run(tests, with_files, name, scale, late, seed):
 
 
 def main():
-    wanted = int(sys.argv[2]) if len(sys.argv) > 2 else 130
+    master = "--master" in sys.argv
+    argv = [a for a in sys.argv if a != "--master"]
+    wanted = int(argv[2]) if len(argv) > 2 else 130
     bad = 0
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(max(2, (os.cpu_count() or 4) - 2)) as pool:
-        tests = Tests("./world-rig", Path(sys.argv[1]), folder)
+        tests = Tests("./world-rig", Path(argv[1]), folder, master)
+        names = ("DFS 1.20", tests.dfs1770.name, tests.adfs.name)
         with_files = tests.adfs_disc(3)
         for what, values in (("scale", SCALES), ("late", LATES)):
             jobs = {(n, v): [pool.submit(run, tests, with_files, n, *((v, 0) if what == "scale" else (0, v)), seed)
-                             for seed in range(1, SEEDS + 1)] for n in NAMES for v in values}
-            for n in NAMES:
+                             for seed in range(1, SEEDS + 1)] for n in names for v in values}
+            for n in names:
                 results = [[job.result() for job in jobs[n, v]] for v in values]
                 wrong = [r.count(None) for r in results]
                 if what == "scale":

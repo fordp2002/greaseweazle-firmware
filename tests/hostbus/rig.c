@@ -214,14 +214,14 @@ static uint32_t rig_access(machine_t *m, uint32_t offset, bool read,
 
 static uint32_t world_bus_read(machine_t *m, uint32_t address)
 {
-    if ((address & 0xfff8) != 0xfc88)
+    if ((address & 0xfff0) != 0xfc80)
         return 0xff;
     return rig_access(m, address & 15, true, 0);
 }
 
 static void world_bus_write(machine_t *m, uint32_t address, uint32_t value)
 {
-    if ((address & 0xfff8) == 0xfc88)
+    if ((address & 0xfff0) == 0xfc80)
         (void)rig_access(m, address & 15, false, value);
 }
 
