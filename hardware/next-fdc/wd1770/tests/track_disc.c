@@ -321,6 +321,7 @@ static void read_byte(track_disc_t *disc, uint32_t byte)
 			{
 				disc->deleted = found == 0xf8;
 				disc->state = IN_DATA;
+				wd1770_found(disc->chip, disc->size);
 			}
 			else
 			{

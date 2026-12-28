@@ -1419,6 +1419,9 @@ static void floppy_write_drain(void)
 #ifdef GW_FDC
 #include "floppy_fdc.c"
 #endif
+#ifdef GW_HOSTBUS
+#include "floppy_host.c"
+#endif
 
 /*
  * ERASE PATH

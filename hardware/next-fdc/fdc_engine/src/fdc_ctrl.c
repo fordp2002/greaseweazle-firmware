@@ -1310,6 +1310,12 @@ static void job_write_sector(void)
 	fdc_job.reply_len = fdc_wsec_reply_len(q->nr_sectors);
 }
 
+#ifdef FDC_CHIP_JOBS
+/* --- An emulated controller's jobs -------------------------------------- */
+
+#include "fdc_chip.c"
+#endif
+
 /* --- The service loop's entry points ----------------------------------- */
 
 void fdc_ctrl_init(fdc_hal_t *rd_hal, fdc_hal_t *wr_hal, uint32_t hz)
@@ -1350,6 +1356,13 @@ bool fdc_ctrl_poll(void)
 			job_write_sector();
 			break;
 		}
+#ifdef FDC_CHIP_JOBS
+		case FDC_OP_CHIP:
+		{
+			job_chip();
+			break;
+		}
+#endif
 		default:
 		{
 			fdc_job.buf[0] = FDC_ACK_BAD_COMMAND;

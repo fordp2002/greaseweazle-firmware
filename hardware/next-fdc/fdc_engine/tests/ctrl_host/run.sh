@@ -15,7 +15,7 @@ S=$(cd "$T/../../src" && pwd)
 B="$T/build"
 
 mkdir -p "$B"
-CFLAGS="-std=gnu11 -O2 -g -Wall -Wextra -Werror -fsanitize=address,undefined"
+CFLAGS="-DFDC_CHIP_JOBS -std=gnu11 -O2 -g -Wall -Wextra -Werror -fsanitize=address,undefined"
 for c in "$T/test_ctrl.c" "$S/fdc_ctrl.c" "$S/fdc_read.c" "$S/fdc_sector.c" "$S/fdc_write.c"
 do
 	${CC:-cc} $CFLAGS -I "$T/stub" -I "$S" -c "$c" -o "$B/$(basename "$c" .c).o"

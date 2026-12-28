@@ -485,6 +485,15 @@ static void start_id(fdc_sec_t *s, uint16_t crc)
 	s->pos = 0;
 }
 
+uint32_t fdc_sec_data_bytes(const fdc_sec_t *s)
+{
+	if (s->state != ST_DATA)
+	{
+		return 0;
+	}
+	return (s->pos < s->len) ? s->pos : s->len;
+}
+
 fdc_sec_event_t fdc_sec_feed(fdc_sec_t *s, uint32_t item)
 {
 	uint8_t b = FDC_ITEM_DATA(item);

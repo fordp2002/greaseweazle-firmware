@@ -220,3 +220,7 @@ The same engine, done Apple DOS's way, for the Apple II presets (123–127) in R
 3. Run the loopback firmware on the board and record the measured decode cycles.
 4. The WD1770 model on top: Read Sector, Read Address, Write Sector (splice), Write Track, Read Track, then type I commands with real step and settle timing.
 5. Write precompensation in `fdc_wr`, if real drives show the need on inner tracks.
+
+## Jobs for an emulated controller (27 December 2026)
+
+`fdc_chip.c` gives the emulated 8271 and 1770 (`hardware/next-fdc/i8271`, `wd1770`) what the preset commands don't need: verify, read ID, one sector with its bytes passed on as they come, one sector written from bytes that are still arriving, and whole tracks with the 1770's codes. `fdc_ctrl.c` includes it only with `FDC_CHIP_JOBS`, so the ordinary images don't have it. `src/floppy_host.c` posts the jobs. Tests: `tests/ctrl_host`, and `tests/hostbus`, where Acorn's DFS and ADFS run on the engine and a disc of flux cells. Not yet run on a board.

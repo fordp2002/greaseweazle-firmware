@@ -3,7 +3,8 @@
 
     test_hostbus.py WORLD ROMS [NAME]
 
-WORLD is the built program (see pc_world.c). WORLD-plain is the same, built
+WORLD is the built program (see pc_world.c): world, or world-engine, with
+the real src/floppy_host.c and the FDC engine. WORLD-plain is the same, built
 without the checks that make it slow, for runs of many minutes. ROMS has Acorn's ROMs, as for
 hardware/next-fdc/wd1770's tests, whose disc images and helpers these are.
 With NAME, only the tests with that in their names are run.
@@ -307,20 +308,21 @@ class Tests:
             assert 0 < self.times(text, "PC read")[0] - reset < 2500, text
 
     def test_reset_after_the_pc(self):
-        """The PC is done, but has the drive for 10 s: not after a reset."""
+        """The PC is done, but has the drive for 10 s, reset or no reset: that is
+        not on the BBC's bus."""
         text, _ = self.run(pause(3), "!RESET", "*CAT", pc=["100 read 40"])
         reset, = self.times(text, "the BBC is ")
-        assert self.times(text, "PC read")[0] < reset
-        assert self.times(text, "the BBC has the drive")[0] - reset < 2500 and "F7" in text, text
+        done, = self.times(text, "PC read")
+        assert done < reset
+        assert 0 <= self.times(text, "the BBC has the drive")[0] - done - QUIET_MS < 100 and "F7" in text, text
 
     def reset_while_the_pc_is_at_it(self, ms):
-        """The PC isn't cut off, whenever it is. Then the BBC has the drive, with
-        no 10 s to wait."""
+        """The PC isn't cut off, whenever it is, and has its 10 s after."""
         text, disc = self.run(pause(1.5), "*CAT", options=["-reset", str(ms)], pc=["100 write 79"])
         assert disc[79 * TRACK:] == bytes([79]) * TRACK and "refused 0" in text, text
         done, = self.times(text, "PC write 79")
         assert self.times(text, "the BBC is reset") == [ms], text
-        assert self.times(text, "the BBC has the drive")[0] - max(done, ms) < 2500 and "F7" in text, text
+        assert 0 <= self.times(text, "the BBC has the drive")[0] - done - QUIET_MS < 100 and "F7" in text, text
 
     def reset_in_the_middle(self, dfs, ms):
         """At any moment of a save, by either controller. The files that were
@@ -371,6 +373,8 @@ def main():
             runs += [(f"reset at {ms} ms, {dfs.name}", partial(tests.reset_in_the_middle, dfs, ms)) for ms in range(1500, 5000, 211)]
         if len(sys.argv) > 3:
             runs = [(name, run) for name, run in runs if sys.argv[3] in name]
+        # The longest first, so that no processor is left with one at the end
+        runs.sort(key=lambda run: not ("minutes" in run[0] or "disc out" in run[0]))
         for name, job in [(name, pool.submit(run)) for name, run in runs]:
             error = job.exception()
             if error is not None:

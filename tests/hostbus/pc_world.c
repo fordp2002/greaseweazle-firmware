@@ -31,7 +31,9 @@
  *       plug
  *
  * Underneath is a model of what floppy.c has: the command loop, the
- * watchdog, and the calls in hostbus.h. It watches that no side ever
+ * watchdog, and the calls in hostbus.h. Built with WORLD_ENGINE, those calls
+ * are the real ones, src/floppy_host.c, with the FDC engine and a disc of
+ * flux cells (flux_drive.c). It watches that no side ever
  * touches the drive while the other has it. A step or a seek to track 0
  * holds up core 0 for as long as it takes, as in floppy.c.
  *
@@ -44,94 +46,19 @@
 #include "hostlink.h"
 #include "hostbus.h"
 #include "rs232.h"
-#include "track_disc.h"
 
 #define LOOP_US      20
 #define PC_STEP_US 3000
-#define UNIT          1  /* the Gotek's: Shugart 1 */
 
-static uint32_t clock_us;
-static uint32_t violations;
-
-time_t time_now(void)
-{
-    return clock_us;
-}
-
-static void violation(const char *what)
-{
-    if (violations++ < 10)
-        printf("VIOLATION at %u ms: %s\n", clock_us / 1000, what);
-}
-
-static void event(const char *what)
-{
-    printf("[%u ms: %s]\n", clock_us / 1000, what);
-}
-
-/* ---- The drive: one, as unit 1 ---- */
-
-static struct {
-    int unit;
-    unsigned int side;
-    bool_t host_has;
-    uint32_t index, turns;
-    uint32_t steps, homes;
-} phys = { .unit = -1 };
-
-/* The disc, and what the 1770's jobs on it have come to: only the size,
- * arrived, reported and result of the second are used. */
-static track_disc_t td;
-static wd1770_t heard;
-
-static td_drive_t *disc(void)
-{
-    return &td.drive[0];
-}
-
-static bool_t turning(void)
-{
-    return td.motor && (td.selected != 0) && disc()->present;
-}
-
-static void touch(bool_t host)
-{
-    if (host != phys.host_has)
-        violation(host ? "the BBC has touched the PC's drive"
-                  : "the PC has touched the BBC's drive");
-}
-
-static void set_lines(int unit, bool_t motor, unsigned int side)
-{
-    phys.unit = unit;
-    phys.side = side;
-    td_select(&td, (unit == UNIT) ? 1 : 0, side);
-    td.motor = motor;
-}
-
-static void step(int dir)
-{
-    if (phys.unit != UNIT)
-        violation("a step with no drive selected");
-    if (((dir < 0) && (disc()->head > 0))
-        || ((dir > 0) && (disc()->head < TD_TRACKS - 1)))
-        disc()->head += dir;
-    phys.steps++;
-}
-
-static td_track_t *under_head(void)
-{
-    return &disc()->track[phys.side][disc()->head];
-}
-
-/* ---- Core 0's time ---- */
-
-static uint32_t core0_free; /* when it is out of a delay */
-
-static void delay_us(uint32_t us)
-{
-    core0_free = clock_us + us;
-}
+#include "drive.c"
+#ifdef WORLD_ENGINE
+#include "flux_drive.c"
+#else
+/* There is only drive.c's disc of bytes. */
+#define flux_to_bytes()
+#define flux_forget()
+#define flux_core0()
+#endif
 
 /* ---- USB, and RS232 with nothing on it ---- */
 
@@ -340,12 +267,14 @@ static void finish_transfer(void)
         end_command(ACK_NO_INDEX, 2);
         return;
     }
+    flux_to_bytes();
     for (i = 0; i < 10; i++) {
         if (eng.cmd == CMD_READ_SECTORS)
             (void)get_sector(under_head(), i, &pc_data[i * 256]);
         else if (!td_write(under_head(), i, &pc_data[i * 256]))
             violation("the PC has nowhere to write");
     }
+    flux_forget();
     end_command(ACK_OKAY, 2);
 }
 
@@ -380,6 +309,163 @@ static void floppy_process(void)
         break;
     }
 }
+
+#ifdef WORLD_ENGINE
+
+/* The real ones, watched */
+
+static struct {
+    bool_t running, aborted, is_1770, writes;
+    uint32_t starts;             /* tx.starts when it began */
+    unsigned int cut, whole;     /* writes after an abort */
+} job;
+
+void floppy_host_take(void)
+{
+    if (eng.state != ST_command_wait)
+        violation("the drive is taken in the middle of a command");
+    eng.armed = FALSE;
+    eng.unit = -1;
+    eng.motor = FALSE;
+    phys.host_has = TRUE;
+    event("the BBC has the drive");
+    if (hostbus_reset_pending())
+        violation("the drive is taken before a reset is dealt with");
+    real_take();
+    if ((phys.unit != -1) || td.motor)
+        violation("the drive is taken switched on");
+}
+
+void floppy_host_release(void)
+{
+    if (job.running || (fdc_job.seq != fdc_job.done))
+        violation("the drive is given back in the middle of a job");
+    if ((phys.unit != -1) || td.motor)
+        violation("the drive is given back switched on");
+    real_release();
+    if ((bus_type != BUS_IBMPC) || (delay_params.step_delay != 1234))
+        violation("the PC's bus type and delays aren't put back");
+    eng.cyl = -1;
+    phys.host_has = FALSE;
+    event("the BBC has let go");
+}
+
+void floppy_host_watchdog_off(void)
+{
+    eng.armed = FALSE;
+    real_watchdog_off();
+}
+
+void floppy_host_drop_command(void)
+{
+    eng.state = ST_command_wait;
+    eng.u_prod = 0;
+    real_drop_command();
+}
+
+void floppy_host_lines(int unit, bool_t motor, unsigned int side)
+{
+    touch(TRUE);
+    if (job.running && ((unit != phys.unit) || (side != phys.side)))
+        violation("the lines have changed in the middle of a job");
+    real_lines(unit, motor, side);
+    if ((phys.unit != unit) || (td.motor != (motor && (unit >= 0)))
+        || ((unit >= 0) && (phys.side != side)))
+        violation("the lines aren't as they were asked for");
+}
+
+bool_t floppy_host_home(void)
+{
+    touch(TRUE);
+    phys.homes++;
+    return real_home();
+}
+
+void floppy_host_step(int dir, uint32_t step_us)
+{
+    touch(TRUE);
+    real_step(dir, step_us);
+}
+
+uint32_t floppy_host_index(void)
+{
+    return real_index();
+}
+
+bool_t floppy_host_protected(void)
+{
+    return real_protected();
+}
+
+static void new_job(bool_t is_1770, bool_t writes)
+{
+    touch(TRUE);
+    if (job.running || (fdc_job.seq != fdc_job.done))
+        violation("two jobs at once");
+    job.running = TRUE;
+    job.aborted = FALSE;
+    job.is_1770 = is_1770;
+    job.writes = writes;
+    job.starts = tx.starts;
+}
+
+static void job_over(bool_t over, bool_t lost)
+{
+    if (!over)
+        return;
+    if (fdc_job.seq != fdc_job.done)
+        violation("the engine is still at work");
+    job.running = FALSE;
+    if (job.aborted && job.writes && (tx.starts != job.starts)) {
+        job.cut += lost;
+        job.whole += !lost;
+    }
+}
+
+void floppy_host_job_start(const i8271_request_t *request, bool_t mfm)
+{
+    new_job(FALSE, request->op == I8271_OP_WRITE);
+    real_job_start(request, mfm);
+}
+
+unsigned int floppy_host_job_poll(uint8_t *results, bool_t *over)
+{
+    unsigned int nr;
+
+    touch(TRUE);
+    if (!job.running || job.is_1770)
+        violation("the answer to another job");
+    nr = real_job_poll(results, over);
+    job_over(*over, tx.dry);
+    return nr;
+}
+
+void floppy_host_1770_start(const wd1770_request_t *request)
+{
+    new_job(TRUE, (request->op == WD1770_OP_WRITE)
+            || (request->op == WD1770_OP_WRITE_TRACK));
+    real_1770_start(request);
+}
+
+void floppy_host_1770_poll(unsigned int given,
+                           struct floppy_host_progress *progress)
+{
+    touch(TRUE);
+    if (!job.running || !job.is_1770)
+        violation("the answer to another job");
+    if (job.writes && (given < fdc_job.chip.given))
+        violation("bytes to be written have been taken back");
+    real_1770_poll(given, progress);
+    job_over(progress->over, progress->result & WD1770_LOST);
+}
+
+void floppy_host_job_abort(void)
+{
+    job.aborted = TRUE;
+    real_job_abort();
+}
+
+#else
 
 /* ---- hostbus.h's calls ---- */
 
@@ -585,6 +671,8 @@ void floppy_host_job_abort(void)
     td.busy = false;
 }
 
+#endif
+
 /* ---- The PC ---- */
 
 #define MAX_SCRIPT 16
@@ -641,6 +729,7 @@ static void drive_stage(const char *what, int track)
             uint32_t head = disc()->head;
             if (!td_load(disc(), what + 5))
                 violation("no such disc");
+            flux_forget();
             disc()->head = head;
             td.started = 0;
         }
@@ -652,6 +741,7 @@ static void drive_stage(const char *what, int track)
     default:
         if (!strncmp(what, "read", 4)) {
             uint8_t first[256] = { 0 };
+            flux_to_bytes();
             (void)get_sector(&disc()->track[0][track], 0, first);
             if (memcmp(pc_data, first, 256))
                 violation("the PC has read the wrong track");
@@ -879,11 +969,15 @@ static void world_run(machine_t *m)
         bbc.reset = 0;
         reset(m, false);
     }
+#ifdef WORLD_ENGINE
+    flux_run();
+#else
     td_run(&td, clock_us);
     if (td.turns != phys.turns) {
         phys.index += (td.turns != 0);
         phys.turns = td.turns;
     }
+#endif
     hostbus_chips_poll(&m->chip, &bbc.fdc, clock_us);
     wd1770_poll(&bbc.fdc.chip, clock_us);
     if ((int32_t)(clock_us - next) < 0)
@@ -891,6 +985,7 @@ static void world_run(machine_t *m)
     next = clock_us + LOOP_US;
     pc_run();
     if ((int32_t)(clock_us - core0_free) >= 0) {
+        flux_core0();
         hostlink_process();
         hostbus_process();
         floppy_process();
@@ -902,6 +997,7 @@ static int world_end(machine_t *m)
     (void)m;
     if (pc.at < pc.length)
         violation("the PC's script isn't finished");
+    flux_to_bytes();
     if ((bbc.save != NULL) && !td_save(disc(), bbc.save))
         violation("the disc can't be saved");
     printf("PC's slowest answer %u us; %u steps, %u homes; %u writes cut "

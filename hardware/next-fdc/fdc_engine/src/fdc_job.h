@@ -17,6 +17,7 @@
 #ifndef FDC_JOB_H
 #define FDC_JOB_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* Commands: the preset commands' FDC forms, Read Sectors FDC (82) and
@@ -170,6 +171,45 @@ struct FDC_PACKED fdc_info
 #define FDC_OP_WRITE_TRACK	2
 #define FDC_OP_WRITE_SECTOR	3
 
+#ifdef FDC_CHIP_JOBS
+/* For an emulated disc controller (fdc_chip.c). */
+#define FDC_OP_CHIP				4
+
+#define FDC_CHIP_VERIFY			0
+#define FDC_CHIP_IDS				1
+#define FDC_CHIP_READ			2
+#define FDC_CHIP_WRITE			3
+#define FDC_CHIP_READ_TRACK	4
+#define FDC_CHIP_WRITE_TRACK	5
+
+/* Results: the WD1770's status bits. */
+#define FDC_CHIP_DELETED		0x20
+#define FDC_CHIP_NOT_FOUND		0x10
+#define FDC_CHIP_CRC				0x08
+#define FDC_CHIP_LOST			0x04
+
+#define FDC_CHIP_MFM_TRACK		6250u
+
+typedef struct
+{
+	/* From core 0, before the job starts. */
+	uint8_t op;
+	bool mfm;
+	uint8_t track;			/* the number in the ID: verify, read, write */
+	uint8_t sector;		/* read, write */
+	bool deleted;			/* write: with a deleted data mark */
+	uint8_t count;			/* IDs: how many, */
+	bool at_index;			/* and only after the next index pulse */
+	uint8_t *data;			/* room for a sector, a track, or 4 bytes an ID */
+	/* From core 0, during it. */
+	volatile uint32_t given;	/* writes: bytes that are in data */
+	/* From core 1, during it. The result counts once the job is done. */
+	volatile uint32_t size;		/* once found: of the sector or track */
+	volatile uint32_t arrived;	/* reads: bytes that are in data */
+	volatile uint8_t result;
+} fdc_chip_job_t;
+#endif
+
 typedef struct
 {
 	/* Hand-over. Core 0 fills in the job, then increments seq; core 1 sets
@@ -189,6 +229,10 @@ typedef struct
 	struct fdc_track_req track;	/* Write Track */
 	uint8_t *buf;			/* in: write data; out: the reply */
 	uint32_t reply_len;		/* out: bytes of reply in buf */
+
+#ifdef FDC_CHIP_JOBS
+	fdc_chip_job_t chip;
+#endif
 
 	/* Running totals for GETINFO_FDC, kept by core 1. */
 	volatile uint32_t engine_ok;

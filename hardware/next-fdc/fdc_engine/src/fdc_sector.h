@@ -114,6 +114,10 @@ void fdc_sec_reset(fdc_sec_t *s);
 /* Feed one item from fdc_rd_flux(). */
 fdc_sec_event_t fdc_sec_feed(fdc_sec_t *s, uint32_t item);
 
+/* FM and MFM: how many bytes of a data field have come, while it passes. The
+ * event comes with its last CRC byte, and this is 0 again. */
+uint32_t fdc_sec_data_bytes(const fdc_sec_t *s);
+
 /* Apple II: the coded byte of each 6-bit (6-and-2) and 5-bit (5-and-3)
  * value. */
 extern const uint8_t fdc_a2_62_code[64];

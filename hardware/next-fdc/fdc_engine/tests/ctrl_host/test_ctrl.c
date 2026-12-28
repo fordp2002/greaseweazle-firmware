@@ -222,11 +222,74 @@ static void one_cell(uint64_t c)
 	}
 }
 
+/* The processor and its chip, during a chip job (fdc_chip.c): once the
+ * sector is found, the first byte after 11 or 22 bytes' time, and then one
+ * every 64 or 32 us by the chip's own clock. */
+static struct
+{
+	bool on;
+	uint64_t due;			/* the next byte, or 0 */
+	uint32_t stop_at;		/* no more bytes after this many, */
+	uint32_t abort_at;	/* and the job is called off at this many */
+	const uint8_t *want;	/* a read: what the bytes must be */
+	uint32_t seen;			/* of them, as they came */
+	uint64_t first_ns;	/* when the first did, and the last */
+	uint64_t last_ns;
+	int wrong;
+} proc;
+
+static uint64_t call_off_ns;	/* the job is called off then, if not 0 */
+
+static void processor(void)
+{
+	fdc_chip_job_t *c = &fdc_job.chip;
+	uint32_t byte_ns = c->mfm ? 32000 : 64000;
+
+	if ((c->op == FDC_CHIP_WRITE) || (c->op == FDC_CHIP_WRITE_TRACK))
+	{
+		if ((proc.due == 0) && (c->size != 0))
+		{
+			proc.due = now_ns + 704000;
+		}
+		while ((proc.due != 0) && (now_ns >= proc.due) && (c->given < c->size) && (c->given < proc.stop_at))
+		{
+			c->given++;
+			proc.due += byte_ns;
+		}
+		if (c->given >= proc.abort_at)
+		{
+			fdc_job.abort = 1;
+		}
+		return;
+	}
+	if (c->arrived > proc.seen)
+	{
+		proc.first_ns = (proc.seen == 0) ? now_ns : proc.first_ns;
+		proc.last_ns = now_ns;
+		for (; proc.seen < c->arrived; proc.seen++)
+		{
+			proc.wrong += (proc.want != NULL) && (c->data[proc.seen] != proc.want[proc.seen]);
+		}
+	}
+	if (proc.seen >= proc.abort_at)
+	{
+		fdc_job.abort = 1;
+	}
+}
+
 static void advance(uint32_t ns)
 {
 	uint64_t end;
 
 	now_ns += ns;
+	if (proc.on)
+	{
+		processor();
+	}
+	if (call_off_ns && (now_ns >= call_off_ns))
+	{
+		fdc_job.abort = 1;
+	}
 	end = (uint64_t)((double)now_ns * speed / CELL_NS);
 	while (cells_done < end)
 	{
@@ -1280,6 +1343,229 @@ static void test_gcr_cross(void)
 	}
 }
 
+/* --- A chip's jobs (fdc_chip.c) ----------------------------------------- */
+
+static uint8_t chip_buf[FDC_CHIP_MFM_TRACK];
+
+/* k: the sector's place on the track. Returns the result. */
+static uint8_t chip(uint8_t op, int k, uint32_t stop_at, uint32_t abort_at, const uint8_t *want)
+{
+	fdc_chip_job_t *c = &fdc_job.chip;
+
+	memset(c, 0, sizeof(*c));
+	c->op = op;
+	c->mfm = IS_MFM;
+	c->track = CYL;
+	c->sector = (uint8_t)(f->first_r + k);
+	c->count = 1;
+	c->data = chip_buf;
+	memset(&proc, 0, sizeof(proc));
+	proc.on = true;
+	proc.stop_at = stop_at;
+	proc.abort_at = abort_at;
+	proc.want = want;
+	run(FDC_OP_CHIP);
+	advance(0);
+	proc.on = false;
+	return c->result;
+}
+
+#define ALL 0xffffffffu
+
+static void chip_writes(int k, uint8_t seed)
+{
+	uint8_t result;
+
+	new_data(k, seed);
+	memcpy(chip_buf, image[k], (size_t)SEC_SIZE);
+	result = chip(FDC_CHIP_WRITE, k, ALL, ALL, NULL);
+	CHECK(result == 0, "write of sector %d: %02x", k, result);
+}
+
+static void test_chip_read(void)
+{
+	double t;
+	int k;
+
+	printf("Chip: a sector's bytes come as they pass\n");
+	for (k = 0; k < NR_SEC; k++)
+	{
+		uint8_t result = chip(FDC_CHIP_READ, k, ALL, ALL, image[k]);
+
+		CHECK((result == 0) && (fdc_job.chip.size == (uint32_t)SEC_SIZE), "sector %d: %02x, %u bytes", k, result, fdc_job.chip.size);
+		CHECK((proc.seen == (uint32_t)SEC_SIZE) && (proc.wrong == 0), "sector %d: %u came, %d wrong", k, proc.seen, proc.wrong);
+	}
+	t = (double)(proc.last_ns - proc.first_ns) / 1000.0 / (SEC_SIZE - 1);
+	printf("  %.1f us a byte\n", t);
+	CHECK((t > (IS_MFM ? 31.5 : 63.0)) && (t < (IS_MFM ? 32.5 : 65.0)), "not one by one: %.1f us", t);
+	CHECK(chip(FDC_CHIP_VERIFY, 0, ALL, ALL, NULL) == 0, "verify");
+	t = (double)now_ns / 1e9;
+	CHECK(chip(FDC_CHIP_READ, 40, ALL, ALL, NULL) == FDC_CHIP_NOT_FOUND, "a sector that isn't there");
+	t = (double)now_ns / 1e9 - t;
+	CHECK((t > 0.8) && (t < 1.01), "given up after %.2f s", t);
+}
+
+/* An ADFS that asks for each sector as soon as it has the last */
+static void test_chip_next_sector(void)
+{
+	uint32_t start;
+	int k;
+
+	printf("Chip: the next sector is caught, time after time\n");
+	(void)chip(FDC_CHIP_READ, 0, ALL, ALL, NULL);
+	start = (uint32_t)(now_ns / 1000u);
+	for (k = 1; k < NR_SEC; k++)
+	{
+		CHECK(chip(FDC_CHIP_READ, k, ALL, ALL, image[k]) == 0 && proc.wrong == 0, "sector %d", k);
+	}
+	CHECK((uint32_t)(now_ns / 1000u) - start < 200000u, "%u us", (uint32_t)(now_ns / 1000u) - start);
+	start = (uint32_t)(now_ns / 1000u);
+	for (k = 0; k < NR_SEC; k++)
+	{
+		chip_writes(k, (uint8_t)(k * 3 + 1));
+	}
+	CHECK((uint32_t)(now_ns / 1000u) - start < 400000u, "writes: %u us", (uint32_t)(now_ns / 1000u) - start);
+	check_track("after the chip's writes", NULL);
+}
+
+static void test_chip_speeds(void)
+{
+	static const double speeds[] = {0.985, 1.015};
+	int i;
+
+	printf("Chip: a disc 1.5%% slow, and fast\n");
+	for (i = 0; i < 2; i++)
+	{
+		speed = speeds[i];
+		cells_done = (uint64_t)((double)now_ns * speed / CELL_NS);
+		jitter = 5;
+		chip_writes(3, (uint8_t)(0x51 + i));
+		CHECK((chip(FDC_CHIP_READ, 3, ALL, ALL, image[3]) == 0) && (proc.wrong == 0), "speed %.3f", speed);
+	}
+	speed = 1.0;
+	jitter = 0;
+	cells_done = now_ns / CELL_NS;
+	format(f->size_code, NR_SEC, 0, 0xff);
+}
+
+static void test_chip_called_off(void)
+{
+	uint8_t want[MAX_SEC] = {0};
+	int k;
+
+	printf("Chip: a write called off half way, and with all its bytes here\n");
+	memset(chip_buf, 0x99, sizeof(chip_buf));
+	(void)chip(FDC_CHIP_WRITE, 2, 100, 100, NULL);
+	CHECK(chip(FDC_CHIP_READ, 2, ALL, ALL, NULL) == FDC_CHIP_CRC, "the cut sector: %02x", fdc_job.chip.result);
+	for (k = 0; k < NR_SEC; k++)
+	{
+		CHECK((k == 2) || (chip(FDC_CHIP_READ, k, ALL, ALL, image[k]) == 0 && proc.wrong == 0), "sector %d", k);
+	}
+	new_data(2, 0x77);
+	memcpy(chip_buf, image[2], (size_t)SEC_SIZE);
+	(void)chip(FDC_CHIP_WRITE, 2, ALL, (uint32_t)SEC_SIZE, NULL);
+	check_track("the second time", want);
+
+	printf("Chip: a read called off\n");
+	(void)chip(FDC_CHIP_READ, 1, ALL, 50, image[1]);
+	CHECK((proc.seen >= 50) && (proc.seen < 60), "%u", proc.seen);
+	check_track("as it was", want);
+}
+
+static void test_chip_bad_sectors(void)
+{
+	int k = 4;
+	uint32_t pos;
+	int i;
+
+	printf("Chip: a bad byte in the data, a deleted mark, and IDs\n");
+	format(f->size_code, NR_SEC, 0, (uint8_t)k);
+	CHECK((chip(FDC_CHIP_READ, k, ALL, ALL, image[k]) == FDC_CHIP_DELETED) && (proc.wrong == 0), "deleted: %02x", fdc_job.chip.result);
+	chip_writes(k, 0x12);
+	CHECK(chip(FDC_CHIP_READ, k, ALL, ALL, image[k]) == 0, "no longer deleted");
+	/* Spoil what is under the head, from the middle of sector k's data. */
+	(void)chip(FDC_CHIP_READ, k, ALL, 100, NULL);
+	pos = (uint32_t)(cells_done % REV_CELLS);
+	for (i = 0; i < 64; i++)
+	{
+		disc[(pos + 16u + (uint32_t)i) % REV_CELLS] = (uint8_t)(i % 4 == 1);
+	}
+	CHECK(chip(FDC_CHIP_READ, k, ALL, ALL, NULL) == FDC_CHIP_CRC, "a bad byte: %02x", fdc_job.chip.result);
+	CHECK(chip(FDC_CHIP_READ, k + 1, ALL, ALL, image[k + 1]) == 0, "the one after");
+	(void)chip(FDC_CHIP_IDS, 0, ALL, ALL, NULL);
+	CHECK((fdc_job.chip.arrived == 4) && (chip_buf[0] == CYL) && (chip_buf[1] == 0) && (chip_buf[3] == f->size_code), "an ID: %u bytes, %u/%u/%u/%u", fdc_job.chip.arrived, chip_buf[0], chip_buf[1], chip_buf[2], chip_buf[3]);
+}
+
+/* Lay a track with the 1770's codes, as the ROMs do. */
+static void test_chip_write_track(void)
+{
+	uint8_t want[MAX_SEC] = {0};
+	uint32_t length = IS_MFM ? FDC_CHIP_MFM_TRACK : FDC_CHIP_MFM_TRACK / 2;
+	uint8_t gap = IS_MFM ? 0x4e : 0xff;
+	uint8_t *p = chip_buf;
+	int k;
+	int i;
+
+#define PUTS(b, n) do { memset(p, (b), (size_t)(n)); p += (n); } while (0)
+	printf("Chip: write track, with the 1770's codes\n");
+	PUTS(gap, IS_MFM ? 60 : 16);
+	for (k = 0; k < NR_SEC; k++)
+	{
+		new_data(k, (uint8_t)(0xe0 + k));
+		for (i = 0; i < SEC_SIZE; i++)
+		{
+			image[k][i] &= 0x7f;	/* no codes in the data */
+		}
+		PUTS(0, IS_MFM ? 12 : 6);
+		PUTS(0xf5, IS_MFM ? 3 : 0);
+		PUTS(0xfe, 1);
+		PUTS(CYL, 1);
+		PUTS(0, 1);
+		PUTS(f->first_r + k, 1);
+		PUTS(f->size_code, 1);
+		PUTS(0xf7, 1);
+		PUTS(gap, IS_MFM ? 22 : 11);
+		PUTS(0, IS_MFM ? 12 : 6);
+		PUTS(0xf5, IS_MFM ? 3 : 0);
+		PUTS(0xfb, 1);
+		memcpy(p, image[k], (size_t)SEC_SIZE);
+		p += SEC_SIZE;
+		PUTS(0xf7, 1);
+		PUTS(gap, IS_MFM ? 40 : 15);
+	}
+	PUTS(gap, chip_buf + length - p);
+	CHECK(chip(FDC_CHIP_WRITE_TRACK, 0, ALL, ALL, NULL) == 0, "write track: %02x", fdc_job.chip.result);
+	check_track("the track", want);
+
+	printf("Chip: read track\n");
+	(void)chip(FDC_CHIP_READ_TRACK, 0, ALL, ALL, NULL);
+	CHECK((fdc_job.chip.arrived > length * 9 / 10) && (fdc_job.chip.arrived <= length), "%u bytes", fdc_job.chip.arrived);
+
+	printf("Chip: a write track that the processor gives up\n");
+	(void)chip(FDC_CHIP_WRITE_TRACK, 0, length - 100, length - 100, NULL);
+	CHECK(fdc_job.chip.result == FDC_CHIP_LOST, "%02x", fdc_job.chip.result);
+#undef PUTS
+}
+
+static void test_chip_no_index(void)
+{
+	uint64_t t0 = now_ns;
+
+	/* The processor calls it off, 3 s on: nothing else would. */
+	printf("Chip: no disc turning\n");
+	memset(disc, 0, sizeof(disc));
+	index_on = false;
+	call_off_ns = now_ns + 3000000000u;
+	(void)chip(FDC_CHIP_READ, 1, ALL, ALL, NULL);
+	CHECK((now_ns - t0) >= 3000000000u, "it ended by itself");
+	t0 = now_ns;
+	call_off_ns = now_ns + 3000000000u;
+	(void)chip(FDC_CHIP_WRITE_TRACK, 1, ALL, ALL, NULL);
+	CHECK((now_ns - t0) >= 3000000000u, "it ended by itself");
+	call_off_ns = 0;
+	index_on = true;
+}
+
 int main(void)
 {
 	static fdc_hal_t hal;
@@ -1314,6 +1600,19 @@ int main(void)
 		if (IS_GCR)
 		{
 			test_gcr_cross();
+		}
+		if (!IS_GCR && (f->kbps <= 250))
+		{
+			reset_model();
+			format(f->size_code, NR_SEC, 0, 0xff);
+			test_chip_read();
+			test_chip_next_sector();
+			test_chip_speeds();
+			test_chip_called_off();
+			test_chip_bad_sectors();
+			test_chip_write_track();
+			test_chip_no_index();
+			reset_model();
 		}
 		printf("The disc is changed during a read, and during a write\n");
 		for (int tenths = 1; tenths <= 9; tenths++)

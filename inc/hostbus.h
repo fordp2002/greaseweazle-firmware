@@ -13,8 +13,9 @@
  * the 8271 sees one that is never ready, and the 1770 one with no index
  * pulses, as if no disc were in. Acorn's DFS and ADFS wait for it.
  *
- * The host's reset calls off all that they were doing, and frees the drive:
- * whichever controller, or bus, asks next has it at once.
+ * The host's reset calls off all that they were doing. If one of them had the
+ * drive, it is free: whichever controller, or bus, asks next has it at once.
+ * A reset doesn't touch USB's or RS232's hold on it.
  *
  * Only for images built with GW_HOSTBUS.
  *
@@ -75,7 +76,7 @@ void hostbus_release(void);
 bool_t hostbus_reset_pending(void);
 void hostbus_reset_done(void);
 
-/* ---- From floppy.c, on core 0 ---- */
+/* ---- From floppy.c (floppy_host.c), on core 0 ---- */
 
 /* Take the drive for this bus: its own bus type and delays, everything off,
  * and the engine's watchdog off too. Then give it back, with everything off
@@ -114,7 +115,8 @@ unsigned int floppy_host_job_poll(uint8_t *results, bool_t *over);
 
 /* The same for the 1770: anything but a SEEK. The bytes must cross as they
  * pass under the head, both ways: ADFS asks for the next sector only just
- * before its ID comes by. With no disc, the job goes on for ever.
+ * before its ID comes by. With no disc, the job goes on for ever, but one that
+ * writes does nothing more, whatever disc is put in next.
  * given: how many bytes of a write there are so far, in request->data. */
 struct floppy_host_progress {
     unsigned int size;    /* of the sector or track, once it is found. 0 for

@@ -23,13 +23,23 @@ CFLAGS ?= -O2 -g -fsanitize=address,undefined
 SRCS := $(CHIP)/tests/bbc_b.c $(CHIP)/tests/model_disc.c $(CHIP)/i8271.c \
 	$(FDC)/wd1770.c $(FDC)/acorn1770.c $(FDC)/tests/track_disc.c \
 	$(ROOT)/src/hostlink.c $(ROOT)/src/hostbus.c
-DEPS := pc_world.c ../hostlink/shim.h $(CHIP)/i8271.h \
+DEPS := pc_world.c drive.c ../hostlink/shim.h $(CHIP)/i8271.h \
 	$(CHIP)/tests/model_disc.h $(FDC)/wd1770.h $(FDC)/acorn1770.h \
 	$(FDC)/tests/track_disc.h $(ROOT)/inc/hostlink.h \
 	$(ROOT)/inc/hostbus.h $(ROOT)/inc/cdc_acm_protocol.h \
 	$(wildcard $(CPU)/mos6502*.h)
 
-all: world world-plain test_moments
+# The same with the real src/floppy_host.c and the FDC engine (flux_drive.c).
+# No address checks: the engine changes stacks.
+ENGINE := $(ROOT)/hardware/next-fdc/fdc_engine
+ENGINE_SRCS := $(addprefix $(ENGINE)/src/,fdc_ctrl.c fdc_read.c fdc_sector.c fdc_write.c)
+ENGINE_DEPS := $(wildcard $(ENGINE)/src/*) drive.c flux_drive.c \
+	$(ROOT)/src/floppy_host.c $(ROOT)/src/floppy_settle.c
+# glibc's checks of longjmp() know only one stack.
+ENGINE_FLAGS := -U_FORTIFY_SOURCE -DWORLD_ENGINE -DFDC_CHIP_JOBS -Wno-unused-function \
+	-Wno-sign-compare -I$(ENGINE)/src -I$(ENGINE)/tests/ctrl_host/stub
+
+all: world world-plain world-engine world-engine-plain test_moments test_floppy_host
 
 FLAGS := -std=gnu11 -Wall -Wextra -Werror -DGW_HOSTBUS \
 	-DBBC_WORLD='"pc_world.c"' -DBBC_WORLD_BUS -DBBC_WORLD_LINES \
@@ -42,16 +52,28 @@ world: $(SRCS) $(DEPS) Makefile
 world-plain: $(SRCS) $(DEPS) Makefile
 	$(CC) -O2 $(FLAGS) -o $@ $(SRCS)
 
+world-engine: $(SRCS) $(ENGINE_SRCS) $(DEPS) $(ENGINE_DEPS) Makefile
+	$(CC) -O2 -g -fsanitize=undefined $(FLAGS) $(ENGINE_FLAGS) -o $@ $(SRCS) $(ENGINE_SRCS)
+
+world-engine-plain: $(SRCS) $(ENGINE_SRCS) $(DEPS) $(ENGINE_DEPS) Makefile
+	$(CC) -O2 $(FLAGS) $(ENGINE_FLAGS) -o $@ $(SRCS) $(ENGINE_SRCS)
+
+test_floppy_host: test_floppy_host.c $(ENGINE_SRCS) $(DEPS) $(ENGINE_DEPS) Makefile
+	$(CC) -O2 -g -fsanitize=undefined $(FLAGS) $(ENGINE_FLAGS) -o $@ test_floppy_host.c \
+		$(FDC)/tests/track_disc.c $(FDC)/wd1770.c $(ENGINE_SRCS)
+
 test_moments: test_moments.c $(DEPS) $(ROOT)/src/hostbus.c Makefile
 	$(CC) $(CFLAGS) $(FLAGS) -o $@ test_moments.c $(CHIP)/i8271.c \
 		$(FDC)/wd1770.c $(FDC)/acorn1770.c
 
 # ONLY=name: just the tests with that in their names
-test: world world-plain test_moments
+test: all
 	./test_moments
+	./test_floppy_host
 	python3 test_hostbus.py ./world $(ROMS) $(ONLY)
+	python3 test_hostbus.py ./world-engine $(ROMS) $(ONLY)
 
 clean:
-	rm -f world world-plain test_moments
+	rm -f world world-plain world-engine world-engine-plain test_moments test_floppy_host
 
 .PHONY: all test clean
