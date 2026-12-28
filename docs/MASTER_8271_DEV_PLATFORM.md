@@ -248,7 +248,7 @@ Here "the 8271" stands for whichever chip the active filing system uses; the 177
 
   `*UNPLUG` and `*INSERT` work on the RAM banks too: on the PC's Master, no code of a bank that is unplugged at power-on runs. The patched DFS 2.24 needs bank 9 unplugged in any case: with both in, MOS 3.20 never ran the patched one, probably because it takes it for a copy (the first 3 KB are the same).
 
-  Sideways RAM is lost when the power goes: then `*INSERT 9`, Ctrl-Break, and load again. The PC's Master takes all these commands. ⚠ The Ctrl-Break after them has not been tried: the PC tests start from power-on with the settings made.
+  Sideways RAM is lost when the power goes: then `*INSERT 9`, Ctrl-Break, and load again. The PC's Master takes all these commands. **`rig_roms.py` does all this** (28 December 2026; `hardware/next-fdc/bus1mhz` in `gw-next`): it makes the patched ROMs, and a disc that loads them at a SHIFT-BREAK and has an `*EXEC` file for each choice. The whole procedure passes on the PC's Master, Ctrl-Break included. It hasn't been tried on a real one.
 
 ### 6.1 The 8271: DFS 1.20
 
