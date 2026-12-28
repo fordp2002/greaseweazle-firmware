@@ -234,13 +234,28 @@ Here "the 8271" stands for whichever chip the active filing system uses; the 177
 
 - **Source:** the dumps in jsbeeb's `public/roms` (Acorn's, not GPL: jsbeeb's README says so and asks that users own the ROMs). Only our patch script and patch list go into git.
 - **Where they live (third round):** in **a second One ROM in the Master's special high socket**, which holds the patched DFS 1.20 and, later, the patched DFS 2.24 and ADFS 1.50. The MegaROM is not touched: its own DFS and ADFS are `*UNPLUG`ged while the rig is in use. **Only one filing system is active at a time**, chosen with `*UNPLUG`/`*INSERT` and a Ctrl-Break. The owner: anything that works is fine.
+- **During development: sideways RAM** (owner, 28 December 2026). The Master has four banks, 4 to 7: room for all three patched ROMs, with nothing to program. Tested on the PC with those banks writable: all three pass their tests from there, so none of them writes over itself in those tests, and Acorn's own `*SRLOAD DFS120 8000 4` loads them whole from a disc in the Master's own drive. In that order, because `*SRLOAD` is in the MegaROM's DFS bank:
+  1. `*SRLOAD` each file, from the Master's own drive.
+  2. Leave **one** filing system plugged in, and unplug all the others, the other patched ones in RAM too (owner, 28 December 2026: best unless two are really needed at once, above all for floppy disc ROMs). With DFS 1.20 in bank 4, DFS 2.24 in 5 and ADFS 1.50 in 6, and all of them plugged in to begin with:
+
+     | Wanted | Type, then Ctrl-Break |
+     |---|---|
+     | DFS 1.20 (8271) | `*UNPLUG` 5, 6, 9 and 13; `*CONFIGURE FILE 4` |
+     | DFS 2.24 (1770) | `*UNPLUG` 4, 6, 9 and 13; `*CONFIGURE FILE 5` |
+     | ADFS 1.50 (1770) | `*UNPLUG` 4, 5, 9 and 13; `*CONFIGURE FILE 6` |
+
+     `*UNPLUG` takes one bank at a time. To change over later, `*INSERT` the one wanted and `*UNPLUG` the one in use.
+
+  `*UNPLUG` and `*INSERT` work on the RAM banks too: on the PC's Master, no code of a bank that is unplugged at power-on runs. The patched DFS 2.24 needs bank 9 unplugged in any case: with both in, MOS 3.20 never ran the patched one, probably because it takes it for a copy (the first 3 KB are the same).
+
+  Sideways RAM is lost when the power goes: then `*INSERT 9`, Ctrl-Break, and load again. The PC's Master takes all these commands. ⚠ The Ctrl-Break after them has not been tried: the PC tests start from power-on with the settings made.
 
 ### 6.1 The 8271: DFS 1.20
 
 - `b/DFS-1.2.rom`, 16 KB, in a sideways bank. A scan finds 23 absolute accesses to &FE80–&FE84: &FE80 12, &FE84 7, &FE81 2 and &FE82 2. Each becomes &FCxx by changing one byte, &FE to &FC.
 - The NMI handler, which DFS copies into page &0D, is in that count: it is copied from the ROM, so the copy is patched too.
 - ⚠ Check indexed and indirect forms as well (`LDA &FE80,X`, or an address built in zero page), and that no table holds &FE as data.
-- ⚠ **Does DFS 1.20 run on a Master?** It was written for the Model B: private workspace, OSBYTE calls, the NMI area. The fallback is a small test ROM of our own that drives the 8271 at register level (wanted anyway, §8), then patching DFS 1.20 further.
+- **Does DFS 1.20 run on a Master? Yes, in our test machine, 28 December 2026:** MOS 3.20, with the patched DFS 1.20 in sideways RAM, passes all its tests. Two differences from a Model B: `*INFO` does nothing (MOS 3.20 passes it on in a call that DFS 1.20 hasn't got), and after BREAK the Master doesn't let DFS set the 8271 up again, so our 8271 keeps its registers through a Reset. If the real Master disagrees, the fallback is a small test ROM of our own that drives the 8271 at register level (wanted anyway, §8), then patching DFS 1.20 further.
 
 ### 6.2 The 1770: the Master's DFS 2.24, or the B's DFS 2.26
 
@@ -248,13 +263,13 @@ The 1770's ROM needs its low bytes moved as well as &FE to &FC, so each access i
 
 | | **DFS 2.24** (the Master's own, MegaROM bank 1; ADFS 1.50 in bank 5) | **DFS 2.26** (Acorn's BBC B 1770 DFS, `b1770/dfs1770.rom`) |
 |---|---|---|
-| Runs on the Master | Yes, it is the Master's | ⚠ Unknown, as for DFS 1.20 |
-| Its addresses | Control &FE24, 1770 &FE28–&FE2B: 30 accesses (ADFS 19) | Control &FE80, 1770 &FE84–&FE87: 31 accesses |
+| Runs on the Master | Yes, it is the Master's | Yes, on the PC, but `*INFO` does nothing |
+| Its addresses | Control &FE24, 1770 &FE28–&FE2B: 31 accesses (ADFS 21) | Control &FE80, 1770 &FE84–&FE87: 31 accesses |
 | Patch | &FE24 → &FC88, &FE28–&FE2B → &FC8C–&FC8F | +8 on the low byte, &FE → &FC |
 | Control latch bits | The Master's | The B's 1770 board's, which the dual FDC PCB will likely want |
 | Where it lives | A patched copy in the second One ROM; the MegaROM's own is unplugged | The second One ROM |
 
-**Chosen** (owner: "anything that works is fine"): DFS 2.24 first, because it surely runs on the Master, with the model taking the Master's control-latch bits. The B's latch layout becomes a setting of the model for the dual FDC PCB, tested with DFS 2.26 later. ⚠ DFS 2.24 lifted out of the MegaROM may expect things only the MegaROM gives; if so, it stays in the MegaROM and One ROM there serves a patched MegaROM instead.
+**Chosen** (owner: "anything that works is fine"): DFS 2.24 first, because it surely runs on the Master, with the model taking the Master's control-latch bits. The B's latch layout becomes a setting of the model for the dual FDC PCB, tested with DFS 2.26 later. DFS 2.24 and ADFS 1.50 lifted out of the MegaROM, patched, in sideways RAM, with the MegaROM's own two unplugged, pass all their tests on the PC (28 December 2026), so the MegaROM can stay as it is.
 
 ## 7. The 8271 model
 
@@ -289,6 +304,7 @@ The 1770's ROM needs its low bytes moved as well as &FE to &FC, so each access i
 3. **The 8271 model on the PC. Done, 27 December 2026** (`hardware/next-fdc/i8271` in `gw-next`; its README has the results and what is left out). Acorn's DFS 0.90, 0.98, 1.00, 1.20 and 1.22 run on it unchanged, on a small BBC Micro built round our own 6502: `*CAT`, load, save, copy, a whole-disc backup, compact, format, faults and protected discs, 14 of 14 tests with each. The slowest byte is collected 21 µs after its interrupt, of 64, on the 1 MHz bus too. The original plan: tests like the FDC engine's (`tests/ctrl_host`): the model on a model disc, driven by DFS 1.20's register sequences.
 4. **The drive switch (§5.3) on the PC. Done, 27 December 2026** (`src/hostbus.c`, `src/hostlink.c` and `tests/hostbus` in `gw-next`). Acorn's DFS 1.20 on the 8271, DFS 2.26 and ADFS 1.30 on the 1770, and a scripted PC share one model drive: 105 of 105 runs, 24 of them random and 45 with a reset at a chosen moment, and nobody ever touches the drive in another's time. A second test (`test_moments`) stops at the brief moments that the ROMs seldom hit. A Reset releases whichever chip has the drive (§5.3). A refused PC command is answered at once, or after the head's step if one is under way (longest: §5.3's note). **The part that works the real drive is written too** (`src/floppy_host.c`, included by `floppy.c`, and the FDC engine's `fdc_chip.c`). The same 105 runs pass with that code and the real FDC engine, on a model disc of flux cells, and at full speed: ADFS loads 16 KB in 2.07 s, as on the simple model. A direct test (`test_floppy_host`) covers formatting, IDs, damaged sectors, whole tracks, and the disc coming out at any moment of a job. If it comes out during a write, the write stops within about a second, so it can't land on the next disc. `floppy.c`'s own step, select and motor routines are stand-ins in these tests; the code compiles for the board but hasn't run on one. Not built yet: the image that puts it all together (core 1 has to serve the bus and the FDC engine at once), and the status reply that says who has the drive. The original plan: both sides asking at once, the 10 s hand-overs, the head restored, and the slot-change check.
    - **The rig image is built, 28 December 2026: `greaseweazle-rp2350-next-bbcfdc.uf2`. It has not run on a board.** Core 1 serves the bus in two interrupts, with the FDC engine underneath (`src/mcu/rp2350/bbcfdc_core1.c`, `hardware/next-fdc/bus1mhz/bbcfdc.c`). Timed on the PC with the real ARM code: Acorn's DFS 1.20, DFS 2.26 and ADFS 1.30 still work if all of core 1's bus work took twice its longest time. The 1770's latch is wired as the Master's by default, and as a BBC B's with `GW_BBCFDC_WIRING=BBC_B`. Figures: the README in `hardware/next-fdc/bus1mhz`.
+   - **A Master 128 on the PC, 28 December 2026** (`-master`, in `hardware/next-fdc/i8271/tests`): Acorn's MOS 3.20 on our own 65C12. DFS 1.20, DFS 2.24 and ADFS 1.50 pass on the rig's bus, sharing the drive with a PC, Resets included. It found that DFS 1.20 would have hung after every BREAK; that is fixed.
    - Still to come: the status reply that says who has the drive.
 5. **Reading on the rig,** with the Gotek and the tests stick's DFS images:
    - our test ROM's register-level checks;
