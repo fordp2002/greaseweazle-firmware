@@ -55,9 +55,6 @@ static bbcfdc_t board;
 static bus1mhz_t bus;
 static bool running;            /* the computer is on, and not being reset */
 static uint32_t high_at;        /* when /RESET was last seen high */
-/* For the debugger */
-static volatile uint32_t overruns;
-static volatile uint32_t resets;
 
 static void serve_bus(void)
 {
@@ -87,7 +84,6 @@ static void follow_reset(uint32_t now)
 	else if (running && now - high_at > RESET_US)
 	{
 		running = false;
-		resets++;
 		bus1mhz_stop(&bus);
 		hostbus_chips_reset(&board.i8271, &board.acorn1770);
 		bbcfdc_start(&board, hostbus_chips_poll);
@@ -118,7 +114,7 @@ static void __not_in_flash_func(look_irq)(void)
 	bus1mhz_nmi(bbcfdc_nmi(&board));
 	if (running && bus1mhz_overrun(&bus))
 	{
-		overruns++;
+		hostbus_chips_overrun();
 	}
 }
 

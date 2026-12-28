@@ -402,6 +402,58 @@ struct packed gw_logical_info {
                             * table (0: no preset commands) */
 };                         /* 26 bytes, zero-padded to 32 */
 
+/* CMD_GET_INFO, index 66 (fork): who has the drive. Only the Master rig's
+ * image (-bbcfdc) knows it: the others answer ACK_BAD_COMMAND. Index 65 is the
+ * FDC engine's (fdc_job.h). Any bus may ask at any time, and asking doesn't
+ * count as using the drive. */
+#define GETINFO_HOSTBUS 66
+struct packed gw_hostbus_chip {
+    uint8_t state;         /* HBS_*: how its last request is going */
+    uint8_t op;            /* HBOP_*: what that was */
+    uint8_t drive;         /* the host computer's number for it. 255: none */
+    uint8_t side;
+    uint8_t cylinder;      /* where the controller has its head */
+    uint8_t sector;        /* reads and writes: the first one's number */
+    uint8_t result;        /* HBS_DONE: as the chip's own result (8271) or
+                            * status (1770) has it. 0 is good */
+};
+struct packed gw_hostbus_info {
+    uint8_t api_version;   /* 1 */
+    uint8_t owner;         /* HBO_*: who has the drive */
+    uint8_t asker;         /* HBO_*: who this reply goes to */
+    uint8_t flags;         /* HBF_* */
+    uint32_t idle_ms;      /* how long the owner hasn't used it. 0 if it is */
+    uint32_t free_in_ms;   /* when another may have it, if the owner does
+                            * nothing more. 0: now */
+    uint16_t handovers;    /* since power-on, as the next two. They wrap. */
+    uint16_t resets;       /* of the host computer */
+    uint16_t overruns;     /* accesses to the bus that core 1 has missed: at
+                            * least so many. More than 0 is a fault */
+    struct gw_hostbus_chip chip_8271, chip_1770;
+};                         /* 32 bytes */
+#define HBO_USB     0
+#define HBO_RS232   1
+#define HBO_8271    2
+#define HBO_1770    3
+#define HBO_NOBODY  4 /* the first to ask has it at once */
+#define HBF_IN_USE     (1u<<0) /* by its owner: a command, a drive selected or
+                                * a motor on. Another has to wait 10 minutes */
+#define HBF_8271_WANTS (1u<<1) /* the drive, or is using it */
+#define HBF_1770_WANTS (1u<<2)
+#define HBS_NONE       0 /* nothing yet. A 1770 whose motor waits for index
+                          * pulses hasn't asked either */
+#define HBS_WAITING    1 /* for the drive, or for a disc that turns */
+#define HBS_UNDER_WAY  2
+#define HBS_DONE       3
+#define HBS_CALLED_OFF 4 /* by the computer, or its reset */
+#define HBOP_SEEK       0
+#define HBOP_READ       1
+#define HBOP_WRITE      2
+#define HBOP_READ_ID    3
+#define HBOP_FORMAT     4 /* 1770: write track */
+#define HBOP_VERIFY     5
+#define HBOP_READ_TRACK 6
+
 /* Encodings: the encoding parameter of every logical command. */
 #define LENC_FM         0 /* IBM 3740 FM, single density (Acorn DFS) */
 #define LENC_MFM        1 /* IBM System/34 MFM, double density (Acorn

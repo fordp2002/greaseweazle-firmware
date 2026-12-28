@@ -14,16 +14,23 @@ CC ?= gcc
 WARN := -Wall -Werror -Wstrict-prototypes
 CFLAGS := -O2 -g -std=gnu99 $(WARN) -iquote $(ROOT)/inc -include shim.h
 
-all: test_hostlink
+all: test_hostlink test_hostlink_host
 
 test_hostlink: test_hostlink.c $(ROOT)/src/hostlink.c $(ROOT)/inc/hostlink.h \
 		$(ROOT)/inc/rs232.h $(ROOT)/inc/cdc_acm_protocol.h shim.h Makefile
 	$(CC) $(CFLAGS) -o $@ test_hostlink.c
 
+# The same for the Master rig's image, which has the computer's bus too
+HOST := $(ROOT)/hardware/next-fdc
+test_hostlink_host: test_hostlink.c $(ROOT)/src/hostlink.c $(ROOT)/inc/hostlink.h \
+		$(ROOT)/inc/hostbus.h $(ROOT)/inc/rs232.h $(ROOT)/inc/cdc_acm_protocol.h shim.h Makefile
+	$(CC) $(CFLAGS) -DGW_HOSTBUS -I$(HOST)/i8271 -I$(HOST)/wd1770 -o $@ test_hostlink.c
+
 test: all
 	./test_hostlink
+	./test_hostlink_host
 
 clean:
-	rm -f test_hostlink
+	rm -f test_hostlink test_hostlink_host
 
 .PHONY: all test clean

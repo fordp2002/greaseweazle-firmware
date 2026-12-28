@@ -54,6 +54,11 @@ uint32_t hostlink_max_baud(void);
 void hostlink_usb_reset(void);
 void hostlink_usb_configure(void);
 
+#ifdef GW_HOSTBUS
+/* floppy.c: GETINFO_HOSTBUS, who has the drive. */
+void hostlink_get_info(struct gw_hostbus_info *info);
+#endif
+
 /* From floppy.c. */
 bool_t floppy_at_boundary(void);   /* between commands, or not started */
 bool_t floppy_in_command(void);    /* a command is running */

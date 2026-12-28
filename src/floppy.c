@@ -1714,6 +1714,14 @@ static void process_command(void)
             memcpy(&u_buf[2], &li, sizeof(li));
             break;
         }
+#ifdef GW_HOSTBUS
+        case GETINFO_HOSTBUS: /* gw_hostbus_info */ {
+            struct gw_hostbus_info hi;
+            hostlink_get_info(&hi);
+            memcpy(&u_buf[2], &hi, sizeof(hi));
+            break;
+        }
+#endif
         case GETINFO_CURRENT_DRIVE:
         case GETINFO_DRIVE(0) ... GETINFO_DRIVE(2): {
             struct gw_drive_info d;

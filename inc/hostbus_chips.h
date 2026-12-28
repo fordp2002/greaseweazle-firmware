@@ -23,6 +23,9 @@ void hostbus_chips_on(i8271_t *i8271, acorn1770_t *acorn1770,
 /* The host's /RESET has gone low. Its next access comes long after. */
 void hostbus_chips_reset(i8271_t *i8271, acorn1770_t *acorn1770);
 
+/* An access to the bus has been missed: only counted. */
+void hostbus_chips_overrun(void);
+
 /* Pass on what core 0 has done, and what the processor has given the 1770.
  * Call before each i8271_poll() and wd1770_poll(). */
 void hostbus_chips_poll(i8271_t *i8271, acorn1770_t *acorn1770, uint32_t now);

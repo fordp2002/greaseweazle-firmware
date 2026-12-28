@@ -113,6 +113,22 @@ struct packed gw_logical_info {
 
 `fork_major`.`fork_minor` is the firmware version (2.00 is 2, 0), the same as `GETINFO_FIRMWARE` reports; `upstream_major`.`upstream_minor` is the upstream release (1.8). Firmware 2.00 reports `read_encodings` = `write_encodings` = `0x1` (FM); 2.01 reports `0x3` (FM and MFM). `write_sector_encodings` is 0 in both. An `api_version` of 1 means the older READ FM/MFM firmware, which a protocol 2 host should treat as not supporting logical mode.
 
+## Who has the drive (the Master rig's image only)
+
+`CMD_GET_INFO` with index `GETINFO_HOSTBUS` (66). Request: `00 03 42`. Reply: `00 00` followed by 32 bytes, `struct gw_hostbus_info` in `inc/cdc_acm_protocol.h`. Every other image answers `ACK_BAD_COMMAND`. Any bus may ask at any time, and asking doesn't count as using the drive.
+
+| Bytes | Field | Value |
+|---|---|---|
+| 0 | `api_version` | 1 |
+| 1 | `owner` | 0 USB, 1 RS232, 2 the 8271, 3 the 1770, 4 nobody |
+| 2 | `asker` | The bus this reply goes to, numbered in the same way |
+| 3 | `flags` | Bit 0: the owner is using it. Bits 1 and 2: the 8271 or the 1770 wants it, or is using it |
+| 4–7 | `idle_ms` | How long the owner hasn't used it |
+| 8–11 | `free_in_ms` | When another may have it, if the owner does nothing more |
+| 12–17 | `handovers`, `resets`, `overruns` | 16-bit counts since power-on. More than 0 overruns is a fault |
+| 18–24 | `chip_8271` | Its last request to the disc: state, operation, drive, side, cylinder, sector, result |
+| 25–31 | `chip_1770` | The same |
+
 ## Commands
 
 | Number | Name | Length | Purpose |

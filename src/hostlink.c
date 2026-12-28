@@ -72,6 +72,9 @@ static time_t last_tick;
 static uint32_t quiet_ms;      /* owner idle with nothing in progress */
 static uint32_t since_cmd_ms;  /* since the owner's last command that
                                 * needed the board */
+#ifdef GW_HOSTBUS
+static uint32_t handovers;
+#endif
 
 static int classify(uint8_t cmd, unsigned int len, uint8_t idx)
 {
@@ -235,6 +238,10 @@ static void take(uint8_t b)
 #endif
     if (owner < ARRAY_SIZE(bus))
         bus[owner].nb_len = 0;
+#ifdef GW_HOSTBUS
+    if (b != HL_NONE)
+        handovers++;
+#endif
     owner = active = b;
     if (b < ARRAY_SIZE(bus))
         bus[b].reply_len = 0;
@@ -377,6 +384,9 @@ void hostlink_init(void)
     usb_up = FALSE;
     last_tick = time_now();
     quiet_ms = since_cmd_ms = 0;
+#ifdef GW_HOSTBUS
+    handovers = 0;
+#endif
 }
 
 #ifdef GW_HOSTBUS
@@ -404,6 +414,34 @@ static void host_bus(void)
             since_cmd_ms = 0;
         requests = hostbus_requests(owner - HL_HOST);
     }
+}
+
+_Static_assert((HBO_USB == HL_USB) && (HBO_RS232 == HL_RS232)
+               && (HBO_8271 == HL_HOST + HB_8271)
+               && (HBO_1770 == HL_HOST + HB_1770) && (HBO_NOBODY == HL_NONE)
+               && (sizeof(struct gw_hostbus_info) == 32),
+               "the protocol has the same numbers for the buses");
+
+/* By the same rules as may_take() */
+void hostlink_get_info(struct gw_hostbus_info *info)
+{
+    bool_t busy = owner_busy();
+    uint32_t limit = busy ? TAKE_STALE_MS : TAKE_QUIET_MS;
+    uint32_t so_far = busy ? since_cmd_ms : quiet_ms;
+
+    memset(info, 0, sizeof(*info));
+    info->api_version = 1;
+    info->owner = owner;
+    info->asker = active;
+    info->handovers = handovers;
+    if (busy)
+        info->flags |= HBF_IN_USE;
+    else
+        info->idle_ms = quiet_ms;
+    if ((owner != HL_NONE) && ((owner != HL_USB) || usb_up)
+        && (so_far < limit))
+        info->free_in_ms = limit - so_far;
+    hostbus_get_info(info);
 }
 #endif
 

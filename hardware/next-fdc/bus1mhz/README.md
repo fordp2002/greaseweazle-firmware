@@ -19,6 +19,7 @@ timing and /NMI before the 8271 goes there. The bus part (`bus1mhz.*`) is meant 
 | `bustest_self.c`, `bustest_script.c`, `bus_master.pio` | The board's self-test: a spare PIO is the computer |
 | `bbcfdc.c`, `.h` | The 8271 and the 1770 behind this bus, for the rig's real image (last section) |
 | `rig_roms.py` | Makes the patched DFS and ADFS, and a disc that loads them into a Master (last section) |
+| `rig_status.py` | Says who has the drive, over USB or RS232 (last section) |
 | `tests/` | The PC tests |
 
 ## How it works
@@ -112,6 +113,23 @@ The same holds on a Master 128 with DFS 1.20 and its own DFS 2.24 and ADFS 1.50 
 
 ADFS 1.30 is the strictest. It writes the 1770's sector register and reads it back 3 µs later, and its interrupt for
 each byte takes about 27 µs of the 32.
+
+### Who has the drive
+
+    rig_status.py SERIAL            once
+    rig_status.py SERIAL --watch    a line for each change it sees, until Ctrl-C
+
+An example, from a run on the PC:
+
+    The drive: the 8271, using it
+    8271: read (drive 0, side 0, track 0, sector 0): done, result &00
+    1770: nothing asked of the disc yet
+    Since power-on: 1 hand-overs, 0 resets of the computer
+
+- It asks 20 times a second, so a request that is over sooner can be missed. The counts miss nothing.
+- `FAULT: the board has missed accesses to the bus` should never come.
+- It shows what the chips ask of the disc, not every command: a 1770 that waits for its motor to spin up has asked for nothing yet.
+- The numbers are in `docs/LOGICAL_MODE.md` (`GETINFO_HOSTBUS`), and the tests in `tests/hostbus`.
 
 ### The filing systems for it
 

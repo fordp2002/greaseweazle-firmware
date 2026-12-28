@@ -62,6 +62,9 @@ void hostbus_release(void);
 bool_t hostbus_reset_pending(void);
 void hostbus_reset_done(void);
 
+/* Fill in what the controllers know of GETINFO_HOSTBUS. */
+void hostbus_get_info(struct gw_hostbus_info *info);
+
 /* ---- From floppy.c (floppy_host.c), on core 0 ---- */
 
 /* Take the drive for this bus: its own bus type and delays, everything off,

@@ -33,6 +33,8 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 for part in ("i8271", "wd1770"):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hardware/next-fdc" / part / "tests"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hardware/next-fdc/bus1mhz"))
+import rig_status  # noqa: E402
 from test_dfs import BANK, RIG, files_of, make_disc, rig_roms  # noqa: E402
 from test_roms import adfs_disc, adfs_files, map_is_right, one_after_other, side_by_side  # noqa: E402
 
@@ -187,6 +189,71 @@ class Tests:
         _, disc = self.run("*DELETE F7", 'X=OPENOUT"NEW":FORI%=1TO300:BPUT#X,1:NEXT', pause(25),
                            "FORI%=1TO600:BPUT#X,2:NEXT:CLOSE#X", pc=["17000 read 40"])
         assert files_of(disc)["NEW"] == b"\1" * 300 + b"\2" * 600
+
+    # Who has the drive (GETINFO_HOSTBUS)
+
+    def statuses(self, text):
+        """[(ms, status)], decoded by rig_status.py"""
+        found = [(int(ms), rig_status.unpack(bytes.fromhex(data))) for ms, data in re.findall(r"\[(\d+) ms: status: (\w+)\]", text)]
+        assert found and all(status.overruns == 0 for _, status in found), text
+        for _, status in found:
+            assert "number" not in rig_status.report(status), text
+        return found
+
+    def test_status(self):
+        """Through a whole hand-over: the PC, the BBC, and the PC again"""
+        for dfs, owner, wants, own, other in ((self.dfs8271, 2, 2, "chip_8271", "chip_1770"), (self.dfs1770, 3, 4, "chip_1770", "chip_8271")):
+            text, _ = self.run("*CAT", pause(28), dfs=dfs, pc=["100 read 40", "600 watch 400", "25500 read 41", "28000 status"])
+            seen = self.statuses(text)
+            taken, = self.times(text, "the BBC has the drive")
+            waiting = [(ms, s) for ms, s in seen if ms < taken]
+            assert waiting and all(s.owner == 0 and not s.flags & 1 for _, s in waiting), text
+            # It says when the BBC will have the drive.
+            assert all(abs(ms + s.free_in_ms - taken) < 60 and abs(s.idle_ms + s.free_in_ms - QUIET_MS) < 2 for ms, s in waiting), text
+            assert waiting[-1][1].flags == wants and "; waiting for it: the " in rig_status.report(waiting[-1][1]), text
+            has = [(ms, s) for ms, s in seen if s.owner == owner]
+            first, last = has[0][1], has[-1][1]
+            assert has[0][0] - taken < 100 and first.handovers == 1 and first.flags == wants | 1, text
+            assert first.idle_ms == 0 and 599000 < first.free_in_ms <= 600000, text
+            # DFS has read the catalogue, sectors 0 and 1 of track 0.
+            assert getattr(last, own) in [(3, 1, 0, 0, 0, sector, 0) for sector in (0, 1)], text
+            # The motor is off, and 10 s are to go.
+            assert last.flags == 0 and last.free_in_ms > QUIET_MS - 100, text
+            assert all(getattr(s, other).state == 0 and s.resets == 0 for _, s in seen), text
+            assert seen[-1][1].owner == 0 and seen[-1][1].handovers == 2, text
+
+    def test_status_after_a_reset(self):
+        """Nobody has the drive, and the 1770's work is called off."""
+        text, _ = self.run("*CAT", "!RESET", 'PRINT "HELLO"', pause(4), pc=["10500 watch 60"])
+        reset, = self.times(text, "the BBC is ")
+        after = [s for ms, s in self.statuses(text) if ms > reset]
+        assert after and all((s.owner, s.flags, s.free_in_ms, s.resets) == (4, 0, 0, 1) for s in after), text
+        # With no disc it waits for its motor, and has asked for nothing yet.
+        text, _ = self.run("*CAT", pause(3), options=["-in", "4000000", "-reset", "30000"], pc=["25000 status", "31000 status"], dfs=self.dfs1770)
+        (_, before), (_, after) = self.statuses(text)
+        assert (before.owner, before.flags, before.chip_1770.state) == (3, 5, 0) and (after.owner, after.resets) == (4, 1), text
+        # The disc goes in the middle of a load.
+        text, _ = self.run("*LOAD F7 3000", pause(3), options=["-out", "11500", "-reset", "20000"], pc=["19000 status", "21000 status"], dfs=self.dfs1770)
+        before, after = [rig_status.about_chip(s.chip_1770) for _, s in self.statuses(text)]
+        assert before.startswith("read (") and before.endswith(": under way") and after.endswith(": called off"), text
+
+    def test_status_shows_a_bad_result(self):
+        """DFS isn't let write into the wrong disc: &10"""
+        text, _ = self.run("*DELETE F7", 'X=OPENOUT"NEW":FORI%=1TO300:BPUT#X,1:NEXT', pause(25),
+                           "FORI%=1TO600:BPUT#X,2:NEXT:CLOSE#X", pause(8), pc=["17000 SWAP", "19500 watch 340"], swap=self.same_cycle)
+        assert any("write (drive 0, side 0, track 25, sector 5): done, result &10" in rig_status.report(s) for _, s in self.statuses(text)), text
+
+    def test_status_tool(self):
+        """rig_status.py's own part: every change is told, once."""
+        text, _ = self.run("*CAT", pause(28), pc=["100 read 40", "600 watch 500"])
+        told, was = [], None
+        for _, status in self.statuses(text):
+            lines = rig_status.changes(was, status)
+            assert lines and not rig_status.changes(status, status), text
+            told += lines
+            was = status
+        assert told[0].startswith("The drive: USB, idle for ") and "The drive: the 8271, using it" in told, told
+        assert "8271: read (drive 0, side 0, track 0, sector 0): done, result &00" in told, told
 
     # The 1770
 
@@ -354,7 +421,7 @@ class Tests:
         ms, pc = 0, []
         for _ in range(10):
             ms += rng.randrange(0, 15000)
-            pc.append(f"{ms} " + rng.choice(["read 40", "read 3", "write 79", "info", "poll 20", "half", "hold"]))
+            pc.append(f"{ms} " + rng.choice(["read 40", "read 3", "write 79", "status", "watch 20", "half", "hold"]))
         text, wanted = [], files_of(self.disc)
         for i in range(6):
             name = rng.choice(sorted(wanted))

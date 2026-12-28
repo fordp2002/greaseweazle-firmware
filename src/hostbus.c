@@ -72,6 +72,7 @@ static struct shared {
 static i8271_request_t request_8271;
 static wd1770_request_t request_1770;
 static volatile uint32_t resets;
+static volatile uint32_t overruns;
 
 /* Core 1's own. */
 static struct {
@@ -99,6 +100,9 @@ static struct {
     struct seen_disc *checking;  /* the catalogue, before a write */
     struct seen_disc disc[HB_CHIPS][2][2]; /* by drive and side */
     uint32_t seen[HB_CHIPS];     /* the last request looked at */
+    uint32_t copied[HB_CHIPS];   /* the one in request or request_1770, */
+    uint32_t lines_then[HB_CHIPS]; /* the drive lines it came with, */
+    uint32_t done[HB_CHIPS];     /* and the last that came to its end */
     i8271_request_t request;     /* the owner's in hand: one of these, */
     wd1770_request_t request_1770;
     bool_t seeks;                /* and what kind it is */
@@ -227,6 +231,11 @@ void hostbus_chips_reset(i8271_t *i8271, acorn1770_t *acorn1770)
     /* Not a power-on: a Master's DFS 1.20 won't set it up again. */
     i8271_reset(i8271);
     acorn1770_power_on(acorn1770, acorn1770->wiring, &host_1770, select_1770);
+}
+
+void hostbus_chips_overrun(void)
+{
+    overruns = overruns + 1;
 }
 
 /* Has core 0 anything to say about the last request? */
@@ -367,6 +376,7 @@ static void answer_one(unsigned int chip, uint8_t result)
 {
     struct floppy_host_progress p = { .over = TRUE, .result = result };
 
+    hb.done[chip] = hb.seen[chip];
     if (chip == HB_8271)
         answer_8271(&result, 1);
     else
@@ -684,6 +694,7 @@ static void job_8271(void)
     }
     if (over) {
         look_8271(&hb.request, results, nr);
+        hb.done[HB_8271] = hb.seen[HB_8271];
         hb.state = HB_IDLE;
     }
     if (over || (nr != 0))
@@ -701,6 +712,7 @@ static void job_1770(void)
     floppy_host_1770_poll(hb.given, &p);
     if (p.over) {
         look_1770(&hb.request_1770, &p);
+        hb.done[HB_1770] = hb.seen[HB_1770];
         hb.state = HB_IDLE;
     }
     answer_1770(&p);
@@ -801,7 +813,7 @@ void hostbus_init(int unit0, int unit1)
     memset(&shared, 0, sizeof(shared));
     memset(&chip_side, 0, sizeof(chip_side));
     memset(&hb, 0, sizeof(hb));
-    resets = 0;
+    resets = overruns = 0;
     hb.owner = -1;
     hb.unit[0] = unit0;
     hb.unit[1] = unit1;
@@ -828,7 +840,8 @@ static void look_for_request(int chip)
     /* Not while it is changing, nor before its drive lines are out. */
     if ((asked != s->asked) || (owned && (lines != hb.lines)))
         return;
-    hb.seen[chip] = asked;
+    hb.seen[chip] = hb.copied[chip] = asked;
+    hb.lines_then[chip] = lines;
     if (given_up(chip, asked))
         return;
     if (chip == HB_8271)
@@ -868,6 +881,64 @@ bool_t hostbus_in_use(unsigned int chip)
 uint32_t hostbus_requests(unsigned int chip)
 {
     return shared[chip].asked;
+}
+
+static void get_chip_info(int chip, struct gw_hostbus_chip *c)
+{
+    static const uint8_t ops_8271[] = {
+        [I8271_OP_SEEK] = HBOP_SEEK, [I8271_OP_READ] = HBOP_READ,
+        [I8271_OP_WRITE] = HBOP_WRITE, [I8271_OP_READ_ID] = HBOP_READ_ID,
+        [I8271_OP_FORMAT] = HBOP_FORMAT
+    };
+    static const uint8_t ops_1770[] = {
+        [WD1770_OP_SEEK] = HBOP_SEEK, [WD1770_OP_VERIFY] = HBOP_VERIFY,
+        [WD1770_OP_READ] = HBOP_READ, [WD1770_OP_WRITE] = HBOP_WRITE,
+        [WD1770_OP_READ_ID] = HBOP_READ_ID,
+        [WD1770_OP_READ_TRACK] = HBOP_READ_TRACK,
+        [WD1770_OP_WRITE_TRACK] = HBOP_FORMAT
+    };
+    uint32_t copied = hb.copied[chip], lines = hb.lines_then[chip];
+    const struct shared *s = &shared[chip];
+    int drive = selected(lines);
+
+    memset(c, 0, sizeof(*c));
+    c->drive = (drive < 0) ? 255 : drive;
+    if (copied == 0)
+        return; /* HBS_NONE */
+    if ((hb.owner == chip) && (hb.state != HB_IDLE))
+        c->state = HBS_UNDER_WAY;
+    else if (hb.done[chip] == copied)
+        c->state = HBS_DONE;
+    else if (given_up(chip, copied))
+        c->state = HBS_CALLED_OFF;
+    else
+        c->state = HBS_WAITING;
+    if (chip == HB_8271) {
+        c->op = ops_8271[hb.request.op];
+        c->sector = hb.request.sector;
+    } else {
+        c->op = ops_1770[hb.request_1770.op];
+        c->sector = hb.request_1770.sector;
+    }
+    if ((c->op != HBOP_READ) && (c->op != HBOP_WRITE))
+        c->sector = 0;
+    c->side = !!(lines & I8271_OUT_SIDE);
+    if (drive >= 0)
+        c->cylinder = hb.head[chip][drive];
+    if ((c->state == HBS_DONE) && (s->answered != 0))
+        c->result = s->results[s->answered - 1];
+}
+
+void hostbus_get_info(struct gw_hostbus_info *info)
+{
+    if (hostbus_in_use(HB_8271))
+        info->flags |= HBF_8271_WANTS;
+    if (hostbus_in_use(HB_1770))
+        info->flags |= HBF_1770_WANTS;
+    info->resets = resets;
+    info->overruns = overruns;
+    get_chip_info(HB_8271, &info->chip_8271);
+    get_chip_info(HB_1770, &info->chip_1770);
 }
 
 bool_t hostbus_wind_up(void)

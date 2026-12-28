@@ -25,6 +25,8 @@
  *       swap FILE    put another disc in, by way of cylinder 80
  *       info         GET_INFO, which never has to wait
  *       poll N       that, N times, 50 ms apart
+ *       status       GETINFO_HOSTBUS: who has the drive
+ *       watch N      that, N times, 50 ms apart, printing what is new
  *       hold         select and motor on, and then nothing: a crash
  *       half         half a GET_PIN, and then a link reset
  *       unplug       the USB cable
@@ -193,6 +195,18 @@ void floppy_usb_configure(void)
     watchdog_arm();
 }
 
+static void end_command_with(uint8_t ack, const void *data, unsigned int len)
+{
+    uint8_t r[64] = { eng.cmd, ack };
+
+    memcpy(&r[2], data, len);
+    watchdog_arm();
+    hostlink_write(EP_TX, r, len + 2);
+    eng.u_prod = 0;
+    eng.state = ST_command_wait;
+    hostlink_end_command();
+}
+
 static void end_command(uint8_t ack, unsigned int len)
 {
     uint8_t r[64] = { eng.cmd, ack };
@@ -204,6 +218,25 @@ static void end_command(uint8_t ack, unsigned int len)
     hostlink_end_command();
 }
 
+static void tell_status(void)
+{
+    struct gw_hostbus_info hi;
+    bool_t host;
+
+    hostlink_get_info(&hi);
+    host = (hi.owner == HBO_8271) || (hi.owner == HBO_1770);
+    if (host != phys.host_has)
+        violation("the status has the wrong owner");
+    if (hi.asker != HBO_USB)
+        violation("the status is for the wrong bus");
+    if ((hi.owner != HBO_NOBODY) && !(hi.flags & HBF_IN_USE)
+        && (phys.unit != -1) && td.motor)
+        violation("the status says idle, with the motor on");
+    if ((hi.flags & HBF_IN_USE) && (hi.idle_ms != 0))
+        violation("the status has an owner both idle and not");
+    end_command_with(ACK_OKAY, &hi, sizeof(hi));
+}
+
 static void process_command(void)
 {
     uint8_t arg = eng.u_buf[2];
@@ -213,7 +246,10 @@ static void process_command(void)
     watchdog_arm();
     switch (eng.cmd) {
     case CMD_GET_INFO:
-        end_command(ACK_OKAY, 34);
+        if (arg == GETINFO_HOSTBUS)
+            tell_status();
+        else
+            end_command(ACK_OKAY, 34);
         return;
     case CMD_GET_PIN:
         end_command(ACK_OKAY, 3);
@@ -793,12 +829,14 @@ static void pc_next(void)
             hostlink_usb_configure();
             line_over(what, "done");
         }
-    } else if (!strcmp(what, "info") || !strncmp(what, "poll", 4)) {
-        int n = (what[0] == 'p') ? atoi(what + 5) : 1;
-        if (pc.stage == n) {
+    } else if (!strcmp(what, "info") || !strncmp(what, "poll", 4)
+               || !strcmp(what, "status") || !strncmp(what, "watch", 5)) {
+        const char *number = strchr(what, ' ');
+        bool_t status = (what[0] == 's') || (what[0] == 'w');
+        if (pc.stage == (number ? atoi(number) : 1)) {
             line_over(what, "done");
         } else {
-            send(CMD_GET_INFO, 3, 0, 0);
+            send(CMD_GET_INFO, 3, status ? GETINFO_HOSTBUS : 0, 0);
         }
         pc.next = clock_us + 50000;
     } else {
@@ -807,6 +845,24 @@ static void pc_next(void)
             : number ? atoi(number) : 0;
         drive_stage(what, track);
     }
+}
+
+/* Print a status in hex, unless all but the times is as it was. */
+static void show_status(const uint8_t *data)
+{
+    static struct gw_hostbus_info was;
+    struct gw_hostbus_info hi;
+    unsigned int i;
+
+    memcpy(&hi, data, sizeof(hi));
+    hi.idle_ms = hi.free_in_ms = 0;
+    if (!memcmp(&hi, &was, sizeof(hi)))
+        return;
+    was = hi;
+    printf("[%u ms: status: ", clock_us / 1000);
+    for (i = 0; i < sizeof(hi); i++)
+        printf("%02x", data[i]);
+    printf("]\n");
 }
 
 static void pc_run(void)
@@ -828,6 +884,9 @@ static void pc_run(void)
         }
         if (to_pc[0] == CMD_GET_INFO && took > pc.slowest)
             pc.slowest = took;
+        if (strstr(pc.script[pc.at], " status")
+            || strstr(pc.script[pc.at], " watch"))
+            show_status(&to_pc[2]);
         if (ack != ACK_OKAY) {
             printf("[%u ms: PC: command %u failed: %u]\n", clock_us / 1000,
                    to_pc[0], ack);
