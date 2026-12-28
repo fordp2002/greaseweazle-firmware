@@ -250,7 +250,20 @@ set(FDC_ENGINE ${GW}/hardware/next-fdc/fdc_engine)
 # 9600 baud for 60 s after boot (tx_test.c), to test the RS232 jack's TX.
 # A fourth, <image>-fdc-echo, echoes what the debug UART receives at 9600
 # baud (echo_test.c), to test the RS232 jack's RX and the J9 4-5 link.
-foreach(variant fdc fdc-c1541 fdc-txtest fdc-echo)
+# A fifth, <image>-bbcfdc, for the Next board only, is the BBC Master rig: an
+# 8271 and a 1770 on its 1 MHz bus, sharing the drive with USB and RS232
+# (bbcfdc_core1.c). GW_BBCFDC_WIRING says whose control latch the 1770 has:
+# MASTER (DFS 2.24, ADFS 1.50) or BBC_B (DFS 2.26, ADFS 1.30).
+set(GW_BBCFDC_WIRING MASTER CACHE STRING "The rig's 1770 latch: MASTER or BBC_B")
+set_property(CACHE GW_BBCFDC_WIRING PROPERTY STRINGS MASTER BBC_B)
+set(I8271 ${GW}/hardware/next-fdc/i8271)
+set(WD1770 ${GW}/hardware/next-fdc/wd1770)
+set(BUS1MHZ ${GW}/hardware/next-fdc/bus1mhz)
+set(FDC_VARIANTS fdc fdc-c1541 fdc-txtest fdc-echo)
+if(GW_BOARD STREQUAL "gw_next")
+    list(APPEND FDC_VARIANTS bbcfdc)
+endif()
+foreach(variant ${FDC_VARIANTS})
     string(REPLACE "-" "_" v ${variant})
     if(variant STREQUAL "fdc-c1541")
         set(extra_defs GW_C1541_LISTEN=1)
@@ -267,6 +280,14 @@ foreach(variant fdc fdc-c1541 fdc-txtest fdc-echo)
         set(extra_srcs ${GW}/src/mcu/rp2350/echo_test.c)
         set(extra_name " + RS232 echo test")
         set(extra_incs ${GW}/src/mcu/rp2350)
+    elseif(variant STREQUAL "bbcfdc")
+        set(extra_defs ${RS232_DEFS} GW_HOSTBUS=1 FDC_CHIP_JOBS=1)
+        set(extra_srcs ${RS232_EXE_SRCS}
+            ${GW}/src/mcu/rp2350/bbcfdc_core1.c
+            ${BUS1MHZ}/bbcfdc.c ${BUS1MHZ}/bus1mhz.c
+            ${I8271}/i8271.c ${WD1770}/wd1770.c ${WD1770}/acorn1770.c)
+        set(extra_name " + BBC Master 8271 and 1770")
+        set(extra_incs ${GW}/src/mcu/rp2350 ${BUS1MHZ} ${I8271} ${WD1770})
     else()
         # The ordinary FDC image: RS232 too.
         set(extra_defs ${RS232_DEFS})
@@ -276,6 +297,8 @@ foreach(variant fdc fdc-c1541 fdc-txtest fdc-echo)
     endif()
     if(variant STREQUAL "fdc")
         set(extra_main_srcs ${RS232_MAIN_SRCS})
+    elseif(variant STREQUAL "bbcfdc")
+        set(extra_main_srcs ${RS232_MAIN_SRCS} ${GW}/src/hostbus.c)
     else()
         set(extra_main_srcs "")
     endif()
@@ -286,6 +309,10 @@ foreach(variant fdc fdc-c1541 fdc-txtest fdc-echo)
     gw_core_settings(gw_main_${v})
     target_compile_definitions(gw_main_${v} PRIVATE GW_FDC=1 ${extra_defs})
     target_compile_options(gw_main_${v} PRIVATE "SHELL:-iquote ${FDC_ENGINE}/src")
+    if(variant STREQUAL "bbcfdc")
+        target_compile_options(gw_main_${v} PRIVATE
+            "SHELL:-iquote ${I8271}" "SHELL:-iquote ${WD1770}")
+    endif()
 
     add_executable(greaseweazle_${v}
         ${GW}/src/mcu/rp2350/hal.c
@@ -305,10 +332,21 @@ foreach(variant fdc fdc-c1541 fdc-txtest fdc-echo)
     pico_generate_pio_header(greaseweazle_${v} ${FDC_ENGINE}/src/fdc_flux.pio)
     if(variant STREQUAL "fdc-c1541")
         pico_generate_pio_header(greaseweazle_${v} ${GW}/tools/c1541_l1/l1.pio)
+    elseif(variant STREQUAL "bbcfdc")
+        pico_generate_pio_header(greaseweazle_${v} ${BUS1MHZ}/bus1mhz.pio)
+        target_compile_definitions(greaseweazle_${v} PRIVATE
+            BBCFDC_WIRING=ACORN1770_${GW_BBCFDC_WIRING})
+        # As tests/hostbus/time_core1.py has timed them
+        set_source_files_properties(
+            ${BUS1MHZ}/bbcfdc.c ${I8271}/i8271.c
+            ${WD1770}/wd1770.c ${WD1770}/acorn1770.c
+            TARGET_DIRECTORY greaseweazle_${v}
+            PROPERTIES COMPILE_OPTIONS "-O2;-Wextra")
     endif()
     set_source_files_properties(
         ${GW}/src/mcu/rp2350/fdc_core1.c ${GW}/src/mcu/rp2350/c1541_listen.c
         ${GW}/src/mcu/rp2350/tx_test.c ${GW}/src/mcu/rp2350/echo_test.c
+        ${GW}/src/mcu/rp2350/bbcfdc_core1.c
         TARGET_DIRECTORY greaseweazle_${v}
         PROPERTIES COMPILE_OPTIONS "-iquote;${GW}/inc;-Wextra")
     target_include_directories(greaseweazle_${v} PRIVATE ${FDC_ENGINE}/src ${extra_incs})

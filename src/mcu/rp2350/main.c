@@ -18,6 +18,11 @@ void fdc_core1_start(void);
 /* Greaseweazle Next: commands from USB or RS232. */
 #include "hostlink.h"
 #endif
+#ifdef GW_HOSTBUS
+/* The Master rig's image only (greaseweazle-rp2350-next-bbcfdc): a BBC
+ * Master's disc controllers. Its drives 0 and 1 are units 0 and 1. */
+#include "hostbus.h"
+#endif
 #ifdef GW_ECHO_CORE1
 /* RS232 echo test image only (greaseweazle-rp2350-next-echo): see
  * echo_core1.c. */
@@ -72,6 +77,10 @@ int main(void)
     hostlink_init();
 #endif
 
+#ifdef GW_HOSTBUS
+    hostbus_init(0, 1);
+#endif
+
 #ifdef GW_FDC
     /* Core 1: the FDC engine, for the preset commands' FDC forms. */
     fdc_core1_start();
@@ -85,6 +94,9 @@ int main(void)
         usb_process();
 #ifdef GW_RS232
         hostlink_process();
+#endif
+#ifdef GW_HOSTBUS
+        hostbus_process();
 #endif
         floppy_process();
         heartbeat();

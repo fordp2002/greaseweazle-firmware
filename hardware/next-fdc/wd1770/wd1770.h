@@ -142,8 +142,37 @@ void wd1770_reset(wd1770_t *chip, bool held);
 void wd1770_density(wd1770_t *chip, bool mfm);
 
 /* What a read of a register gives, without doing it: for a bus that has to
- * have the answer ready. wd1770_was_read() then says that it has happened. */
-uint8_t wd1770_peek(const wd1770_t *chip, uint32_t number);
+ * have the answer ready. wd1770_was_read() then says that it has happened.
+ * Here, and not in wd1770.c, so that a fixed number costs only the load. */
+static inline uint8_t wd1770_peek(const wd1770_t *chip, uint32_t number)
+{
+	switch (number & 3)
+	{
+		case WD1770_STATUS:
+		{
+			uint32_t status = chip->status | (chip->motor ? WD1770_MOTOR : 0);
+
+			if (chip->type1)
+			{
+				status |= chip->host->inputs(chip->host->context) & (WD1770_TRACK0 | WD1770_INDEX | WD1770_PROTECTED);
+			}
+			return status;
+		}
+		case WD1770_TRACK:
+		{
+			return chip->track;
+		}
+		case WD1770_SECTOR:
+		{
+			return chip->sector;
+		}
+		default:
+		{
+			return chip->data;
+		}
+	}
+}
+
 void wd1770_was_read(wd1770_t *chip, uint32_t now, uint32_t number);
 uint8_t wd1770_read(wd1770_t *chip, uint32_t now, uint32_t number);
 void wd1770_write(wd1770_t *chip, uint32_t now, uint32_t number, uint8_t value);
@@ -160,6 +189,11 @@ static inline bool wd1770_intrq(const wd1770_t *chip)
 
 /* Call it all the time: every few microseconds while a byte is due. */
 void wd1770_poll(wd1770_t *chip, uint32_t now);
+
+/* Or, just after it, ask how long it can wait until the next time. */
+#define WD1770_IDLE_US 20
+#define WD1770_BYTE_US 8
+uint32_t wd1770_wait(const wd1770_t *chip, uint32_t now);
 
 /* From the disc: an index pulse has begun. */
 void wd1770_index(wd1770_t *chip, uint32_t now);

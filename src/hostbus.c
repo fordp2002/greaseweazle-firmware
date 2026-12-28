@@ -248,7 +248,8 @@ static void poll_8271(i8271_t *chip)
     }
     if (!has_answer(HB_8271))
         return;
-    while (chip_side[HB_8271].passed < s->answered) {
+    /* One at a time: the host's bus is waiting. */
+    if (chip_side[HB_8271].passed < s->answered) {
         __sync_synchronize();
         i8271_report(chip, s->results[chip_side[HB_8271].passed++]);
     }

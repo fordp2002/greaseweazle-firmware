@@ -28,26 +28,12 @@
 #ifndef HOSTBUS_H
 #define HOSTBUS_H
 
-#include "i8271.h"
-#include "acorn1770.h"
+#include "hostbus_chips.h"
 
 /* The controllers */
 #define HB_8271  0
 #define HB_1770  1
 #define HB_CHIPS 2
-
-/* ---- Core 1 ---- */
-
-/* Switch both on, with this file as their disc. After hostbus_init(). */
-void hostbus_chips_on(i8271_t *i8271, acorn1770_t *acorn1770,
-                      acorn1770_wiring_t wiring);
-
-/* The host's /RESET has gone low. Its next access comes long after. */
-void hostbus_chips_reset(i8271_t *i8271, acorn1770_t *acorn1770);
-
-/* Pass on what core 0 has done, and what the processor has given the 1770.
- * Call before each i8271_poll() and wd1770_poll(). */
-void hostbus_chips_poll(i8271_t *i8271, acorn1770_t *acorn1770, uint32_t now);
 
 /* ---- Core 0, for hostlink.c ---- */
 

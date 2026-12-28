@@ -17,6 +17,7 @@ timing and /NMI before the 8271 goes there. The bus part (`bus1mhz.*`) is meant 
 | `bustest_main.c` | The image: runs from RAM, and touches no floppy drive pin |
 | `bustest.bas` | The test for the Master, in BASIC with some assembler |
 | `bustest_self.c`, `bustest_script.c`, `bus_master.pio` | The board's self-test: a spare PIO is the computer |
+| `bbcfdc.c`, `.h` | The 8271 and the 1770 behind this bus, for the rig's real image (last section) |
 | `tests/` | The PC tests |
 
 ## How it works
@@ -82,3 +83,29 @@ how soon read data is there on the real chip, quiet and with other DMA running f
 | interrupts 200 | /NMI's lead. The board counts `unread-nmis` too |
 
 `l` on the board's serial port shows the last 64 accesses.
+
+## The rig's image: the 8271 and the 1770
+
+`greaseweazle-rp2350-next-bbcfdc.uf2` (28 December 2026) has the whole Greaseweazle, the FDC engine and
+both disc controllers, at &FC80 and &FC88. **It has not run on a board.** `scripts/rp2350/build.sh --board next`
+makes it; the CMake setting `GW_BBCFDC_WIRING` says whose control latch the 1770 has: `MASTER` (the default) or
+`BBC_B`.
+
+`bbcfdc.c` keeps the 16 registers right, and `src/mcu/rp2350/bbcfdc_core1.c` calls it from two interrupts on
+core 1, with the FDC engine running underneath:
+
+- **the bus:** an access has been made. A read of the 8271's status changes nothing, and is dropped at once: DFS
+  makes one every 4 µs while it waits.
+- **the timer:** exactly when the 1770's next byte is due, and otherwise every 8 or 20 µs.
+
+**Is core 1 quick enough?** Worked out on the PC, in `tests/hostbus`. The clocks are estimates, on the high side.
+
+| What | Found |
+|---|---|
+| `time_core1.py` | An access costs up to 436 clocks (2.9 µs), a data byte about 150, a look at the time about 290 |
+| The same | These take 13 to 22% of core 1 on average, 33% in the busiest millisecond. Entering and leaving each interrupt, and DFS 1.20's dropped status reads, come on top and aren't in these figures |
+| `time_engine.py` | The FDC engine needs about 250 to 465 clocks, on average, for each flux, of the 600 between two of them |
+| `test_late.py` | DFS 1.20, DFS 2.26 and ADFS 1.30 load and save rightly, with the engine given only the time that is left, even if all of core 1's bus work took **twice** its longest time |
+
+ADFS is the strictest. It writes the 1770's sector register and reads it back 3 µs later, and its interrupt for
+each byte takes about 27 µs of the 32.

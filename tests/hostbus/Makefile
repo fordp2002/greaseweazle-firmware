@@ -26,7 +26,7 @@ SRCS := $(CHIP)/tests/bbc_b.c $(CHIP)/tests/model_disc.c $(CHIP)/i8271.c \
 DEPS := pc_world.c drive.c ../hostlink/shim.h $(CHIP)/i8271.h \
 	$(CHIP)/tests/model_disc.h $(FDC)/wd1770.h $(FDC)/acorn1770.h \
 	$(FDC)/tests/track_disc.h $(ROOT)/inc/hostlink.h \
-	$(ROOT)/inc/hostbus.h $(ROOT)/inc/cdc_acm_protocol.h \
+	$(ROOT)/inc/hostbus.h $(ROOT)/inc/hostbus_chips.h $(ROOT)/inc/cdc_acm_protocol.h \
 	$(wildcard $(CPU)/mos6502*.h)
 
 # The same with the real src/floppy_host.c and the FDC engine (flux_drive.c).
@@ -39,7 +39,12 @@ ENGINE_DEPS := $(wildcard $(ENGINE)/src/*) drive.c flux_drive.c \
 ENGINE_FLAGS := -U_FORTIFY_SOURCE -DWORLD_ENGINE -DFDC_CHIP_JOBS -Wno-unused-function \
 	-Wno-sign-compare -I$(ENGINE)/src -I$(ENGINE)/tests/ctrl_host/stub
 
-all: world world-plain world-engine world-engine-plain test_moments test_floppy_host
+# The controllers behind the Master rig's bus, too (rig.c)
+BUS := $(ROOT)/hardware/next-fdc/bus1mhz
+RIG_FLAGS := -DWORLD_RIG -DBBC_WORLD_FDC -I$(BUS)
+RIG_DEPS := rig.c $(BUS)/bbcfdc.c $(BUS)/bbcfdc.h
+
+all: world-rig world-rig-plain world world-plain world-engine world-engine-plain test_moments test_floppy_host
 
 FLAGS := -std=gnu11 -Wall -Wextra -Werror -DGW_HOSTBUS \
 	-DBBC_WORLD='"pc_world.c"' -DBBC_WORLD_BUS -DBBC_WORLD_LINES \
@@ -58,6 +63,47 @@ world-engine: $(SRCS) $(ENGINE_SRCS) $(DEPS) $(ENGINE_DEPS) Makefile
 world-engine-plain: $(SRCS) $(ENGINE_SRCS) $(DEPS) $(ENGINE_DEPS) Makefile
 	$(CC) -O2 $(FLAGS) $(ENGINE_FLAGS) -o $@ $(SRCS) $(ENGINE_SRCS)
 
+world-rig: $(SRCS) $(ENGINE_SRCS) $(DEPS) $(ENGINE_DEPS) $(RIG_DEPS) Makefile
+	$(CC) -O2 -g -fsanitize=undefined $(FLAGS) $(ENGINE_FLAGS) $(RIG_FLAGS) -o $@ $(SRCS) $(ENGINE_SRCS) $(BUS)/bbcfdc.c
+
+world-rig-plain: $(SRCS) $(ENGINE_SRCS) $(DEPS) $(ENGINE_DEPS) $(RIG_DEPS) Makefile
+	$(CC) -O2 $(FLAGS) $(ENGINE_FLAGS) $(RIG_FLAGS) -o $@ $(SRCS) $(ENGINE_SRCS) $(BUS)/bbcfdc.c
+
+# What the same code costs on the RP2350: a recording of what core 1 is given to
+# do, played back in an ARM simulator (time_core1.py says what it needs).
+world-record: $(SRCS) $(ENGINE_SRCS) $(DEPS) $(ENGINE_DEPS) $(RIG_DEPS) Makefile
+	$(CC) -O2 $(FLAGS) $(ENGINE_FLAGS) $(RIG_FLAGS) -DRIG_RECORDS -o $@ $(filter-out %/hostbus.c,$(SRCS)) $(ENGINE_SRCS) $(BUS)/bbcfdc.c
+
+ARM ?= $(firstword $(wildcard $(HOME)/.pico-sdk/toolchain/*/bin/arm-none-eabi-gcc) arm-none-eabi-gcc)
+ARM_FLAGS := -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -ffunction-sections -fdata-sections -I$(CHIP) -I$(FDC) -I$(BUS)
+# hostbus.c with the firmware's own settings, as CMakeLists.txt has them
+ARM_GW := -Os -std=gnu99 -DMCU=0x23 -DRP2350=0x23 -DNDEBUG -DRP2_SYSCLK_MHZ=150 -DGW_BOARD_NEXT=1 \
+	-DGW_HOSTBUS=1 -iquote $(ROOT)/inc -include decls.h -Wno-unused-value -fno-common
+vpath %.c $(CHIP) $(FDC) $(BUS)
+
+build/hostbus.o: $(ROOT)/src/hostbus.c $(RIG_DEPS) Makefile
+	@mkdir -p build
+	$(ARM) $(ARM_FLAGS) $(ARM_GW) -c $< -o $@
+
+build/%.o: %.c $(RIG_DEPS) Makefile
+	@mkdir -p build
+	$(ARM) $(ARM_FLAGS) -O2 -std=gnu11 -Wall -iquote $(ROOT)/inc -c $< -o $@
+
+build/bench_core1.elf: $(addprefix build/,bench_core1.o i8271.o wd1770.o acorn1770.o bbcfdc.o hostbus.o)
+	$(ARM) $(ARM_FLAGS) -nostartfiles -Wl,--gc-sections,-e,run,-Ttext=0x20000000,--unresolved-symbols=ignore-all -o $@ $^
+
+# The engine's sources aren't all the same style as the rig's: no -Wall.
+build/engine_%.o: $(ENGINE)/src/%.c $(ENGINE_DEPS) Makefile
+	@mkdir -p build
+	$(ARM) $(ARM_FLAGS) -O3 -std=gnu11 -DFDC_CHIP_JOBS -I$(ENGINE)/tests/ctrl_host/stub -c $< -o $@
+
+build/bench_engine.o: bench_engine.c Makefile
+	@mkdir -p build
+	$(ARM) $(ARM_FLAGS) -O2 -std=gnu11 -Wall -DFDC_CHIP_JOBS -I$(ENGINE)/src -I$(ENGINE)/tests/ctrl_host/stub -c $< -o $@
+
+build/bench_engine.elf: $(addprefix build/,bench_engine.o engine_fdc_ctrl.o engine_fdc_read.o engine_fdc_sector.o engine_fdc_write.o)
+	$(ARM) $(ARM_FLAGS) -nostartfiles -Wl,--gc-sections,-e,run_job,-u,make_track,-Ttext=0x20000000 -o $@ $^
+
 test_floppy_host: test_floppy_host.c $(ENGINE_SRCS) $(DEPS) $(ENGINE_DEPS) Makefile
 	$(CC) -O2 -g -fsanitize=undefined $(FLAGS) $(ENGINE_FLAGS) -o $@ test_floppy_host.c \
 		$(FDC)/tests/track_disc.c $(FDC)/wd1770.c $(ENGINE_SRCS)
@@ -72,8 +118,10 @@ test: all
 	./test_floppy_host
 	python3 test_hostbus.py ./world $(ROMS) $(ONLY)
 	python3 test_hostbus.py ./world-engine $(ROMS) $(ONLY)
+	python3 test_hostbus.py ./world-rig $(ROMS) $(ONLY)
+	python3 test_late.py $(ROMS)
 
 clean:
-	rm -f world world-plain world-engine world-engine-plain test_moments test_floppy_host
+	rm -f world-rig world-rig-plain world world-plain world-engine world-engine-plain test_moments test_floppy_host
 
 .PHONY: all test clean

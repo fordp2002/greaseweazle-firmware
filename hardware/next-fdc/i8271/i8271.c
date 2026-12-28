@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <stddef.h>
 #include <string.h>
 
 #include "i8271.h"
@@ -591,33 +592,9 @@ static void write_reset(i8271_t *chip, uint32_t value)
 
 void i8271_power_on(i8271_t *chip, const i8271_host_t *host)
 {
-	memset(chip, 0, sizeof(*chip));
+	memset(chip, 0, offsetof(i8271_t, buffer));
 	chip->host = host;
 	host->outputs(host->context, 0);
-}
-
-uint8_t i8271_peek(const i8271_t *chip, uint32_t address)
-{
-	switch (address & 7)
-	{
-		case I8271_STATUS:
-		{
-			return chip->status;
-		}
-		case I8271_RESULT:
-		{
-			return chip->result;
-		}
-		case 2:
-		case 3:
-		{
-			return 0; /* a real one's byte counter */
-		}
-		default:
-		{
-			return chip->data;
-		}
-	}
 }
 
 void i8271_was_read(i8271_t *chip, uint32_t now, uint32_t address)

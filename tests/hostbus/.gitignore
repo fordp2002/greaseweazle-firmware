@@ -4,3 +4,7 @@ test_moments
 world-engine
 world-engine-plain
 test_floppy_host
+world-rig
+world-rig-plain
+world-record
+build/

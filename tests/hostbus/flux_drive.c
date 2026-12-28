@@ -13,6 +13,11 @@
  * - core 1: the engine has a stack of its own, and runs until it next looks
  *   at the disc.
  *
+ * With WORLD_RIG, core 1 also has the host's bus to serve, in interrupts
+ * (rig.c). Then the reader's FIFO holds 8 flux times, as the PIO's does, and
+ * the engine has only the time that they leave it. What it needs is from
+ * time_engine.py: so much for each look at the FIFO, and more for each flux.
+ *
  * It watches that nothing is written, stepped or switched when it shouldn't
  * be. The caller runs flux_run() as time passes, and flux_core0() before
  * each time round core 0's loop.
@@ -247,9 +252,26 @@ static void flux_forget(void)
 
 static fdc_hal_t reader, writer;
 
+#ifdef WORLD_RIG
+#define RX_FIFO     8
+#define READ_CLOCKS 150
+#define FLUX_CLOCKS 280
+static uint32_t rig_clocks;      /* spent in interrupts */
+#else
+#define RX_FIFO     4096
+#define READ_CLOCKS 0
+#define FLUX_CLOCKS 0
+#endif
+
+static struct {
+    uint32_t work;               /* clocks, before it can go on */
+    uint32_t then, interrupts;   /* counted up to here */
+    uint32_t most;               /* flux times that waited in the FIFO */
+} engine;
+
 static struct {
     bool_t on;
-    uint32_t time[4096];         /* 50 MHz ticks */
+    uint32_t time[RX_FIFO];      /* 50 MHz ticks */
     unsigned int n;
 } rx;
 
@@ -344,6 +366,9 @@ int fdc_hal_read(fdc_hal_t *h, uint32_t *intervals, int max)
         h->last_ts = rx.time[i];
         h->have_ts = true;
     }
+    if (rx.n > engine.most)
+        engine.most = rx.n;
+    engine.work += READ_CLOCKS + i * FLUX_CLOCKS;
     rx.n -= i;
     memmove(rx.time, rx.time + i, rx.n * sizeof(rx.time[0]));
     return n;
@@ -418,8 +443,14 @@ static void one_cell(uint32_t us)
         *cell = write_cell();
         track_is[phys.side][disc()->head] = WRITTEN;
     }
-    if (rx.on && *cell && (rx.n < ARRAY_SIZE(rx.time)))
-        rx.time[rx.n++] = us * 50;
+    if (rx.on && *cell) {
+        if (rx.n < RX_FIFO)
+            rx.time[rx.n++] = us * 50;
+#ifdef WORLD_RIG
+        else if (!tx.pins)
+            violation("the engine was too slow, and has lost flux");
+#endif
+    }
 }
 
 static void core1_main(void)
@@ -432,6 +463,23 @@ static void core1_main(void)
 }
 
 static void settle_forget_units(void);
+
+#ifdef WORLD_RIG
+/* Has core 1 had time for all that the engine has read so far? */
+static bool_t engine_ready(void)
+{
+    uint32_t had = (clock_us - engine.then) * 150;
+    uint32_t less = rig_clocks - engine.interrupts;
+
+    engine.then = clock_us;
+    engine.interrupts = rig_clocks;
+    had = (less < had) ? had - less : 0;
+    engine.work = (had < engine.work) ? engine.work - had : 0;
+    return engine.work == 0;
+}
+#else
+#define engine_ready() TRUE
+#endif
 
 static void flux_run(void)
 {
@@ -468,6 +516,8 @@ static void flux_run(void)
     }
     /* With no disc, there is little to see. */
     if (!turning() && !tx.on && (clock_us - core1_ran < 50))
+        return;
+    if (!engine_ready())
         return;
     core1_ran = clock_us;
     core1_runs = TRUE;

@@ -154,8 +154,32 @@ struct i8271
 void i8271_power_on(i8271_t *chip, const i8271_host_t *host);
 
 /* What a read of an address gives, without doing it: for a bus that has to
- * have the answer ready. i8271_was_read() then says that it has happened. */
-uint8_t i8271_peek(const i8271_t *chip, uint32_t address);
+ * have the answer ready. i8271_was_read() then says that it has happened.
+ * Here, and not in i8271.c, so that a fixed address costs only the load. */
+static inline uint8_t i8271_peek(const i8271_t *chip, uint32_t address)
+{
+	switch (address & 7)
+	{
+		case I8271_STATUS:
+		{
+			return chip->status;
+		}
+		case I8271_RESULT:
+		{
+			return chip->result;
+		}
+		case 2:
+		case 3:
+		{
+			return 0; /* a real one's byte counter */
+		}
+		default:
+		{
+			return chip->data;
+		}
+	}
+}
+
 void i8271_was_read(i8271_t *chip, uint32_t now, uint32_t address);
 uint8_t i8271_read(i8271_t *chip, uint32_t now, uint32_t address);
 void i8271_write(i8271_t *chip, uint32_t now, uint32_t address, uint8_t value);

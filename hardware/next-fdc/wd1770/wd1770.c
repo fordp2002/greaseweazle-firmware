@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <stddef.h>
 #include <string.h>
 
 #include "wd1770.h"
@@ -35,6 +36,7 @@
 #define SETTLE_US     30000
 #define FIRST_BYTE_US 704   /* 22 bytes, or 11 in single density */
 #define REFUSAL_US    20
+#define CATCH_UP_US   2
 #define GAP_US        3     /* /NMI works by its edge: DRQ and INTRQ share it */
 
 static const uint32_t step_us[4] = {6000, 12000, 20000, 30000};
@@ -49,14 +51,13 @@ static uint32_t byte_us(const wd1770_t *chip)
 	return chip->mfm ? 32 : 64;
 }
 
+/* A byte at a time, without a table: the RP2350 has other things to do. */
 static uint32_t crc(uint32_t so_far, uint32_t byte)
 {
-	so_far ^= byte << 8;
-	for (int i = 0; i < 8; i++)
-	{
-		so_far = so_far & 0x8000 ? so_far << 1 ^ 0x1021 : so_far << 1;
-	}
-	return so_far & 0xffff;
+	uint32_t x = (so_far >> 8 ^ byte) & 0xff;
+
+	x ^= x >> 4;
+	return (so_far << 8 ^ x << 12 ^ x << 5 ^ x) & 0xffff;
 }
 
 static void motor(wd1770_t *chip, bool on)
@@ -244,13 +245,17 @@ static void data_done(wd1770_t *chip, uint32_t now)
 	finish(chip, chip->result);
 }
 
-/* The next byte's time is counted from the last one's, unless it was late. */
+/* The next byte's time is counted from the last one's. If that one was late, the
+ * next ones make up for it, but only 2 us each: ADFS's interrupt takes 27 us of
+ * the 32, and must be over before the next. */
 static void next_byte(wd1770_t *chip, uint32_t now)
 {
+	uint32_t soonest = now + byte_us(chip) - CATCH_UP_US;
+
 	chip->due += byte_us(chip);
-	if (reached(now, chip->due))
+	if (reached(soonest, chip->due))
 	{
-		chip->due = now + byte_us(chip);
+		chip->due = soonest;
 	}
 }
 
@@ -414,7 +419,7 @@ static void command(wd1770_t *chip, uint32_t now, uint32_t value)
 
 void wd1770_power_on(wd1770_t *chip, const wd1770_host_t *host)
 {
-	memset(chip, 0, sizeof(*chip));
+	memset(chip, 0, offsetof(wd1770_t, buffer));
 	chip->host = host;
 	chip->type1 = true;
 	chip->sector = 1;
@@ -443,35 +448,6 @@ void wd1770_reset(wd1770_t *chip, bool held)
 void wd1770_density(wd1770_t *chip, bool mfm)
 {
 	chip->mfm = mfm;
-}
-
-uint8_t wd1770_peek(const wd1770_t *chip, uint32_t number)
-{
-	switch (number & 3)
-	{
-		case WD1770_STATUS:
-		{
-			uint32_t status = chip->status | (chip->motor ? WD1770_MOTOR : 0);
-
-			if (chip->type1)
-			{
-				status |= chip->host->inputs(chip->host->context) & (WD1770_TRACK0 | WD1770_INDEX | WD1770_PROTECTED);
-			}
-			return status;
-		}
-		case WD1770_TRACK:
-		{
-			return chip->track;
-		}
-		case WD1770_SECTOR:
-		{
-			return chip->sector;
-		}
-		default:
-		{
-			return chip->data;
-		}
-	}
 }
 
 void wd1770_was_read(wd1770_t *chip, uint32_t now, uint32_t number)
@@ -617,4 +593,17 @@ void wd1770_report(wd1770_t *chip, uint8_t result)
 {
 	chip->result = result;
 	chip->reported = true;
+}
+
+uint32_t wd1770_wait(const wd1770_t *chip, uint32_t now)
+{
+	int32_t in = chip->due - now;
+
+	if (chip->phase != WD1770_READING && chip->phase != WD1770_WRITING)
+	{
+		return WD1770_IDLE_US;
+	}
+	/* Nothing can happen before the next byte is due. After that, it hasn't
+	 * come from the disc yet. */
+	return in <= 0 ? WD1770_BYTE_US : in < WD1770_IDLE_US ? (uint32_t)in : WD1770_IDLE_US;
 }
