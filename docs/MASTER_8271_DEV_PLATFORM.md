@@ -59,7 +59,11 @@ The Greaseweazle Next study has this shape already. On the Spectrum Next, the FP
 
 From the UMI4M's netlist. J8's odd pins 1–17 and pin 26 are 0 V.
 
-The Next board end is **J6's pads**, from the board generator's pin map (`hardware/greaseweazle-next/tools/gen_sch.py`, `EDGE`; An = component side, Bn = the other side). J6 itself is not fitted.
+![The 19 Dupont leads](images/master_rig_wiring.svg)
+
+The drawing (28 December 2026) is to scale, from both PCB files; `images/master_rig_wiring.py` makes it. Every end was checked against the nets of both boards. It also gives the One ROM pin where each lead can be metered: the One ROM's lower row has pin 20 at the USB end, and pin 21 is above it in the upper row.
+
+The Next board end is **J6's pads**, from the board generator's pin map (`hardware/greaseweazle-next/tools/gen_sch.py`, `EDGE`; An = component side, Bn = the other side). J6 itself is not fitted: header pins are, on the component side, with position 5 left out.
 
 | Signal | From the UMI4M | To J6's pad | Notes |
 |---|---|---|---|
