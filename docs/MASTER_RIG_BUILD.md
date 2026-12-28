@@ -18,6 +18,9 @@ This guide goes from a bare UMI4M to a passed bus test. The rig joins a BBC Mast
 - Two rainbow Dupont ribbons, with female ends for the Next.
 - The Greaseweazle Next, with header pins in J6 on the component side and position 5 left out.
 - A multimeter that beeps.
+- If you have it: a One ROM in one of the Master's sideways ROM sockets, set up for remote control with [acorn-one-rom](https://github.com/fordp2002/acorn-one-rom). It lets the PC load and run the test, and reset the Master. **You can build and test the rig without it.** It doesn't replace any of the 19 leads.
+
+**If the Master has that One ROM:** unplug its USB lead each time before you switch the Master off, and plug it in again once the Master is on.
 
 ## 2. The UMI4M
 
@@ -127,13 +130,29 @@ Still with everything unplugged, but with both ends of the leads fitted. The One
 2. Plug in the user port and 1 MHz bus cables, and switch the Master on.
 3. The Master should start as usual, and the line should now begin with `bus on`. If the Master doesn't start, switch it off and go back to §6.
 4. Measure One ROM pin 21 against pin 11: **4.75 to 5.25 V**.
-5. Press BREAK on the Master. `resets` goes up.
+5. Press BREAK on the Master, or, if its One ROM has the RESET lead, use `tools/onerom_remote.py rescue --anyway` in `acorn-one-rom`. `resets` goes up. (`onerom_remote.py break` won't do: it doesn't pull the reset line.)
 
 From here the Next has power whenever the Master is on, with or without USB. **Don't switch the Master on with the grey lead off:** the bus would then drive a board that may have no power.
 
 ## 8. The bus test
 
-Make a disc for the Master's **own** drive, in the `gw-next` worktree:
+Load the program in one of two ways.
+
+**A. From the PC, with the One ROM and no disc.** In the `acorn-one-rom` folder, with `gw-next` beside it:
+
+    tr '\n' '\r' < ../gw-next/hardware/next-fdc/bus1mhz/bustest.bas > BUSTEST
+    tools/rfs_rom.py --remote bustest.rom BUSTEST
+    tools/onerom_remote.py files bustest.rom
+    tools/onerom_remote.py run 'NEW'
+    tools/onerom_remote.py run '*ROM'
+    tools/onerom_remote.py run '*EXEC BUSTEST'
+    tools/onerom_remote.py type 'RUN'
+    tools/onerom_remote.py type '1'
+    tools/onerom_remote.py screen
+
+`NEW` loses any BASIC program that is in the Master. `files` lasts until the One ROM loses its power. The program itself has been run this way on the PC's Master only, not through a real One ROM. `*DISC` goes back to the discs afterwards.
+
+**B. From a disc in the Master's own drive.** In the `gw-next` worktree:
 
     python3 hardware/next-fdc/bus1mhz/bustest_disc.py bustest.ssd
 
@@ -160,7 +179,7 @@ The time may differ. On the PC, `wrong`, `both`, `no-select`, `unread-nmis` and 
 
 `l` in a serial terminal shows the last 64 accesses. Stop `--watch` first.
 
-**Then the long run:** `RUN` again with `0` rounds, and leave it for some hours. Any key stops it after the round. It passes only with no errors at all. A bus with Dupont leads that fails now and then would later look like a fault in the disc controller.
+**Then the long run:** `RUN` again with `0` rounds, and leave it for some hours. Any key stops it after the round: from the PC, `tools/onerom_remote.py press space --anyway`. It passes only with no errors at all. A bus with Dupont leads that fails now and then would later look like a fault in the disc controller.
 
 ## 9. When it has passed
 
@@ -168,4 +187,4 @@ The time may differ. On the PC, `wrong`, `both`, `no-select`, `unread-nmis` and 
 
 The disc controller image comes next (`hardware/next-fdc/bus1mhz/README.md` in `gw-next`, *The rig's image*). It has to be told once that it is on the 1 MHz bus: `gwl_image.py host 1mhz`. Start with the Gotek, and give the drive its own supply, not the Master's user port.
 
-The serial cable and the reset from the PC (`MASTER_8271_DEV_PLATFORM.md` §3.5 and §3.6) aren't needed for any of this. They let the tests run by themselves later.
+How the tests will drive the Master by themselves is in `MASTER_8271_DEV_PLATFORM.md` §3.5 and §3.6. **Note that the One ROM takes banks 6 and 7,** so ADFS 1.50 has to go in sideways RAM bank 4 or 5, not 6.
