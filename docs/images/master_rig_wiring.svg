@@ -209,8 +209,8 @@
 <rect x="661.7" y="755.5" width="32.5" height="127.4" rx="3" fill="#fff" stroke="#333" stroke-width="1.5" />
 <circle cx="678.5" cy="768.9" r="5" fill="#f6e9a8" stroke="#8a7a20" stroke-width="1.2"/>
 <text x="656.5" y="843.9" font-size="15" text-anchor="end" fill="#111" font-weight="bold">D2</text>
-<text x="656.5" y="860.8" font-size="12" text-anchor="end" fill="#111">not fitted: a pin</text>
-<text x="656.5" y="875.1" font-size="12" text-anchor="end" fill="#111">in the lower hole</text>
+<text x="656.5" y="860.8" font-size="12" text-anchor="end" fill="#111">not fitted: solder</text>
+<text x="656.5" y="875.1" font-size="12" text-anchor="end" fill="#111">to the lower hole</text>
 <rect x="687.7" y="1483.5" width="674.7" height="143.0" rx="3" fill="#fff" stroke="#333" stroke-width="1.5" />
 <circle cx="1289.5" cy="1544.7" r="5" fill="#f6e9a8" stroke="#8a7a20" stroke-width="1.2"/>
 <circle cx="1289.5" cy="1577.9" r="5" fill="#f6e9a8" stroke="#8a7a20" stroke-width="1.2"/>

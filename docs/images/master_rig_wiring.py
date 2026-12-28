@@ -203,8 +203,8 @@ def draw_umi():
     rect(ux(88.9), uy(24.4), 2.5 * S, 9.8 * S, "#fff", "#333", 3)
     dot(ux(90.19), uy(25.43), 5, "#f6e9a8", "#8a7a20")
     text(ux(88.5), uy(31.2), "D2", 15, "end", bold=True)
-    text(ux(88.5), uy(32.5), "not fitted: a pin", 12, "end")
-    text(ux(88.5), uy(33.6), "in the lower hole", 12, "end")
+    text(ux(88.5), uy(32.5), "not fitted: solder", 12, "end")
+    text(ux(88.5), uy(33.6), "to the lower hole", 12, "end")
     rect(ux(90.9), uy(80.4), 51.9 * S, 11 * S, "#fff", "#333", 3)
     for i in range(34):
         dot(ux(137.19 - i // 2 * PITCH), uy(87.66 if i % 2 else 85.11), 5, "#f6e9a8", "#8a7a20")
