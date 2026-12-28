@@ -551,13 +551,13 @@ static void type(machine_t *m, uint32_t c)
 	buffer[0] &= 0x7f;
 }
 
-/* Nothing in the keyboard buffer, and no function key being read out. (A
- * reset puts the BREAK key's own function key there.) */
+/* Nothing in the keyboard buffer, and neither a function key nor an *EXEC file
+ * being read out. (A reset puts the BREAK key's own function key there.) */
 static bool keyboard_empty(const machine_t *m)
 {
 	const uint8_t *buffer = m->ram + BUFFERS(m);
 
-	return buffer[9] == buffer[18] && m->ram[0x268] == 0;
+	return buffer[9] == buffer[18] && m->ram[0x268] == 0 && m->ram[0x256] == 0;
 }
 
 /* Returns false at the end of the text. */

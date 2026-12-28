@@ -45,6 +45,7 @@ typedef struct master master_t;
 struct master
 {
 	bool on;
+	uint32_t keys; /* that are down: bit 0 is SHIFT's, and bit 1 CTRL's */
 	bool vdu; /* this instruction is one of the VDU drivers' */
 	uint8_t romsel;
 	uint8_t acccon;
@@ -111,7 +112,8 @@ static void master_fetch(master_t *master, uint32_t pc)
 	master->vdu = pc >= 0xc000 && pc < 0xe000 && !(master->acccon & ACC_Y);
 }
 
-/* What is on the system VIA's port A: the clock chip's byte or no key */
+/* What is on the system VIA's port A: the clock chip's byte, or whether the key
+ * whose number is written there is down */
 static uint32_t master_port_a(const master_t *master, uint32_t written)
 {
 	uint32_t pins = 0xff;
@@ -122,7 +124,10 @@ static uint32_t master_port_a(const master_t *master, uint32_t written)
 	}
 	if (!(master->latch & LATCH_NO_KEYBOARD))
 	{
-		pins &= 0x7f;
+		uint32_t key = written & 0x7f;
+		bool down = key < 2 && (master->keys >> key & 1);
+
+		pins = down ? pins : pins & 0x7f;
 	}
 	return (written & master->ddr_a) | (pins & ~master->ddr_a & 0xff);
 }

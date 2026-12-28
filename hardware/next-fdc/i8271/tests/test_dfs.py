@@ -23,6 +23,9 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bus1mhz"))
+import rig_roms  # noqa: E402
+
 SECTORS = 800
 BYTE_US = 64
 
@@ -67,16 +70,6 @@ def files_of(image):
         name = image[at:at + 7].decode("ascii").rstrip()
         found[name] = image[start * 256:start * 256 + size]
     return found
-
-
-def patch_8271(rom):
-    """&FE80 to &FE84 become &FC80 to &FC84."""
-    rom = bytearray(rom)
-    places = [at for at in range(1, len(rom) - 1) if 0x80 <= rom[at] <= 0x84 and rom[at + 1] == 0xFE and rom[at - 1] in (0x2C, 0x2D, 0x8D, 0x8E, 0x9D, 0xAD)]
-    assert len(places) == 23, len(places)
-    for at in places:
-        rom[at + 1] = 0xFC
-    return bytes(rom)
 
 
 class Tests:
@@ -243,7 +236,7 @@ def main():
     failed = 0
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(6) as pool:
         patched = Path(folder) / "DFS 1.20 on a Master"
-        patched.write_bytes(patch_8271((roms / "b/DFS-1.2.rom").read_bytes()))
+        patched.write_bytes(rig_roms.patched(roms, "DFS 1.20"))
         for dfs in [roms / "b/DFS-1.2.rom", patched, *map(Path, sys.argv[3:])]:
             tests = (MasterTests if dfs == patched else Tests)(bbc, roms, dfs, folder)
             names = [name for name in dir(tests) if name.startswith("test_")]

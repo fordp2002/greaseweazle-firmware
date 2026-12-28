@@ -28,37 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "i8271/tests"))
 import test_dfs  # noqa: E402
-
-# The instructions with a two-byte address that the ROMs use on the chip
-ABSOLUTE = {0x0D, 0x2C, 0x2D, 0x8C, 0x8D, 0x8E, 0x9C, 0x9D, 0xAC, 0xAD, 0xAE, 0xCD, 0xDD, 0xED}
-# Where the latch and the chip are, by the low byte of the address, and at &FC88
-MODEL_B = {0x80: 0x88, 0x84: 0x8C, 0x85: 0x8D, 0x86: 0x8E, 0x87: 0x8F}
-MASTER = {0x24: 0x88, 0x28: 0x8C, 0x29: 0x8D, 0x2A: 0x8E, 0x2B: 0x8F}
-# For each ROM: which of those, how many places, and what only looks like one:
-# 20 2E 80 (JSR &802E), and then FE
-PATCHES = {"DFS 2.26": (MODEL_B, 32, {0x889A}), "ADFS 1.30": (MODEL_B, 24, set()),
-           "DFS 2.24": (MASTER, 31, set()), "ADFS 1.50": (MASTER, 21, set())}
-
-
-def patch(rom, name):
-    """The latch and the chip go to &FC88 and &FC8C-F."""
-    rom = bytearray(rom)
-    registers, wanted, not_one = PATCHES[name]
-    count = 0
-    for at in range(len(rom) - 2):
-        if rom[at] in ABSOLUTE and rom[at + 1] in registers and rom[at + 2] == 0xFE and 0x8000 + at not in not_one:
-            rom[at + 1] = registers[rom[at + 1]]
-            rom[at + 2] = 0xFC
-            count += 1
-    assert count == wanted, (name, count)
-    return bytes(rom)
-
-
-def megarom_bank(roms, bank):
-    """One of the MegaROM's banks, 9 to 15"""
-    at = (bank - 8) * 0x4000
-    return (roms / "master/mos3.20").read_bytes()[at:at + 0x4000]
-
+from test_dfs import rig_roms  # noqa: E402
 
 # How each kind of bad sector is named: DFS 2.26 gives an 8271's results.
 FAULTS = [("0E", "0E"), ("0C", "0C"), ("18", "18"), ("08", "18")]
@@ -333,14 +303,13 @@ def main():
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(12) as pool:
         sets = []
         folder = Path(folder)
-        images = {"DFS 2.26": (roms / "b1770/dfs1770.rom").read_bytes(), "ADFS 1.30": (roms / "b1770/zADFS.ROM").read_bytes(),
-                  "DFS 2.24": megarom_bank(roms, 9), "ADFS 1.50": megarom_bank(roms, 13)}
+        images = {name: rig_roms.original(roms, name) for name in ("DFS 2.26", "ADFS 1.30", "DFS 2.24", "ADFS 1.50")}
         rig = ["-rig", *test_dfs.RIG]
         for name, image in images.items():
             path, patched = folder / f"{name}.rom", folder / f"{name}, patched.rom"
             path.write_bytes(image)
-            patched.write_bytes(patch(image, name))
-            if PATCHES[name][0] is MODEL_B:
+            patched.write_bytes(rig_roms.patched(roms, name))
+            if rig_roms.PATCHES[name][2] is rig_roms.MODEL_B:
                 places = [("on a Model B", path, []), ("patched, on a Model B", patched, ["-rig"]), ("patched, on a Master", patched, ["-master", *rig])]
             else:
                 places = [("on a Master", path, ["-master"]), ("patched, on a Master", patched, ["-master", *rig, "-latch-master"])]

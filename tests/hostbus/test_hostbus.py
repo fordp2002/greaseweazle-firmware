@@ -33,8 +33,8 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 for part in ("i8271", "wd1770"):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hardware/next-fdc" / part / "tests"))
-from test_dfs import BANK, RIG, files_of, make_disc, patch_8271  # noqa: E402
-from test_roms import adfs_disc, adfs_files, map_is_right, megarom_bank, one_after_other, patch, side_by_side  # noqa: E402
+from test_dfs import BANK, RIG, files_of, make_disc, rig_roms  # noqa: E402
+from test_roms import adfs_disc, adfs_files, map_is_right, one_after_other, side_by_side  # noqa: E402
 
 TRACK = 2560
 QUIET_MS = 10000
@@ -53,14 +53,14 @@ class Tests:
         self.master = master
         if master:
             self.computer, self.slot = ["-master", self.roms / "master/mos3.20", *RIG, "-latch-master"], BANK
-            self.dfs8271 = self.keep("DFS 1.20", patch_8271((self.roms / "b/DFS-1.2.rom").read_bytes()))
-            self.dfs1770 = self.keep("DFS 2.24", patch(megarom_bank(self.roms, 9), "DFS 2.24"))
-            self.adfs = self.keep("ADFS 1.50", patch(megarom_bank(self.roms, 13), "ADFS 1.50"))
+            self.dfs8271 = self.keep("DFS 1.20", rig_roms.patched(self.roms, "DFS 1.20"))
+            self.dfs1770 = self.keep("DFS 2.24", rig_roms.patched(self.roms, "DFS 2.24"))
+            self.adfs = self.keep("ADFS 1.50", rig_roms.patched(self.roms, "ADFS 1.50"))
         else:
             self.computer, self.slot = ["-os", self.roms / "os.rom", "-rom", "15", self.roms / "BASIC.ROM"], "14"
             self.dfs8271 = self.roms / "b/DFS-1.2.rom"
-            self.dfs1770 = self.keep("DFS 2.26", patch((self.roms / "b1770/dfs1770.rom").read_bytes(), "DFS 2.26"))
-            self.adfs = self.keep("ADFS 1.30", patch((self.roms / "b1770/zADFS.ROM").read_bytes(), "ADFS 1.30"))
+            self.dfs1770 = self.keep("DFS 2.26", rig_roms.patched(self.roms, "DFS 2.26"))
+            self.adfs = self.keep("ADFS 1.30", rig_roms.patched(self.roms, "ADFS 1.30"))
         rng = random.Random(1770)
         self.files = [(f"F{i}", 0x1900, 0x8023, rng.randbytes(9000)) for i in range(8)]
         self.disc = make_disc(self.files, "DISCA")

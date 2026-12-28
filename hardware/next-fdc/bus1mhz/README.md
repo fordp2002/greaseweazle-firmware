@@ -18,6 +18,7 @@ timing and /NMI before the 8271 goes there. The bus part (`bus1mhz.*`) is meant 
 | `bustest.bas` | The test for the Master, in BASIC with some assembler |
 | `bustest_self.c`, `bustest_script.c`, `bus_master.pio` | The board's self-test: a spare PIO is the computer |
 | `bbcfdc.c`, `.h` | The 8271 and the 1770 behind this bus, for the rig's real image (last section) |
+| `rig_roms.py` | Makes the patched DFS and ADFS, and a disc that loads them into a Master (last section) |
 | `tests/` | The PC tests |
 
 ## How it works
@@ -111,3 +112,18 @@ The same holds on a Master 128 with DFS 1.20 and its own DFS 2.24 and ADFS 1.50 
 
 ADFS 1.30 is the strictest. It writes the 1770's sector register and reads it back 3 µs later, and its interrupt for
 each byte takes about 27 µs of the 32.
+
+### The filing systems for it
+
+```bash
+rig_roms.py ROMS FOLDER    # ROMS: a folder like jsbeeb's public/roms
+make test-roms             # the whole procedure, on a Master 128 on the PC
+```
+
+`FOLDER` gets the patched ROMs, for a One ROM later, and `rigroms.ssd`, an 80-track DFS disc for the **Master's own** drive. They are Acorn's ROMs, so the script won't write inside a git repository. It checks each original by its SHA-256, and changes only the addresses in its list.
+
+1. SHIFT-BREAK with the disc in the Master's own drive. DFS 1.20 goes into sideways RAM bank 4, DFS 2.24 into 5 and ADFS 1.50 into 6. This takes about 40 seconds.
+2. `*EXEC USE120`, `*EXEC USE224` or `*EXEC USE150`. It plugs that one in and unplugs every other filing system.
+3. CTRL-BREAK.
+
+A copy of the disc in the rig's drive changes from one DFS to another in the same way. From ADFS, which can't read it, type what the file has in it. To go back to the Master's own DFS: `*INSERT 9`, `*UNPLUG` the bank in use, `*CONFIGURE FILE 9`, CTRL-BREAK. The RAM forgets the ROMs when the power goes, but the Master remembers the settings: so go back in the same way, and load them again.

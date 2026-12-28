@@ -6,7 +6,11 @@
 #   make test-basic  bustest.bas on a small BBC Micro, with those programs on
 #                    its 1 MHz bus
 #
-# ROMS has os.rom and BASIC.ROM. They are Acorn's: keep them out of the
+#   make test-roms   rig_roms.py: its disc, from loading it to using each
+#                    filing system, on a Master 128
+#
+# ROMS has os.rom and BASIC.ROM, and for test-roms b/DFS-1.2.rom and
+# master/mos3.20. They are Acorn's: keep them out of the
 # repository.
 
 PIOASM ?= $(firstword $(wildcard $(HOME)/.pico-sdk/tools/*/pioasm/pioasm) pioasm)
@@ -39,13 +43,18 @@ test: $(B)/test_bus $(B)/test_bbcfdc
 	seq 0 10 | xargs -P 8 -n 1 $(B)/test_bus
 	@echo "all eleven parts passed"
 
-$(B)/bbc_bus: $(CHIP)/tests/bbc_b.c tests/bus_world.c $(CHIP)/tests/model_disc.c $(CHIP)/i8271.c $(BUS) $(wildcard $(CPU)/mos6502*.h)
+$(B)/bbc_bus: $(CHIP)/tests/bbc_b.c tests/bus_world.c $(CHIP)/tests/model_disc.c $(CHIP)/i8271.c $(BUS) $(CHIP)/tests/bbc_master.h $(CHIP)/tests/mos65c12.h $(wildcard $(CPU)/mos6502*.h)
 	$(CC) -std=c11 $(CFLAGS) -DBBC_WORLD='"bus_world.c"' -DBBC_WORLD_BUS -I tests -I $(SIM) -I $(CPU) -I $(CHIP) -I $(CHIP)/tests -o $@ $(filter-out tests/bus_world.c,$(filter %.c,$^))
 
 test-basic: $(B)/bbc_bus
 	python3 tests/test_basic.py $< $(ROMS)
 
+test-roms:
+	$(MAKE) -C $(CHIP) tests/build/bbc_b
+	$(MAKE) -C $(FDC) tests/build/bbc_1770
+	python3 tests/test_rig_roms.py $(FDC)/tests/build/bbc_1770 $(CHIP)/tests/build/bbc_b $(ROMS)
+
 clean:
 	rm -rf $(B)
 
-.PHONY: all test test-basic clean
+.PHONY: all test test-basic test-roms clean

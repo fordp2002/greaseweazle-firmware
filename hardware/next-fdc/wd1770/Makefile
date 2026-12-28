@@ -28,7 +28,7 @@ test: $(B)/test_wd1770
 
 $(B)/bbc_1770: $(CHIP)/tests/bbc_b.c tests/chip_world.c $(CHIP)/tests/model_disc.c $(CHIP)/i8271.c $(MODEL) $(CHIP)/tests/bbc_master.h $(CHIP)/tests/mos65c12.h $(wildcard $(CPU)/mos6502*.h)
 	@mkdir -p $(@D)
-	$(CC) -std=c11 $(CFLAGS) -DBBC_WORLD='"../../wd1770/tests/chip_world.c"' -DBBC_WORLD_BUS -DBBC_WORLD_FDC -DBBC_WORLD_MASTER_FDC -I tests -I $(CPU) -o $@ $(filter-out tests/chip_world.c,$(filter %.c,$^))
+	$(CC) -std=c11 $(CFLAGS) -DBBC_WORLD='"../../wd1770/tests/chip_world.c"' -DBBC_WORLD_BUS -DBBC_WORLD_FDC -DBBC_WORLD_MASTER_FDC -DBBC_WORLD_LINES -I tests -I $(CPU) -o $@ $(filter-out tests/chip_world.c,$(filter %.c,$^))
 
 test-roms: $(B)/bbc_1770
 	python3 tests/test_roms.py $< $(ROMS)
