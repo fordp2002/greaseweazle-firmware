@@ -30,6 +30,7 @@ from disc_formats import FORMATS  # noqa: E402
 NONE = (0,) * 7
 READING = (gl.HBS_UNDER_WAY, 1, 0, 1, 12, 3, 0)
 RIG = app.SIMULATED + "-rig"
+SELECT_H = Path(HERE).parents[3] / "gw-next/hardware/next-fdc/host_select/host_select.h"
 HEADER = Path(HERE).parents[3] / "gw-next/inc/cdc_acm_protocol.h"
 
 
@@ -138,6 +139,41 @@ def test_numbers_are_the_firmwares():
     ops = {int(n): op for op, n in re.findall(r"#define HBOP_(\w+)\s+(\d+)", text)}
     assert [ops[i] for i in range(len(ops))] == [
         op.upper().replace(" ", "_") for op in host_status.OPS]
+
+
+@pytest.mark.skipif(not SELECT_H.exists(), reason="no gw-next worktree beside this one")
+def test_the_settings_numbers_are_the_firmwares():
+    text = SELECT_H.read_text()
+    for name in ("HOST_NEXT", "HOST_BUS1MHZ", "HOST_1541", "HOST_IN_RESET", "HOST_RUNNING",
+                 "HOST_NO_CODE", "HOST_TOLD_IDLE", "HOST_NOT_BUILT", "HOST_WRONG", "HOST_CODE_NONE"):
+        assert int(re.search(rf"#define {name}\s+(\d+)", text)[1]) == getattr(gl, name), name
+    assert int(re.search(r"#define PARAMS_HOST (0x\w+)", HEADER.read_text())[1], 16) == gl.PARAMS_HOST
+
+
+@pytest.mark.parametrize("raw, name, text", [
+    ((0, 0, gl.HOST_NO_CODE, 255), "Spectrum Next", "hasn't asked"),
+    ((0, 0, gl.HOST_NOT_BUILT, 6), "Spectrum Next", "code 6, an 8271"),
+    ((0, 0, gl.HOST_NOT_BUILT, 9), "Spectrum Next", "(code 9)"),
+    ((0, 0, gl.HOST_TOLD_IDLE, 15), "Spectrum Next", "wants no"),
+    ((1, 1, gl.HOST_IN_RESET, 255), "BBC Master, 1 MHz bus", "off, or being reset"),
+    ((1, 1, gl.HOST_WRONG, 255), "BBC Master, 1 MHz bus", "FAULT"),
+    ((2, 2, gl.HOST_NOT_BUILT, 255), "Commodore serial bus, as a 1541", "no 1541 yet"),
+    ((1, 0, gl.HOST_NO_CODE, 255), "Spectrum Next", "From the next restart: BBC Master"),
+    ((77, 77, 77, 255), "host 77", "State 77")])
+def test_what_it_is_plugged_into(raw, name, text):
+    shown = host_status.describe_plugged(gl.HostSetting(*raw))
+    assert shown["name"] == name and text in shown["text"]
+    assert shown["fault"] == (raw[2] == gl.HOST_WRONG)
+
+
+def test_the_wrong_host_is_a_fault_and_only_a_bbc_has_chips():
+    s = status()
+    assert host_status.describe(s)["plugged"] is None and host_status.describe(s)["chips"]
+    s.plugged = gl.HostSetting(1, 1, gl.HOST_WRONG, 255)
+    assert host_status.describe(s)["level"] == "fault"
+    s.plugged = gl.HostSetting(0, 0, gl.HOST_NO_CODE, 255)
+    shown = host_status.describe(s)
+    assert shown["level"] == "free" and shown["chips"] == []
 
 
 # --- The window's back end ---------------------------------------------------------
@@ -265,6 +301,33 @@ def test_a_board_that_goes_away(rig, monkeypatch):
     assert s.host_status() == {"host": None}
 
 
+def test_setting_what_it_is_plugged_into(rig):
+    s, host, clock = rig
+    assert "Choose" in s.set_plugged("c64")["error"]
+    assert s.set_plugged("1mhz") == {"name": "BBC Master, 1 MHz bus", "same": True}
+    clock.now += 7
+    assert "The BBC (8271) is using the drive" in s.set_plugged("next")["error"]
+    assert host.setting == gl.HOST_BUS1MHZ
+    clock.now += 20
+    assert s.set_plugged("next") == {"name": "Spectrum Next"}
+    assert host.setting == gl.HOST_NEXT and s._gw is None
+    assert "Connect" in s.set_plugged("1mhz")["error"]
+    shown = s.connect(RIG)["host"]
+    assert shown["plugged"]["setting"] == "next" and shown["chips"] == []
+    clock.now += 1000
+    assert s.host_status()["host"]["level"] == "free"
+
+
+def test_older_firmware_has_no_setting(rig, monkeypatch):
+    s, host, clock = rig
+    handle = s._gw.ser.handle
+    monkeypatch.setattr(s._gw.ser, "handle", lambda cmd, args: (gl.ACK_BAD_COMMAND, b"")
+                        if cmd in (gl.CMD_GET_PARAMS, gl.CMD_SET_PARAMS) else handle(cmd, args))
+    shown = s.host_status()["host"]
+    assert shown["plugged"] is None and len(shown["chips"]) == 2
+    assert "no such setting" in s.set_plugged("next")["error"]
+
+
 # --- The command line ----------------------------------------------------------------
 
 def test_info_says_who_has_the_drive(capsys):
@@ -281,3 +344,27 @@ def test_info_without_a_bbc(capsys):
     ser = sim_gw.FakeSerial(None)
     assert gwl_image.main(["info"], opener=lambda args: gl.Greaseweazle(ser)) == 0
     assert "The drive" not in capsys.readouterr().out
+    ser = sim_gw.FakeSerial(None)
+    assert gwl_image.main(["host"], opener=lambda args: gl.Greaseweazle(ser)) == 2
+    assert "no such setting" in capsys.readouterr().err
+
+
+def test_the_host_command(capsys):
+    host = sim_gw.SimHost(first=1000)
+
+    def run(*args):
+        ser = sim_gw.FakeSerial(None, fork_minor=16, host=host)
+        code = gwl_image.main(["host", *args], opener=lambda args: gl.Greaseweazle(ser))
+        return code, "".join(capsys.readouterr())
+
+    assert run() == (0, "Plugged into: BBC Master, 1 MHz bus. The 8271 and the 1770 are on its bus.\n")
+    assert "already" in run("1mhz")[1] and host.setting == gl.HOST_BUS1MHZ
+    code, out = run("next")
+    assert code == 0 and "Set to: Spectrum Next" in out and host.setting == gl.HOST_NEXT
+    assert "From the next restart: Spectrum Next" in run()[1]
+    host.wants_at = 0
+    host.setting = gl.HOST_BUS1MHZ
+    host.last_used -= 100
+    code, out = run("1541")
+    assert code == 2 and "The BBC (8271) is using the drive" in out
+    assert host.setting == gl.HOST_BUS1MHZ

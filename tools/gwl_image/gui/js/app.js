@@ -51,6 +51,7 @@ const GWL =
 const SETTINGS_KEY = "gwl_image.settings";
 const LOG_ROWS_KEPT = 5000;
 const HOST_EVERY_MS = 500;
+const RESTART_MS = 3000; // for a board to come back on USB
 const USUAL = { command: "track", cyls: "", heads: "", retries: "2", revs: "0", rate: "0" };
 // The Read with choices: one per read. "fdc" is Read Sectors through the FDC engine.
 // The write modes (docs/WRITING_PLAN.md).
@@ -473,6 +474,8 @@ function wire()
 	$("btn-connect").addEventListener("click", () => guarded(toggleConnect, "gw-banner"));
 	$("btn-rs232").addEventListener("click", () => guarded(useRs232, "gw-banner"));
 	$("btn-check").addEventListener("click", () => findDrives());
+	$("btn-plug").addEventListener("click", () => guarded(setPlugged, "gw-banner"));
+	$("sel-plug").addEventListener("change", updateButtons);
 	$("btn-read").addEventListener("click", () => guarded(() => startRead(null), "read-banner"));
 	$("btn-reread").addEventListener("click", () => guarded(() => startRead(GWL.selected), "read-banner"));
 	$("btn-stop").addEventListener("click", () => guarded(() => call("stop")));
@@ -778,6 +781,56 @@ function showHost(host)
 		addFact($("host-chips"), "BBC's " + chip.name, chip.text);
 	}
 	$("host-counts").textContent = host.counts;
+	showPlugged(host.plugged);
+}
+
+// What the board's edge connector is plugged into. Older firmware has no such setting.
+function showPlugged(plugged)
+{
+	$("plug-box").hidden = !plugged;
+	if (!plugged)
+	{
+		return;
+	}
+	$("plug-text").textContent = plugged.text;
+	if (GWL.pluggedShown !== plugged.setting) // or a choice not set yet would be lost
+	{
+		GWL.pluggedShown = plugged.setting;
+		$("sel-plug").value = plugged.setting;
+	}
+	updateButtons();
+}
+
+async function setPlugged()
+{
+	const id = GWL.device;
+	const r = await call("set_plugged", $("sel-plug").value);
+	if (r.same)
+	{
+		status("The board is set to that already: " + r.name);
+		return;
+	}
+	forgetDrives();
+	stopHost();
+	GWL.device = null;
+	GWL.info = null;
+	showGw();
+	banner("drive-banner", null);
+	banner("gw-banner", "busy", "The board is restarting…");
+	updateButtons();
+	await new Promise((done) => setTimeout(done, RESTART_MS));
+	await refreshDevices();
+	$("sel-device").value = id;
+	showGw();
+	if ($("sel-device").value === id)
+	{
+		banner("gw-banner", "good", "Set to: " + r.name, "The board has restarted. Press Connect.");
+	}
+	else
+	{
+		banner("gw-banner", "warn", "Set to: " + r.name, "The board isn't back yet. Press Look again.");
+	}
+	status("Set.");
 }
 
 function startHost()
@@ -793,6 +846,7 @@ function startHost()
 function stopHost()
 {
 	clearTimeout(GWL.hostTimer);
+	GWL.pluggedShown = null;
 	GWL.hostTimer = null;
 	showHost(null);
 }
@@ -1282,6 +1336,7 @@ function updateButtons()
 	$("btn-refresh").disabled = reading;
 	$("btn-rs232").disabled = reading || !$("sel-rs232-port").value;
 	$("btn-check").disabled = !GWL.info || reading || GWL.checking;
+	$("btn-plug").disabled = !GWL.info || reading || GWL.checking || $("sel-plug").value === GWL.pluggedShown;
 	$("btn-read").disabled = !logical || reading || GWL.checking;
 	$("btn-stop").disabled = GWL.state !== "reading";
 	const have = GWL.jobKind === "read" && GWL.tracks.size > 0 && !reading;

@@ -96,7 +96,7 @@ as they do today, **with a Gotek on the same cable**. So no SD card is needed to
 - **Firmware: small.** RESET, the pin changes, and starting without a PC.
 - **It must not power up into the wrong state.** The image now runs from RAM and has to be loaded each time, and writes are off until a key is
   pressed on the serial monitor. Both need a proper answer.
-- **Pin map to settle.** The bolt-on study puts CLK and DATA out on GPIO12 and 13. The bench uses 16 and 17.
+- **Pin map: settled for the Next and the bench, 28 December 2026:** CLK and DATA out on GPIO16 and 17 (/NMI and /INT), as on the bench. The bolt-on study's GPIO12 and 13 are strobes, which the Next drives. The bolt-on for a real C64 should follow.
 
 ### D. C, then an SD card
 
@@ -146,6 +146,7 @@ The port's wiring isn't our mode 5, so one side has to change:
 - **Way 2, change the core to mode 5:** a small change to the HDL, and no wire. The port's author explains that the Next can only turn all its address lines, or all its
   data lines, round together. Mode 5 never needs to: the address lines are always outputs, and the drive answers on /INT and /NMI. This is the
   better one to keep. The change would be under the core's own licence, and separate from our firmware.
+- **How the board knows** (28 December 2026): the C64 core sends code 5 at reset (`hardware/greaseweazle-next/STUDY.md` §3), which only way 2 can do. A bench Pico or a real C64 sends none, so there it is a setting in the board.
 - **In both,** our image has to accept a running Next. Today it refuses to start when /RESET is high, to protect the bench wiring.
 
 ## 6. What could go wrong

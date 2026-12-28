@@ -160,6 +160,39 @@ def cmd_info(args, opener):
             for chip in shown["chips"]:
                 print(f"BBC's {chip['name']}: {chip['text']}")
             print(f"            {shown['counts']}")
+            _print_plugged(shown["plugged"])
+    finally:
+        gw.close()
+    return 0
+
+
+def _print_plugged(plugged):
+    if plugged is not None:
+        print(f"Plugged into: {plugged['name']}. {plugged['text']}")
+
+
+def cmd_host(args, opener):
+    """What a Greaseweazle Next's edge connector is plugged into"""
+    gw = opener(args)
+    try:
+        host = gw.get_hostbus_info()
+        if host is None or host.plugged is None:
+            raise UsageError("this board's firmware does nothing on its edge connector, so it "
+                             "has no such setting")
+        if args.setting is None:
+            _print_plugged(host_status.describe_plugged(host.plugged))
+            return 0
+        number, name = host_status.HOSTS[args.setting]
+        if number == host.plugged.setting == host.plugged.in_use:
+            print(f"It is set to that already: {name}")
+            return 0
+        gw.set_host_setting(number)
+        print(f"Set to: {name}. The board is restarting.")
+    except gl.GwError as exc:
+        if exc.code == gl.ACK_DRIVE_BUSY:
+            why = host_status.why_busy(gw.get_hostbus_info())
+            raise UsageError(why or "the drive was in use. Try again") from None
+        raise
     finally:
         gw.close()
     return 0
@@ -411,6 +444,14 @@ def build_parser():
     p = sub.add_parser("info", help="show what the firmware offers")
     link_options(p)
     p.set_defaults(run=cmd_info)
+
+    p = sub.add_parser("host", help="say what a Greaseweazle Next's edge connector is "
+                       "plugged into, or show it")
+    p.add_argument("setting", nargs="?", choices=list(host_status.HOSTS),
+                   help="; ".join(f"{key}: {name}" for key, (_, name) in host_status.HOSTS.items())
+                   + ". The board keeps it, and restarts")
+    link_options(p)
+    p.set_defaults(run=cmd_host)
 
     p = sub.add_parser("probe", help="check a drive, and (2.12) how its spindle "
                        "settles after a seek")

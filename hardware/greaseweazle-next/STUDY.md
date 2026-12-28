@@ -86,11 +86,51 @@ A WD1770 meets its computer through these pins:
 
 The Next is a Spectrum platform, so the +D and +3 come first in priority, testing and codes. The Acorn cores are guests.
 
-**Personality selection at reset (idea, 18 Nov 2026).** The Next tells the board which controller to be. No button or USB setting is needed.
+**What the board is plugged into: a setting (28 Dec 2026; checked on the PC, not on a board).** J6 now has three kinds of host, and they use the same pins in different ways. So the first choice is the host, and reading a code at reset is a feature of the Next alone (owner, 28 Dec 2026).
+
+| Setting | Plugged into | What decides the controller |
+|---|---|---|
+| **Next** (as it comes) | Spectrum Next | The code on A0–A3 at reset, below |
+| **1 MHz bus** | BBC Master, through the UMI4M (`docs/MASTER_8271_DEV_PLATFORM.md`) | Fixed: the 8271 and the 1770, both in one page |
+| **1541** | A Commodore serial bus: a Pico 2 on the bench, later a real C64 through a 5 V board | Fixed: a 1541. Not in the main image yet: the board stays idle, and the separate `-c1541…` images are used |
+
+- **How the pins differ:**
+
+  | Pins | Next | 1 MHz bus | 1541 |
+  |---|---|---|---|
+  | D0–D7 (GPIO0–7) | Data | Data. **The only pins driven hard** | Not used |
+  | A0–A2 (GPIO8–10) | Register, and the code at reset | Register | ATN, CLK, DATA in |
+  | A3, /IORQ, /RD, /WR (GPIO11–14) | A3 and the strobes | A3 and the strobes | Not used |
+  | /RESET (GPIO15) | High: run | High: run | High: the bench image won't start |
+  | /NMI (GPIO16, open drain) | INTRQ | Both chips' interrupts | CLK out |
+  | /INT (GPIO17, open drain) | DRQ | Not wired | DATA out |
+
+- **Where it is kept:** in the last 4 kB of the flash, read once at power-up, before any J6 pin is driven. Loading new firmware leaves it alone. Without a good record it is the Next.
+- **How it is set:** `gwl_image.py host next`, `1mhz` or `1541`, or step 1 of gwl_image's window, over USB or RS232, or with the MODE button (below). The board then restarts. On the wire it is `PARAMS_HOST` (0x42; `docs/LOGICAL_MODE.md` in `gw-next`). While a BBC is using the drive, it is refused as busy.
+- **Why the Next is the default:** with no proven code the board stays idle and drives nothing, so a new board is safe in any of the three.
+- **If the setting is 1 MHz bus and the board is in a Next:** the Next's /RD falls for every read of its memory. The PIO drives D0–D7 only if /IORQ is low too, and after eight strobes in a row without it the firmware lets go of the bus until the next reset. Before this, the rig's image would have driven the bus at every one of those reads.
+- **Only the image with a host bus has the setting** (`-bbcfdc`). The others drive nothing on J6.
+- **Code:** `hardware/next-fdc/host_select` in `gw-next`, with its tests.
+
+**The MODE button (28 Dec 2026; short press built, checked on the PC, not on a board).** It replaces the earlier idea that the button toggles between Next and Greaseweazle: the buses share the drive by themselves now (`docs/BUS_SHARING.md`).
+
+| Press | What it does |
+|---|---|
+| Short, from rest | The front LED shows the setting, over and over: 1 blink the Next, 2 the 1 MHz bus, 3 the 1541. Nothing changes |
+| Short, while it blinks | On to the next setting |
+| None for 4 s | A new choice is stored, and the board restarts. If the drive is in use, the LED flickers for a second and nothing changes |
+| Long (1 s or more) | **Kept free.** For now it does nothing, and drops a choice being made |
+
+- **The long press is reserved for a future use** (owner, 28 Dec 2026).
+- The power-up hold for the USB bootloader isn't built. A button held at power-up is ignored.
+
+**Personality selection at reset: the Next only (idea, 18 Nov 2026; the reading is built, 28 Dec 2026).** The Next tells the board which controller to be. No controller for the Next is built yet, so the firmware reads the code, reports it, and stays idle.
 
 - **The handshake.**
   - While /RESET is asserted, the custom HDL drives a mode code onto **A0–A3**. The FPGA owns the edge bus, so it can do this.
-  - The board samples A0–A3 on the rising edge of /RESET (GPIO15, an IRQ) and switches personality before the first bus cycle.
+  - **The code has to prove itself.** With it, the HDL holds **/RD and /WR both low, and /IORQ high**. No Z80 cycle does that. An ordinary Next core sends no code, and its address lines must not be taken for one.
+  - **Timing, for the HDL:** keep the code and its proof still for at least 200 µs while /RESET is low. Then let the strobes go, at the latest as /RESET rises. If there are several codes in one reset, the last counts.
+  - The board looks every 20 µs during the reset, and acts on the code at the first look after /RESET rises. Each reset needs the code again: an old one isn't kept.
 - **Spare capacity.** A0–A3 give 16 codes. The board never drives D0–D7 during reset, so the HDL could also put a byte there: an HDL version, or options such as the number of drives or double-stepping.
 - **Proposed codes:**
 
@@ -113,8 +153,8 @@ The Next is a Spectrum platform, so the +D and +3 come first in priority, testin
     - give each its own code (as above; simplest, and the HDL stays thin); or
     - have the HDL rearrange the latch bits into one common layout, so that both share code 3.
   - The +D latch (&EF) also has its own layout, so the same applies to it.
-- **What the MODE button does then.** The long-press personality cycle is not needed. The button only toggles Next and Greaseweazle ownership, and the power-up hold for the USB bootloader stays.
-- **⚠ Fallback.** With the Next off or not yet booted, there is no reset handshake. The board stays in code 15 (idle) until it sees one. A pull-down on /RESET makes an unpowered Next read as "held in reset".
+- **The MODE button** changes the setting above, not the Next's code. See "The MODE button" below.
+- **Fallback.** With the Next off or not yet booted, or running a core that sends no code, the board stays idle until a reset brings one. ⚠ If the board powers up after the Next has let go of /RESET, it misses the code and needs another reset: to be measured. A pull-down on /RESET makes an unpowered Next read as "held in reset".
 
 **The 8271 personality (reserved 24 Nov 2026, mode 6).** The scarcity of affordable, working 8271s was one of the main inspirations for a software-defined FDC in the first place, so it gets a code of its own.
 

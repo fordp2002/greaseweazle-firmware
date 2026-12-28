@@ -34,6 +34,7 @@ CMD_RESET = 16
 CMD_SET_PARAMS = 4
 CMD_GET_PARAMS = 5
 PARAMS_SERIAL = 0x41    # the RS232 link's baud rate (Greaseweazle Next with RS232)
+PARAMS_HOST = 0x42      # what J6 is plugged into: the image with a host bus only
 CMD_PROBE_DRIVE = 78    # fork, 2.10 and up
 CMD_DETECT_GOTEK = 80   # fork, 2.06 and up
 
@@ -106,6 +107,12 @@ HBF_IN_USE = 1 << 0
 HBF_8271_WANTS = 1 << 1       # the drive, or is using it
 HBF_1770_WANTS = 1 << 2
 HBS_NONE, HBS_WAITING, HBS_UNDER_WAY, HBS_DONE, HBS_CALLED_OFF = range(5)
+
+# PARAMS_HOST: the setting (HOST_*), how it stands, and the Next's code.
+HOST_NEXT, HOST_BUS1MHZ, HOST_1541 = range(3)
+(HOST_IN_RESET, HOST_RUNNING, HOST_NO_CODE, HOST_TOLD_IDLE, HOST_NOT_BUILT,
+ HOST_WRONG) = range(6)
+HOST_CODE_NONE = 255
 
 # Hardware model and submodel, as `gw info` names them; 0x23 is the RP2350
 # port (a placeholder number until one is agreed upstream).
@@ -303,6 +310,15 @@ class HostChip:
 
 
 @dataclass
+class HostSetting:
+    """What the board's edge connector is plugged into (struct gw_params_host)."""
+    setting: int         # HOST_*: for the next power-up
+    in_use: int          # HOST_*: since the last one
+    state: int
+    code: int            # the Next's; HOST_CODE_NONE: none
+
+
+@dataclass
 class HostbusInfo:
     """Who has the drive (struct gw_hostbus_info)."""
     api_version: int
@@ -316,6 +332,7 @@ class HostbusInfo:
     overruns: int        # more than 0 is a fault
     chip_8271: HostChip
     chip_1770: HostChip
+    plugged: HostSetting | None = None   # None: firmware from before it had one
 
     @classmethod
     def unpack(cls, raw):
@@ -625,6 +642,8 @@ class Greaseweazle:
         try:
             info = HostbusInfo.unpack(self.command(CMD_GET_INFO, [GETINFO_HOSTBUS], reply=32,
                                                    timeout=_STATUS_TIMEOUT))
+            info.plugged = HostSetting(*self.command(CMD_GET_PARAMS, [PARAMS_HOST, 4], reply=4,
+                                                     timeout=_STATUS_TIMEOUT))
         except GwError as exc:
             if exc.code != ACK_BAD_COMMAND:
                 raise
@@ -634,6 +653,11 @@ class Greaseweazle:
                 for entry in entries:
                     trace(entry)
         return info
+
+    def set_host_setting(self, setting):
+        """Say what the board's edge connector is plugged into (HOST_*). The
+        board keeps it in flash and restarts, so this link is over: close it."""
+        self.command(CMD_SET_PARAMS, [PARAMS_HOST, setting, 1])
 
     def set_bus_type(self, bus):
         self.command(CMD_SET_BUS_TYPE, [bus])
@@ -825,6 +849,11 @@ def describe_request(cmd, args):
         if cmd == CMD_SET_PARAMS and len(args) == 5 and args[0] == PARAMS_SERIAL:
             return [("index", "0x41 (RS232 baud rate)"),
                     ("baud", str(struct.unpack_from("<I", args, 1)[0]))]
+        if cmd in (CMD_SET_PARAMS, CMD_GET_PARAMS) and args[0] == PARAMS_HOST:
+            fields = [("index", "0x42 (what the board is plugged into)")]
+            if cmd == CMD_SET_PARAMS:
+                fields += [("setting", str(args[1])), ("restart", str(args[2]))]
+            return fields
         if cmd in (CMD_READ_TRACK, CMD_READ_SECTOR):
             enc, flags, rate, c, h, first, nr, n, revs = _LOGICAL_REQ.unpack(args)
             return [("encoding", f"{enc} ({LENC_NAMES.get(enc, '?')})"),

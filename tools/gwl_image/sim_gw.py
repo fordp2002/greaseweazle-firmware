@@ -94,6 +94,13 @@ class SimHost:
         self.handovers = 0
         self.resets = 0
         self.overruns = 0
+        self.setting = self.in_use_as = gl.HOST_BUS1MHZ   # PARAMS_HOST
+
+    def plugged(self):
+        """How the setting stands: a Next that gives no code, or a BBC"""
+        state = {gl.HOST_NEXT: gl.HOST_NO_CODE, gl.HOST_BUS1MHZ: gl.HOST_RUNNING}.get(
+            self.in_use_as, gl.HOST_NOT_BUILT)
+        return bytes([self.setting, self.in_use_as, state, gl.HOST_CODE_NONE])
 
     def _take(self, owner, now):
         if self.owner != owner:
@@ -110,6 +117,8 @@ class SimHost:
 
     def run(self):
         now = self.clock()
+        if self.in_use_as != gl.HOST_BUS1MHZ:
+            self.wants_at = float("inf")    # no BBC
         if self.until is not None and now >= self.until:
             self.last_used = self.until
             self.until = None
@@ -315,6 +324,14 @@ class FakeSerial:
             return gl.ACK_OKAY, b""
         if self.rs232 and cmd == gl.CMD_GET_PARAMS and args[:1] == bytes([gl.PARAMS_SERIAL]):
             return gl.ACK_OKAY, struct.pack("<I", self.line_baud)
+        if self.host is not None and cmd in (gl.CMD_GET_PARAMS, gl.CMD_SET_PARAMS) and (
+                args[0] == gl.PARAMS_HOST):
+            if cmd == gl.CMD_GET_PARAMS:
+                return gl.ACK_OKAY, self.host.plugged()[:args[1]]
+            if len(args) != 3 or args[1] > gl.HOST_1541 or args[2] > 1:
+                return gl.ACK_BAD_COMMAND, b""
+            self.host.setting = args[1]
+            return gl.ACK_OKAY, b""
         if cmd == gl.CMD_GET_INFO:
             return self.get_info(args[0])
         if cmd == gl.CMD_SET_BUS_TYPE:

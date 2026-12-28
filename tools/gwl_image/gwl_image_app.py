@@ -143,6 +143,7 @@ class Session:
         self._simulate = simulate      # format name for the simulated disc, or None
         self._sim_rev_s = sim_rev_s
         self._sim_image = None
+        self._sim_plugged = gl.HOST_BUS1MHZ   # the simulated rig's setting
         self._t0 = time.monotonic()
         self._log = collections.deque(maxlen=LOG_KEEP)
         self._log_seq = 0
@@ -372,6 +373,8 @@ class Session:
                                     drive=not device.endswith("nodrive"),
                                     fork_minor=16 if rig else 14 if fmt.gcr else 10,
                                     host=sim_gw.SimHost() if rig else None)
+            if rig:
+                ser.host.setting = ser.host.in_use_as = self._sim_plugged
             gw = gl.Greaseweazle(ser, trace=self._on_trace)
         elif device.startswith(RS232_PREFIX):
             if device != RS232_PREFIX + (self._rs232 or ""):
@@ -409,6 +412,27 @@ class Session:
             finally:
                 self._port.release()
         return self._host_view()
+
+    @api
+    def set_plugged(self, setting):
+        """What the board's edge connector is plugged into: a key of
+        host_status.HOSTS. The board restarts, so this disconnects it.
+        {"name"}, or {"name", "same": True} if it was set to that already."""
+        if setting not in host_status.HOSTS:
+            raise UsageError("Choose what the board is plugged into")
+        number, name = host_status.HOSTS[setting]
+        with self._drive_check():
+            self._ask_host()
+            plugged = self._host and self._host.plugged
+            if not plugged:
+                raise UsageError("This board has no such setting")
+            if number == plugged.setting == plugged.in_use:
+                return {"name": name, "same": True}
+            self._gw.set_host_setting(number)
+        if self._device.startswith(SIMULATED):
+            self._sim_plugged = number
+        self.disconnect()
+        return {"name": name}
 
     @api
     def disconnect(self):

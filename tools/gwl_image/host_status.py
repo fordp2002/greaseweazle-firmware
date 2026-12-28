@@ -6,6 +6,9 @@ SPDX-License-Identifier: MIT
 A Greaseweazle Next with the rig's image (-bbcfdc) shares its drive between
 USB, RS232 and a BBC, which sees an 8271 and a 1770. describe() turns the
 board's answer into what the window and `gwl_image.py info` show.
+
+That is for a board plugged into a BBC. What it is plugged into is a setting
+in the board (PARAMS_HOST): describe_plugged() says how that stands.
 """
 
 import gw_link as gl
@@ -14,6 +17,15 @@ CHIP_NAMES = {gl.HBO_8271: "8271", gl.HBO_1770: "1770"}
 OPS = ("seek", "read", "write", "read ID", "format", "verify", "read track")
 STATES = ("nothing asked of the disc yet", "waiting", "under way", "done", "called off")
 SECTOR_OPS = (1, 2)
+
+# The setting: what the command line calls it, and what people do
+HOSTS = {"next": (gl.HOST_NEXT, "Spectrum Next"),
+         "1mhz": (gl.HOST_BUS1MHZ, "BBC Master, 1 MHz bus"),
+         "1541": (gl.HOST_1541, "Commodore serial bus, as a 1541")}
+HOST_NAMES = {number: name for number, name in HOSTS.values()}
+# The Next's codes (hardware/greaseweazle-next/STUDY.md)
+CODES = {0: "a +D", 1: "a +3", 3: "a BBC B's 1770", 4: "a Master's 1770", 5: "a 1541",
+         6: "an 8271"}
 
 
 def _name(names, number):
@@ -53,9 +65,42 @@ def _seconds(ms):
     return f"{-(-ms // 1000)} s"
 
 
+def describe_plugged(plugged):
+    """What to show of a gw_link.HostSetting: "setting" (a key of HOSTS),
+    "name", "text" and "fault"."""
+    code = f"code {plugged.code}" + (f", {CODES[plugged.code]}" if plugged.code in CODES else "")
+    if plugged.in_use == gl.HOST_NEXT:
+        texts = {gl.HOST_IN_RESET: "The Next is off, or being reset.",
+                 gl.HOST_NO_CODE: "The Next hasn't asked for a disc controller. The board does "
+                                  "nothing on its bus.",
+                 gl.HOST_TOLD_IDLE: "The Next wants no disc controller.",
+                 gl.HOST_NOT_BUILT: f"The Next asks for a controller ({code}) that this firmware "
+                                    "doesn't have yet."}
+    elif plugged.in_use == gl.HOST_BUS1MHZ:
+        texts = {gl.HOST_IN_RESET: "The BBC is off, or being reset.",
+                 gl.HOST_RUNNING: "The 8271 and the 1770 are on its bus.",
+                 gl.HOST_WRONG: "FAULT: this isn't the BBC's 1 MHz bus, so the board has let go of "
+                                "it until the next reset. Choose the right setting, or if it is the "
+                                "BBC, look at the /IORQ lead."}
+    else:
+        texts = {gl.HOST_NOT_BUILT: "This firmware has no 1541 yet. The board does nothing on "
+                                    "the bus."}
+    text = texts.get(plugged.state, f"State {plugged.state}.")
+    if plugged.setting != plugged.in_use:
+        text += f" From the next restart: {_plug_name(plugged.setting)}."
+    key = next((k for k, (number, _) in HOSTS.items() if number == plugged.setting), "")
+    return {"setting": key, "name": _plug_name(plugged.in_use), "text": text,
+            "fault": plugged.state == gl.HOST_WRONG}
+
+
+def _plug_name(number):
+    return HOST_NAMES.get(number, f"host {number}")
+
+
 def describe(status):
     """What to show of a gw_link.HostbusInfo: "level" (free, mine, other or
-    fault), "short" (a few words), "title", "text", "chips" and "counts"."""
+    fault), "short" (a few words), "title", "text", "chips", "counts", and
+    "plugged": describe_plugged(), or None from older firmware."""
     who = owner_name(status, status.owner)
     mine = status.owner == status.asker
     in_use = bool(status.flags & gl.HBF_IN_USE)
@@ -82,8 +127,12 @@ def describe(status):
         level = "fault"
         text += (f" FAULT: the board has missed accesses to the BBC's bus, {status.overruns} "
                  "times or more.")
-    return {"level": level, "short": short, "title": title, "text": text,
-            "chips": [{"name": "8271", "text": describe_chip(status.chip_8271)},
+    plugged = describe_plugged(status.plugged) if status.plugged else None
+    if plugged and plugged["fault"]:
+        level = "fault"
+    bbc = not plugged or status.plugged.in_use == gl.HOST_BUS1MHZ
+    return {"level": level, "short": short, "title": title, "text": text, "plugged": plugged,
+            "chips": [] if not bbc else [{"name": "8271", "text": describe_chip(status.chip_8271)},
                       {"name": "1770", "text": describe_chip(status.chip_1770)}],
             "counts": f"Since power-on: {status.handovers} hand-overs, "
                       f"{status.resets} resets of the BBC"}

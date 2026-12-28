@@ -90,7 +90,7 @@ SEL      = A7 * /A6 * /A5 * /A4 * /CNPGFC               ; &FC80–&FC8F (A3 goes
 
 **Written and simulated** (27 December 2026) with Acorn's published timings: `hardware/master-rig/`. No chip has been programmed yet.
 
-- **No mode code at reset.** A0–A3 come straight from the bus, not through the GAL, so the rig's firmware image is fixed: both chips in one page. /RESET from the Master resets both.
+- **No mode code at reset.** A0–A3 come straight from the bus, not through the GAL, so they are never read as one. **The board has to be told once that it is on the 1 MHz bus** (28 December 2026): `gwl_image.py host 1mhz --serial …`, or step 1 of gwl_image's window, or the MODE button (two blinks). It keeps that in flash. As it comes, it is set to a Spectrum Next and does nothing on the bus (`hardware/greaseweazle-next/STUDY.md` §3). Both chips are in one page. /RESET from the Master resets both.
 - **One PLD build serves both chips.** The 1770 needs no second build.
 - **Data timing** (Acorn's Application Note 003, page 8): write data is steady from 150 ns after 1MHzE rises until 50 ns after it falls, so the PIO takes it partway through /WR. **Read data must stay on the bus for 30 ns after 1MHzE falls,** so the PIO keeps driving for a moment after /RD rises. Check both in step 2 (§8).
 

@@ -107,6 +107,25 @@ async function main()
 			await page.screenshot({ path: process.env.GWL_SHOT + "-host-bbc.png" });
 		}
 
+		// What the board is plugged into, once the BBC has let the drive go
+		check("plugged into a BBC", (await page.textContent("#plug-text")).startsWith("The 8271 and the 1770 are on its bus"), await page.textContent("#plug-text"));
+		check("nothing to set yet", await page.isDisabled("#btn-plug"));
+		await page.selectOption("#sel-plug", "next");
+		await page.waitForTimeout(1200);
+		check("the choice stays while the page asks", (await page.inputValue("#sel-plug")) === "next" && !(await page.isDisabled("#btn-plug")));
+		await page.waitForFunction(() => document.querySelector("#host-pill").classList.contains("free"), null, { timeout: 30000 });
+		await page.click("#btn-plug");
+		await page.waitForFunction(() => /Set to: Spectrum Next/.test(document.querySelector("#gw-banner").textContent), null, { timeout: 10000 });
+		check("disconnected while it restarts", !(await page.isVisible("#host-box")));
+		await page.click("#btn-connect");
+		await page.waitForFunction(() => /^The Next/.test(document.querySelector("#plug-text").textContent));
+		check("set, and no BBC", (await page.textContent("#plug-text")).includes("does nothing on its bus") && (await page.textContent("#host-chips")) === "");
+		await page.waitForFunction(() => /good|warn|bad/.test(document.querySelector("#drive-banner").className));
+		if (process.env.GWL_SHOT)
+		{
+			await page.screenshot({ path: process.env.GWL_SHOT + "-plugged.png" });
+		}
+
 		// The demo disc, as a user would: connect, read, save.
 		await page.selectOption("#sel-device", "simulated");
 		check("changing Greaseweazle is flagged", (await page.textContent("#gw-banner")).includes("Still connected"));
