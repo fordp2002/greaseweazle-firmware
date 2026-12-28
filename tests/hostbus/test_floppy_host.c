@@ -336,6 +336,7 @@ static void test_1770(bool_t mfm)
 {
     unsigned int i, last = mfm ? 15 : 9;
     uint8_t want[256];
+    uint32_t sum;
 
     doing = mfm ? "1770 MFM" : "1770 FM";
     new_disc(mfm);
@@ -354,6 +355,28 @@ static void test_1770(bool_t mfm)
           && (heard_1770.size == 0) && (heard_1770.arrived == 0));
     CHECK((data_1770[0] == 61) && (data_1770[2] <= last)
           && (data_1770[3] == 1));
+    /* A bad one is read as it is, with the CRC that it has. */
+    for (i = 0; i <= last; i++)
+        td_spoil(&disc()->track[1][61], i, 0x0c);
+    flux_forget();
+    memset(data_1770, 0, sizeof(data_1770));
+    ask_1770(WD1770_OP_READ_ID, mfm, 0, 0);
+    CHECK(run_1770(500, 0) && (heard_1770.result == WD1770_CRC));
+    CHECK((data_1770[0] == 61) && (data_1770[3] == 1));
+    sum = mfm ? 0xcdb4 : 0xffff; /* after three &A1s */
+    for (i = 0; i < 7; i++) {
+        unsigned int b;
+        sum ^= (i ? data_1770[i - 1] : 0xfe) << 8;
+        for (b = 0; b < 8; b++)
+            sum = (sum << 1) ^ ((sum & 0x8000) ? 0x11021 : 0);
+    }
+    CHECK(sum == 0x1021); /* only its last bit is wrong */
+    ask_1770(WD1770_OP_VERIFY, mfm, 61, 0);
+    CHECK(run_1770(1500, 0)
+          && (heard_1770.result == (WD1770_NOT_FOUND | WD1770_CRC))
+          && (took > 1000000));
+    new_disc(mfm);
+    at(1, 61);
 
     memset(data_1770, 0, sizeof(data_1770));
     ask_1770(WD1770_OP_READ, mfm, 61, last);

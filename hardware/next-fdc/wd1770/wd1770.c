@@ -13,6 +13,7 @@
 /* The commands, by their top bits */
 #define RESTORE      0x00
 #define SEEK         0x10
+#define STEP         0x20
 #define STEP_IN      0x40
 #define STEP_OUT     0x60
 #define WRITE_SECTOR 0xa0
@@ -35,6 +36,8 @@
 #define IDLE_TURNS    10
 #define SETTLE_US     30000
 #define FIRST_BYTE_US 704   /* 22 bytes, or 11 in single density */
+#define FIRST_BYTES   11    /* the processor's time for the first one, */
+#define TRACK_BYTES   3     /* and in WRITE_TRACK */
 #define REFUSAL_US    20
 #define CATCH_UP_US   2
 #define GAP_US        3     /* /NMI works by its edge: DRQ and INTRQ share it */
@@ -51,20 +54,12 @@ static uint32_t byte_us(const wd1770_t *chip)
 	return chip->mfm ? 32 : 64;
 }
 
-/* A byte at a time, without a table: the RP2350 has other things to do. */
-static uint32_t crc(uint32_t so_far, uint32_t byte)
-{
-	uint32_t x = (so_far >> 8 ^ byte) & 0xff;
-
-	x ^= x >> 4;
-	return (so_far << 8 ^ x << 12 ^ x << 5 ^ x) & 0xffff;
-}
-
 static void motor(wd1770_t *chip, bool on)
 {
 	if (chip->motor != on)
 	{
 		chip->motor = on;
+		chip->at_speed = 0;
 		chip->host->motor(chip->host->context, on);
 	}
 }
@@ -81,6 +76,16 @@ static void drq(wd1770_t *chip, uint32_t now, bool on)
 		chip->quiet = now;
 	}
 	chip->status = on ? chip->status | WD1770_DRQ : chip->status & ~WD1770_DRQ;
+}
+
+/* The status has been read, or a command loaded. */
+static void intrq_read(wd1770_t *chip, uint32_t now)
+{
+	if (chip->intrq && !chip->forced)
+	{
+		chip->intrq = false;
+		chip->quiet = now;
+	}
 }
 
 static void finish(wd1770_t *chip, uint32_t bits)
@@ -123,12 +128,12 @@ static void move_head(wd1770_t *chip)
 	wd1770_request_t *request = &chip->request;
 	uint32_t kind = chip->command & 0xf0;
 
-	chip->status |= WD1770_SPUN_UP;
 	request->to_track0 = kind == RESTORE;
 	request->step_us = step_us[chip->command & 3];
 	if (kind == RESTORE)
 	{
 		request->steps = -255;
+		chip->data = 0;
 	}
 	else if (kind == SEEK)
 	{
@@ -148,22 +153,22 @@ static void move_head(wd1770_t *chip)
 	{
 		chip->inwards = request->steps > 0;
 	}
+	/* A single step out from track 0 isn't made. The register is put right,
+	 * whether it was to be updated or not. */
+	if (kind >= STEP && !chip->inwards && (chip->host->inputs(chip->host->context) & WD1770_TRACK0))
+	{
+		request->steps = 0;
+		chip->track = 0;
+	}
 	start(chip, WD1770_OP_SEEK, WD1770_SEEKING);
 }
 
 static void head_moved(wd1770_t *chip, uint32_t now)
 {
-	bool restore = chip->request.to_track0;
-	bool at_0 = (chip->host->inputs(chip->host->context) & WD1770_TRACK0) != 0;
-	uint32_t kind = chip->command & 0xf0;
-
-	if (restore && chip->result != 0)
-	{
-		finish(chip, WD1770_NOT_FOUND);
-		return;
-	}
-	/* However many steps were asked for, the edge of the disc is track 0. */
-	if (restore || (at_0 && chip->request.steps < 0 && (kind == SEEK || (kind & UPDATE))))
+	/* A RESTORE that never finds track 0 has counted 255 steps down to it, and
+	 * ends like any other: only verifying can tell. A SEEK that comes to track 0
+	 * too soon stops there. */
+	if (chip->request.to_track0 || (chip->result & WD1770_TRACK0))
 	{
 		chip->track = 0;
 	}
@@ -209,27 +214,6 @@ static void begin_data(wd1770_t *chip, uint32_t now)
 	}
 }
 
-/* The six bytes that READ ADDRESS gives end with the ID's CRC. */
-static void complete_id(wd1770_t *chip)
-{
-	uint32_t sum = 0xffff;
-
-	for (int i = 0; chip->mfm && i < 3; i++)
-	{
-		sum = crc(sum, 0xa1);
-	}
-	sum = crc(sum, 0xfe);
-	for (int i = 0; i < 4; i++)
-	{
-		sum = crc(sum, chip->buffer[i]);
-	}
-	chip->buffer[4] = sum >> 8;
-	chip->buffer[5] = sum & 0xff;
-	chip->sector = chip->buffer[0];
-	chip->size = 6;
-	chip->arrived = 6;
-}
-
 static void data_done(wd1770_t *chip, uint32_t now)
 {
 	bool sector = (chip->command & 0xc0) == 0x80;
@@ -272,9 +256,11 @@ static bool line_is_free(const wd1770_t *chip, uint32_t now)
 
 static void reading(wd1770_t *chip, uint32_t now)
 {
-	if (chip->reported && chip->size == 0 && chip->request.op == WD1770_OP_READ_ID && chip->result == 0)
+	if (chip->reported && chip->size == 0 && chip->request.op == WD1770_OP_READ_ID && !(chip->result & WD1770_NOT_FOUND))
 	{
-		complete_id(chip);
+		chip->sector = chip->buffer[0];
+		chip->size = 6;
+		chip->arrived = 6;
 	}
 	if (chip->position < chip->arrived)
 	{
@@ -300,20 +286,21 @@ static void take_byte(wd1770_t *chip, uint32_t now)
 {
 	bool late = (chip->status & WD1770_DRQ) != 0;
 
-	if (late && chip->position == 0)
-	{
-		chip->host->cancel(chip->host->context);
-		drq(chip, now, false);
-		/* INTRQ comes a moment later, so that /NMI has its edge. */
-		chip->result = WD1770_LOST;
-		chip->reported = true;
-		return;
-	}
 	chip->status |= late ? WD1770_LOST : 0;
 	chip->buffer[chip->position++] = late ? 0 : chip->data;
 	chip->arrived = chip->position;
 	drq(chip, now, chip->position < chip->size);
 	next_byte(chip, now);
+}
+
+/* The first byte hasn't come: nothing is written. */
+static void give_up(wd1770_t *chip, uint32_t now)
+{
+	chip->host->cancel(chip->host->context);
+	drq(chip, now, false);
+	/* INTRQ comes a moment later, so that /NMI has its edge. */
+	chip->result = WD1770_LOST;
+	chip->reported = true;
 }
 
 static void writing(wd1770_t *chip, uint32_t now)
@@ -326,11 +313,19 @@ static void writing(wd1770_t *chip, uint32_t now)
 			data_done(chip, now);
 		}
 	}
-	else if (chip->size > 0 && !chip->asked)
+	else if (chip->size > 0 && !chip->asked && now - chip->quiet >= GAP_US)
 	{
 		chip->asked = true;
 		chip->due = now + FIRST_BYTE_US;
+		chip->first = now + byte_us(chip) * (chip->request.op == WD1770_OP_WRITE ? FIRST_BYTES : TRACK_BYTES);
 		drq(chip, now, true);
+	}
+	else if (chip->size > 0 && chip->position == 0 && (chip->status & WD1770_DRQ))
+	{
+		if (reached(now, chip->first))
+		{
+			give_up(chip, now);
+		}
 	}
 	else if (chip->position < chip->size && reached(now, chip->due) && ((chip->status & WD1770_DRQ) || now - chip->quiet >= GAP_US))
 	{
@@ -357,7 +352,7 @@ static void spun_up(wd1770_t *chip, uint32_t now)
 	}
 }
 
-static void force(wd1770_t *chip, uint32_t now, uint32_t value)
+static void force(wd1770_t *chip, uint32_t value)
 {
 	if (chip->phase == WD1770_IDLE)
 	{
@@ -370,13 +365,25 @@ static void force(wd1770_t *chip, uint32_t now, uint32_t value)
 		{
 			chip->host->cancel(chip->host->context);
 		}
-		drq(chip, now, false);
+		/* The other bits stay, DRQ too. */
 		chip->status &= ~WD1770_BUSY;
 		chip->phase = WD1770_IDLE;
 	}
 	chip->turns = 0;
-	chip->intrq = (value & AT_ONCE) != 0;
-	chip->forced = chip->intrq;
+	if (value & AT_ONCE)
+	{
+		chip->intrq = true;
+		chip->forced = true;
+	}
+	else if (!chip->forced)
+	{
+		chip->intrq = false;
+	}
+	else if ((value & 0x0f) == 0)
+	{
+		/* It only lets the next command, or a read of the status, end it. */
+		chip->forced = false;
+	}
 	chip->each_index = (value & AT_INDEX) != 0;
 }
 
@@ -390,7 +397,7 @@ static void command(wd1770_t *chip, uint32_t now, uint32_t value)
 	}
 	if ((value & 0xf0) == FORCE)
 	{
-		force(chip, now, value);
+		force(chip, value);
 		return;
 	}
 	if (chip->phase != WD1770_IDLE)
@@ -399,9 +406,9 @@ static void command(wd1770_t *chip, uint32_t now, uint32_t value)
 	}
 	chip->command = value;
 	chip->type1 = !(value & 0x80);
+	drq(chip, now, false);
 	chip->status = WD1770_BUSY;
-	chip->intrq = false;
-	chip->forced = false;
+	intrq_read(chip, now);
 	chip->each_index = false;
 	chip->turns = 0;
 	motor(chip, true);
@@ -454,7 +461,7 @@ void wd1770_was_read(wd1770_t *chip, uint32_t now, uint32_t number)
 {
 	if ((number & 3) == WD1770_STATUS)
 	{
-		chip->intrq = chip->forced;
+		intrq_read(chip, now);
 	}
 	else if ((number & 3) == WD1770_DATA && !chip->type1)
 	{
@@ -481,12 +488,12 @@ void wd1770_write(wd1770_t *chip, uint32_t now, uint32_t number, uint8_t value)
 		break;
 		case WD1770_TRACK:
 		{
-			chip->track = value;
+			chip->track = chip->phase == WD1770_IDLE ? value : chip->track;
 		}
 		break;
 		case WD1770_SECTOR:
 		{
-			chip->sector = value;
+			chip->sector = chip->phase == WD1770_IDLE ? value : chip->sector;
 		}
 		break;
 		default:
@@ -569,6 +576,7 @@ void wd1770_index(wd1770_t *chip, uint32_t now)
 	}
 	if (chip->phase == WD1770_SPINNING && ++chip->turns == SPIN_UP_TURNS)
 	{
+		chip->at_speed = WD1770_SPUN_UP;
 		spun_up(chip, now);
 	}
 	else if (chip->phase == WD1770_IDLE && chip->motor && ++chip->turns == IDLE_TURNS)

@@ -170,7 +170,7 @@ static void seek(track_disc_t *disc, uint32_t now)
 		int32_t to = (int32_t)drive->head + steps;
 
 		drive->head = to < 0 ? 0 : to >= TD_TRACKS ? TD_TRACKS - 1 : to;
-		done(disc, 0);
+		done(disc, to < 0 ? WD1770_TRACK0 : 0);
 	}
 }
 
@@ -204,6 +204,12 @@ static void id_passed(track_disc_t *disc)
 	{
 		return;
 	}
+	if (disc->request.op == WD1770_OP_READ_ID)
+	{
+		memcpy(disc->request.data, disc->id, 6);
+		done(disc, disc->crc != 0 ? WD1770_CRC : 0);
+		return;
+	}
 	if (disc->crc != 0)
 	{
 		disc->bad_id = true;
@@ -214,12 +220,6 @@ static void id_passed(track_disc_t *disc)
 	disc->count = 0;
 	switch (disc->request.op)
 	{
-		case WD1770_OP_READ_ID:
-		{
-			memcpy(disc->request.data, disc->id, 4);
-			done(disc, 0);
-		}
-		break;
 		case WD1770_OP_VERIFY:
 		{
 			done(disc, 0);
@@ -485,7 +485,7 @@ static void byte_passes(track_disc_t *disc, td_track_t *track, uint32_t position
 	{
 		read_byte(disc, track->byte[position]);
 	}
-	if (disc->busy && disc->indexes >= GIVE_UP && disc->state == LOOKING)
+	if (disc->busy && disc->indexes >= GIVE_UP + (op == WD1770_OP_VERIFY) && disc->state == LOOKING)
 	{
 		done(disc, WD1770_NOT_FOUND | (disc->bad_id ? WD1770_CRC : 0));
 	}

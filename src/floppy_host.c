@@ -397,7 +397,7 @@ void floppy_host_1770_start(const wd1770_request_t *request)
     switch (request->op) {
     case WD1770_OP_READ:        c->op = FDC_CHIP_READ; break;
     case WD1770_OP_WRITE:       c->op = FDC_CHIP_WRITE; break;
-    case WD1770_OP_READ_ID:     c->op = FDC_CHIP_IDS; break;
+    case WD1770_OP_READ_ID:     c->op = FDC_CHIP_ADDRESS; break;
     case WD1770_OP_READ_TRACK:  c->op = FDC_CHIP_READ_TRACK; break;
     case WD1770_OP_WRITE_TRACK: c->op = FDC_CHIP_WRITE_TRACK; break;
     default:                    c->op = FDC_CHIP_VERIFY; break;
@@ -414,7 +414,7 @@ void floppy_host_1770_poll(unsigned int given,
     __sync_synchronize(); /* the bytes first */
     c->given = given;
     progress->over = host_job_over();
-    if (!host.writes && (c->op != FDC_CHIP_IDS))
+    if (!host.writes)
         progress->arrived = c->arrived;
     __sync_synchronize(); /* the bytes after */
     progress->size = c->size;

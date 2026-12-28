@@ -35,6 +35,7 @@ static bool chip_wanted(const fdc_chip_job_t *c, const fdc_id_t *id)
 	switch (c->op)
 	{
 		case FDC_CHIP_IDS:
+		case FDC_CHIP_ADDRESS:
 		{
 			return true;
 		}
@@ -102,6 +103,12 @@ static bool chip_id(fdc_chip_job_t *c, bool *found, bool *bad_id)
 	if (!chip_wanted(c, id))
 	{
 		return false;
+	}
+	if (c->op == FDC_CHIP_ADDRESS)
+	{
+		memcpy(c->data, sec.idbuf, 6);
+		c->result = id->crc_ok ? 0 : FDC_CHIP_CRC;
+		return true;
 	}
 	if (!id->crc_ok)
 	{
@@ -190,7 +197,7 @@ static void chip_search(fdc_chip_job_t *c)
 			armed = false;
 			fdc_job.late_writes++;
 		}
-		if ((idx.count >= from + CHIP_GIVE_UP) && (c->arrived == 0 || c->op == FDC_CHIP_IDS))
+		if ((idx.count >= from + CHIP_GIVE_UP + (c->op == FDC_CHIP_VERIFY ? 1u : 0u)) && (c->arrived == 0 || c->op == FDC_CHIP_IDS))
 		{
 			c->result = FDC_CHIP_NOT_FOUND | (bad_id ? FDC_CHIP_CRC : 0);
 			break;

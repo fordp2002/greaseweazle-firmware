@@ -493,7 +493,9 @@ static void test_force(void)
 	rd(STATUS);
 	check(acorn1770_nmi(&board), "and reading the status doesn't end it");
 	wr(COMMAND, 0xd0);
-	check(!acorn1770_nmi(&board), "&D0 does");
+	check(acorn1770_nmi(&board), "nor does &D0,");
+	rd(STATUS);
+	check(!acorn1770_nmi(&board), "but the next read after it");
 	wr(COMMAND, 0xd4);
 	for (uint32_t i = 0; i < 1000; i++)
 	{
@@ -511,6 +513,189 @@ static void test_force(void)
 	run_for(1000);
 	wr(0, 0);
 	check(!disc.busy && !acorn1770_nmi(&board) && !(rd(STATUS) & WD1770_BUSY), "a reset stops a command");
+}
+
+/* --- What Western Digital's data sheet of 1986 says ----------------------- */
+
+/* A command that doesn't wait for the motor, and moves no bytes: its status */
+static int32_t quietly(uint8_t value)
+{
+	uint32_t from = now;
+
+	run_for(10);
+	wr(COMMAND, value);
+	while (now - from < 3000000)
+	{
+		run_for(1);
+		if (acorn1770_nmi(&board))
+		{
+			return rd(STATUS) & ~WD1770_INDEX;
+		}
+	}
+	return -1;
+}
+
+static void test_sheet_head(void)
+{
+	uint32_t from;
+	int32_t status;
+
+	set_up(false);
+	wr(DATA, 0x55);
+	status = quietly(0x08);
+	check(status == (WD1770_MOTOR | WD1770_TRACK0), "not spun up, if nothing waited for it: %02X", (unsigned)status);
+	check(rd(DATA) == 0 && rd(TRACK) == 0, "a restore clears the data register too");
+	wr(TRACK, 9);
+	status = quietly(0x68);
+	check(rd(TRACK) == 0 && disc.drive[0].head == 0, "a step out at track 0 puts the register right, updating or not");
+	from = now;
+	quietly(0x6b);
+	check(now - from < 1000, "and takes no step: %u", (unsigned)(now - from));
+	disc.drive[0].head = 1;
+	wr(TRACK, 5);
+	quietly(0x78);
+	check(rd(TRACK) == 4 && disc.drive[0].head == 0, "but one that comes to track 0 doesn't");
+	disc.drive[0].head = 1;
+	wr(TRACK, 5);
+	wr(DATA, 4);
+	quietly(0x18);
+	check(rd(TRACK) == 4 && disc.drive[0].head == 0, "nor a seek whose last step it is");
+	disc.drive[0].head = 1;
+	wr(TRACK, 5);
+	wr(DATA, 3);
+	quietly(0x18);
+	check(rd(TRACK) == 0 && rd(DATA) == 3 && disc.drive[0].head == 0, "a seek with a step left does");
+	disc.drive[0].head = 0;
+	wr(TRACK, 3);
+	wr(DATA, 5);
+	quietly(0x18);
+	check(rd(TRACK) == 5 && disc.drive[0].head == 2, "and stepping in from track 0 is as usual");
+
+	/* No drive: track 0 is never seen. */
+	wr(0, 0x28);
+	wr(TRACK, 40);
+	from = now;
+	status = quietly(0x08);
+	check(status == WD1770_MOTOR && rd(TRACK) == 0 && now - from > 255 * 6000, "a restore that fails says so only if it verifies: %02X", (unsigned)status);
+	wr(COMMAND, 0x0c);
+	run_for(255 * 6000 + 1000);
+	disc.drive[0].head = 7;
+	wr(0, FM_0);
+	while (!acorn1770_nmi(&board) && now - from < 6000000)
+	{
+		run_for(1);
+	}
+	status = rd(STATUS) & ~WD1770_INDEX;
+	check(status == (WD1770_MOTOR | WD1770_NOT_FOUND), "and then it does: %02X", (unsigned)status);
+
+	wr(TRACK, 8);
+	wr(DATA, 8);
+	from = disc.turns;
+	status = quietly(0x1c);
+	check((status & WD1770_NOT_FOUND) && disc.turns - from >= 6 && disc.turns - from <= 7, "a verify takes six index pulses to fail: %u", (unsigned)(disc.turns - from));
+	command(0xd0, false);
+	wr(0, 0);
+	wr(0, FM_0);
+	command(0x00, false);
+	check(rd(STATUS) & WD1770_SPUN_UP, "spun up, after waiting for it");
+	run_for(3000000);
+	status = quietly(0x08);
+	check(!(status & WD1770_SPUN_UP), "but not once the motor has stopped: %02X", (unsigned)status);
+}
+
+static void test_sheet_force(void)
+{
+	uint8_t status;
+
+	set_up(false);
+	wr(TRACK, 7);
+	wr(SECTOR, 2);
+	command(0x80, false);
+	run_for(10);
+	wr(COMMAND, 0xd8);
+	rd(STATUS);
+	wr(COMMAND, 0x80);
+	check(acorn1770_nmi(&board), "&D8's interrupt outlives the next command");
+	while (!wd1770_drq(&board.chip))
+	{
+		run_for(1);
+	}
+	wr(TRACK, 33);
+	wr(SECTOR, 44);
+	check(rd(TRACK) == 7 && rd(SECTOR) == 2, "the track and sector registers aren't loaded while busy");
+	status = rd(STATUS);
+	check(status == (WD1770_MOTOR | WD1770_BUSY | WD1770_DRQ), "a read, with a byte ready: %02X", status);
+	wr(COMMAND, 0xd0);
+	check(rd(STATUS) == (status & ~WD1770_BUSY), "a forced interrupt ends BUSY, and leaves the other bits");
+	check(acorn1770_nmi(&board) && !wd1770_intrq(&board.chip), "DRQ too, but &D8's interrupt is over");
+	wr(TRACK, 33);
+	check(rd(TRACK) == 33, "and then they are loaded");
+	rd(DATA);
+	check(!acorn1770_nmi(&board), "the byte is taken");
+	wr(COMMAND, 0xd0);
+	check(!(rd(STATUS) & WD1770_DRQ) && (rd(STATUS) & WD1770_SPUN_UP), "with nothing going on it brings type I's status");
+}
+
+static void test_sheet_address(bool mfm)
+{
+	td_track_t *track = &disc.drive[0].track[0][7];
+	int32_t status;
+	uint32_t sum = 0xffff;
+
+	set_up(mfm);
+	for (uint32_t s = 0; s < (mfm ? 16u : 10u); s++)
+	{
+		td_spoil(track, s, 0x0c);
+	}
+	wr(SECTOR, 99);
+	status = command(0xc0, false);
+	check(status == (WD1770_MOTOR | WD1770_CRC) && moved == 6 && rd(SECTOR) == bytes[0], "a bad ID is read as it is: %02X", (unsigned)status);
+	for (int i = mfm ? -4 : -1; i < 6; i++)
+	{
+		uint32_t byte = i < -1 ? 0xa1 : i < 0 ? 0xfe : bytes[i];
+
+		for (int b = 7; b >= 0; b--)
+		{
+			sum = (sum << 1 ^ ((sum >> 15 ^ byte >> b) & 1 ? 0x1021 : 0)) & 0xffff;
+		}
+	}
+	check(sum != 0, "with the CRC that is on the disc");
+}
+
+/* The first byte so long after DRQ. True if it was in time. */
+static bool first_byte(uint8_t value, uint32_t us)
+{
+	uint8_t status;
+
+	wr(COMMAND, value);
+	while (!wd1770_drq(&board.chip))
+	{
+		run_for(1);
+	}
+	run_for(us);
+	wr(DATA, 0x4e);
+	run_for(100);
+	status = rd(STATUS);
+	check((status & WD1770_BUSY) || (status & WD1770_LOST), "a late first byte is lost data: %02X", status);
+	if (status & WD1770_BUSY)
+	{
+		wr(COMMAND, 0xd0);
+		run_for(10);
+		rd(DATA);
+	}
+	return (status & WD1770_BUSY) != 0;
+}
+
+static void test_sheet_first_byte(bool mfm)
+{
+	uint32_t byte = mfm ? 32 : 64;
+
+	set_up(mfm);
+	wr(TRACK, 7);
+	wr(SECTOR, 3);
+	command(0x80, false);
+	check(first_byte(0xa0, 11 * byte - 5) && !first_byte(0xa0, 11 * byte + 5), "a write waits eleven bytes for its first");
+	check(first_byte(0xf0, 3 * byte - 5) && !first_byte(0xf0, 3 * byte + 5), "a write track waits three");
 }
 
 static void test_master_latch(void)
@@ -550,6 +735,13 @@ int main(int argc, char **argv)
 		}
 	}
 	test_force();
+	test_sheet_head();
+	test_sheet_force();
+	for (int mfm = 0; mfm < 2; mfm++)
+	{
+		test_sheet_address(mfm);
+		test_sheet_first_byte(mfm);
+	}
 	test_master_latch();
 	check(least_gap >= 3, "/NMI is high for 3 us before each edge: %u", (unsigned)least_gap);
 	printf("%u checks, %u failed\n", (unsigned)checks, (unsigned)failures);

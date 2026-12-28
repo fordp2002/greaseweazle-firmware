@@ -66,8 +66,8 @@ enum wd1770_op
 	WD1770_OP_WRITE_TRACK   /* the same, with the chip's codes for marks and CRCs */
 };
 
-/* What the disc is to do. The ends of VERIFY, READ, WRITE and READ_ID, if
- * nothing is found, are the fifth index pulse. */
+/* What the disc is to do. The ends of READ, WRITE and READ_ID, if nothing is
+ * found, are the fifth index pulse, and of VERIFY the sixth. */
 struct wd1770_request
 {
 	wd1770_op_t op;
@@ -109,20 +109,22 @@ struct wd1770
 	wd1770_request_t request;
 	wd1770_phase_t phase;
 	uint32_t due;           /* when the next byte is, or the head has settled */
-	uint32_t quiet;         /* when DRQ last went off */
+	uint32_t first;         /* when a write's first byte must have come */
+	uint32_t quiet;         /* when DRQ or INTRQ last went off */
 	bool type1;             /* the status is a type I command's */
 	bool mfm;
 	bool held;              /* /MR is low */
 	bool motor;
 	bool inwards;           /* the last step's direction */
 	bool intrq;
-	bool forced;            /* and only another command ends it */
+	bool forced;            /* and only &D0 lets it end */
 	bool each_index;        /* INTRQ at every index pulse */
 	uint8_t status;
 	uint8_t command;
 	uint8_t track;
 	uint8_t sector;
 	uint8_t data;
+	uint8_t at_speed;       /* WD1770_SPUN_UP once six turns were waited for */
 	uint8_t turns;          /* index pulses counted */
 	bool asked;             /* for the first byte of a write */
 	uint16_t position;      /* bytes passed to the processor, or from it */
@@ -154,6 +156,7 @@ static inline uint8_t wd1770_peek(const wd1770_t *chip, uint32_t number)
 
 			if (chip->type1)
 			{
+				status |= chip->at_speed;
 				status |= chip->host->inputs(chip->host->context) & (WD1770_TRACK0 | WD1770_INDEX | WD1770_PROTECTED);
 			}
 			return status;
@@ -211,7 +214,10 @@ void wd1770_found(wd1770_t *chip, uint32_t size);
 void wd1770_arrived(wd1770_t *chip, uint32_t count);
 
 /* From the disc: it is done. WD1770_CRC and WD1770_DELETED, or
- * WD1770_NOT_FOUND (with WD1770_CRC, if there were only bad IDs), or 0. */
+ * WD1770_NOT_FOUND (with WD1770_CRC, if there were only bad IDs), or 0. After a
+ * SEEK, WD1770_TRACK0 if it came there with steps left. A READ_ID puts all six
+ * bytes of the ID in the buffer first, its CRC as it is on the disc, and
+ * WD1770_CRC if that is wrong. A VERIFY gives up at the sixth index pulse. */
 void wd1770_report(wd1770_t *chip, uint8_t result);
 
 #endif

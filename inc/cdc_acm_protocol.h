@@ -415,7 +415,8 @@ struct packed gw_hostbus_chip {
     uint8_t cylinder;      /* where the controller has its head */
     uint8_t sector;        /* reads and writes: the first one's number */
     uint8_t result;        /* HBS_DONE: as the chip's own result (8271) or
-                            * status (1770) has it. 0 is good */
+                            * status (1770) has it. 0 is good. &04 after a
+                            * 1770's seek: track 0 came too soon */
 };
 struct packed gw_hostbus_info {
     uint8_t api_version;   /* 1 */

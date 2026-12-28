@@ -108,6 +108,7 @@ static struct {
     bool_t seeks;                /* and what kind it is */
     uint32_t step_us;
     int head_was;                /* before the seek */
+    bool_t stopped;              /* it came to track 0 with steps left */
     uint32_t given;              /* bytes of the 1770's write so far */
     bool_t winding;              /* hostbus_wind_up() */
     time_t wound;
@@ -598,6 +599,7 @@ static void begin(int drive, int steps, bool_t to_track0, bool_t writes)
     int to = hb.head[hb.owner][drive] + steps;
 
     hb.head_was = hb.head[hb.owner][drive];
+    hb.stopped = hb.seeks && !to_track0 && (to < 0);
     if (hb.seeks) {
         if (to_track0) {
             to = 0;
@@ -649,7 +651,8 @@ static void in_place(void)
 {
     if (hb.seeks) {
         /* TRACK 0 has been in the inputs since begin(). */
-        answer_one(hb.owner, 0);
+        answer_one(hb.owner, ((hb.owner == HB_1770) && hb.stopped)
+                   ? WD1770_TRACK0 : 0);
         hb.state = HB_IDLE;
         return;
     }

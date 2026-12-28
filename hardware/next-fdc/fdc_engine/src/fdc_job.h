@@ -181,6 +181,7 @@ struct FDC_PACKED fdc_info
 #define FDC_CHIP_WRITE			3
 #define FDC_CHIP_READ_TRACK	4
 #define FDC_CHIP_WRITE_TRACK	5
+#define FDC_CHIP_ADDRESS		6	/* the next ID, good or bad, all six bytes */
 
 /* Results: the WD1770's status bits. */
 #define FDC_CHIP_DELETED		0x20
@@ -200,7 +201,8 @@ typedef struct
 	bool deleted;			/* write: with a deleted data mark */
 	uint8_t count;			/* IDs: how many, */
 	bool at_index;			/* and only after the next index pulse */
-	uint8_t *data;			/* room for a sector, a track, or 4 bytes an ID */
+	uint8_t *data;			/* room for a sector, a track, 4 bytes an ID, or
+									 * 6 for ADDRESS */
 	/* From core 0, during it. */
 	volatile uint32_t given;	/* writes: bytes that are in data */
 	/* From core 1, during it. The result counts once the job is done. */
