@@ -39,7 +39,7 @@ Everything else is **answered**. In practice that means reading information abou
 
 | No. | Command | While another bus has the board | Why |
 |---|---|---|---|
-| 0 | GET_INFO | **Answered**, every index | Reads only. ⚠ See §5 for GETINFO_CURRENT_DRIVE (7) and GETINFO_DRIVE (8+) |
+| 0 | GET_INFO | **Answered**, every index | Reads only. In the Master rig's image, index 66 says who has the drive. ⚠ See §5 for GETINFO_CURRENT_DRIVE (7) and GETINFO_DRIVE (8+) |
 | 1 | UPDATE (main firmware form) | Refused | Rewrites the firmware |
 | 2 | SEEK | Refused | Steps the drive |
 | 3 | HEAD | Refused | Changes the side |
