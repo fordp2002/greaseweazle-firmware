@@ -186,7 +186,7 @@ The BBC moves every byte by an NMI: 64 µs a byte in FM.
   - Read: the engine reads the whole sector into RAM, then the 8271 model hands it out at the FM byte rate, one NMI a byte.
   - Write: the model collects the bytes, one NMI a byte, then the engine writes the sector at its next pass under the head.
   - This costs about a revolution per sector, which is fine for development.
-- **Phase 2, streaming.** Bytes are handed over as the disc gives them, and written as they come, as a real 8271 does. It is needed for exact timing and for copy-protected discs. It matches the "double-buffered Write Sectors FDC" already on the future-work list.
+- **Phase 2, streaming. Done for the 8271, on the rig, 30 December 2026** (results in `MASTER_RIG_BUILD.md` §10). Bytes are handed over as the disc gives them, and written as they come, as a real 8271 does. It is needed for exact timing and for copy-protected discs. It matches the "double-buffered Write Sectors FDC" already on the future-work list.
 
 ### 5.3 One drive, two users: the switch
 
@@ -300,7 +300,7 @@ The 1770's ROM needs its low bytes moved as well as &FE to &FC, so each access i
 ## 8. Order of work, each with what proves it
 
 1. **Paper and parts:** this plan agreed, the new PLD written and simulated, and the Dupont wiring list made from §3.2.
-2. **Bus bring-up. The image is written and simulated, 27 December 2026; it passed 194 rounds on the rig on 30 December 2026, and the hours-long run is put off** (`hardware/next-fdc/bus1mhz` in `gw-next`; its README has the registers and what to do on the rig). The PIO programs pass 600,000 cycles of the bus with Acorn's worst timings, and the BASIC test runs on a small BBC Micro over them. The board can also test itself, with nothing on its edge connector: that measures how long the DMA takes, which the simulator can't. Three of the 16 registers aren't memory: a read counter, and two for the interrupts. The original plan: a firmware image that presents only 16 bytes of RAM at &FC80–&FC8F.
+2. **Bus bring-up. The image is written and simulated, 27 December 2026; it passed on the rig on 30 December 2026, the three-hour run included** (`hardware/next-fdc/bus1mhz` in `gw-next`; its README has the registers and what to do on the rig). The PIO programs pass 600,000 cycles of the bus with Acorn's worst timings, and the BASIC test runs on a small BBC Micro over them. The board can also test itself, with nothing on its edge connector: that measures how long the DMA takes, which the simulator can't. Three of the 16 registers aren't memory: a read counter, and two for the interrupts. The original plan: a firmware image that presents only 16 bytes of RAM at &FC80–&FC8F.
    - From BASIC: write and read back every value at every offset, millions of times, with no errors.
    - One offset counts its own reads, so an access that the board sees twice shows at once (`hardware/master-rig/README.md`).
    - A logic analyser shows the cycle: /RD and /WR against 1MHzE, data set-up on reads and hold on writes.
@@ -316,7 +316,7 @@ The 1770's ROM needs its low bytes moved as well as &FE to &FC, so each access i
    - then the patched DFS 1.20: `*CAT`, `*LOAD`, a whole disc read and compared on the PC with the image;
    - the drive switch with the PC's kit reading slots in between.
 6. **Writing on the rig. Done, 30 December 2026** (`MASTER_RIG_BUILD.md` §10). To scratch slots only (910–915), checked on the PC with the kit: `*SAVE`, `*DELETE`, `*COMPACT`, and a whole disc copied.
-7. **The rest of the 8271. Done on the rig, 30 December 2026:** format, deleted data, READ ID, bad tracks and errors. Then phase 2 (streaming).
+7. **The rest of the 8271. Done on the rig, 30 December 2026:** format, deleted data, READ ID, bad tracks and errors, and phase 2 (streaming).
 8. **Real discs:** only after the Gotek passes, with the real-disc rules.
 9. **The 1770 half. The model is done on the PC, 27 December 2026** (`hardware/next-fdc/wd1770` in `gw-next`; its README has the results and what is left out). It was moved up because it needs no hardware. Acorn's DFS 2.26 and ADFS 1.30 for the BBC B run on it, unchanged at &FE80, and patched at &FC88 on the 1 MHz bus: 16 of 16 and 12 of 12 tests. **Double density fits the 1 MHz bus:** the slowest byte takes 15.5 µs of 32, and the firmware may add up to 12 µs to each interrupt. The disc side has to pass bytes on as they come, not whole sectors: ADFS loads 16 KB in 1.8 s that way, and 13.8 s the other. The drive switch knows the 1770 (step 4). The Master's own DFS 2.24 and ADFS 1.50 pass too (step 4). **Checked against Western Digital's data sheet, 28 December 2026:** ten points were wrong and are corrected, such as what FORCE INTERRUPT clears, and how long a write waits for its first byte. Acorn's ROMs use none of them, and their results are the same as before. The README lists them, and where the sheet disagrees with itself. **On the rig, 30 December 2026:** the Master's DFS 2.24 and ADFS 1.50, patched, read, write and format in single and double density (`MASTER_RIG_BUILD.md` §10). DFS 1.20 on the 8271 and DFS 2.24 on the 1770 run from one image, and `*UNPLUG` chooses between them.
 10. **Then the dual FDC PCB:** its own study (§9).
@@ -338,7 +338,7 @@ The 1770's ROM needs its low bytes moved as well as &FE to &FC, so each access i
 | DFS 1.20 doesn't run on the Master | Our test ROM first; patch DFS further |
 | DFS waits with no message while the PC has the drive (§5.3) | ESCAPE ends the wait; 1770 DFS still to be checked |
 | Read data too late, or write data held too briefly | Register shadow in PIO; sample mid-/WR; measure in step 2 |
-| Phase 1's lost revolution upsets software that times the disc | Phase 2, streaming |
+| Phase 1's lost revolution upsets software that times the disc | Phase 2, streaming: done for the 8271 |
 | The 1770 in MFM wants a byte every 32 µs, with FRED's stretched cycles in DFS's NMI handler | Measured on the PC with ADFS 1.30: 15.5 µs of the 32 (§8 step 9); phase 2 serves bytes from a ready buffer, so only the handler's own time matters |
 
 ## 11. Questions
