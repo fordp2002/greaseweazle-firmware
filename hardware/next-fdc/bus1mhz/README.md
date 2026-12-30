@@ -68,7 +68,7 @@ gates the strobes with 1MHzE, so none should come there.
     scripts/rp2350/bustest.py SERIAL --self
 
 The board plays the computer on its own pins, after checking that nothing else drives them. It finds
-how soon read data is there on the real chip, quiet and with other DMA running flat out. Then it runs
+how soon read data is there on the real chip, quiet and with heavy DMA from elsewhere (a word on every second clock). Then it runs
 700,000 accesses each way (quiet and not), and strobes that are too short. It needs a minute at most.
 
 ## On the rig

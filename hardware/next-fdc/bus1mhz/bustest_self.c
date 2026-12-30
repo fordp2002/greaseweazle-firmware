@@ -11,6 +11,7 @@
 #include "hardware/clocks.h"
 #include "hardware/dma.h"
 #include "hardware/gpio.h"
+#include "hardware/structs/m33.h"
 
 #include "bus_master.pio.h"
 #include "bustest_script.h"
@@ -24,6 +25,8 @@
 #define LIMIT       43      /* clocks: 290 ns, when Acorn wants the data */
 #define STROBE      71      /* the two Xs of a 500 ns strobe */
 #define SWEEP       5000    /* reads at each delay */
+#define TIMED       200     /* of each thing that core 1 does, to time it */
+#define TOO_LONG    1500000 /* clocks: 10 ms */
 #define ROUNDS      100     /* of the script: 1.4 million accesses in all */
 
 typedef struct self self_t;
@@ -181,16 +184,23 @@ static uint32_t soonest(self_t *s)
 	return look + 1;
 }
 
-/* Other DMA, as hard as it goes: far more than the floppy side ever does. */
+/* Other DMA: with both channels, a word on every second clock, which is far
+ * more than the floppy side ever does. It must not run flat out. DMA goes before
+ * the processors here (bus1mhz_init()), so it would hold the memory banks of
+ * these two words for ever, and the program, which is spread over the same
+ * banks, would never run again. */
+#define HOG_CLOCKS  4       /* for each word, on each channel */
+
 static uint32_t hog_from;
 static uint32_t hog_to;
 
-static void hog(uint channel)
+static void hog(uint channel, uint timer)
 {
 	dma_channel_config c = dma_channel_get_default_config(channel);
 
 	channel_config_set_read_increment(&c, false);
 	channel_config_set_write_increment(&c, false);
+	channel_config_set_dreq(&c, dma_get_timer_dreq(timer));
 	dma_channel_configure(channel, &c, &hog_to, &hog_from, DMA_CH0_TRANS_COUNT_MODE_VALUE_ENDLESS << DMA_CH0_TRANS_COUNT_MODE_LSB | 1, true);
 }
 
@@ -206,6 +216,85 @@ static bool show_soonest(self_t *s, const char *when)
 	}
 	printf("  %s: read data is there %lu ns after /RD falls (Acorn: 290)\n", when, (unsigned long)(clocks * 1000 / mhz));
 	return true;
+}
+
+static uint32_t clock_now(void)
+{
+	return m33_hw->dwt_cyccnt;
+}
+
+static uint32_t ns(uint32_t clocks)
+{
+	return clocks * 1000 / (clock_get_hz(clk_sys) / 1000000);
+}
+
+static void longest(uint32_t *most, uint32_t clocks)
+{
+	if (clocks > *most)
+	{
+		*most = clocks;
+	}
+}
+
+/* How long core 1 takes after a read to count it, and to let go of /NMI, and
+ * how long the pin then takes to rise. With no computer there, only the chip's
+ * weak pull-up raises it. These are for information: they fail nothing. */
+static void show_times(self_t *s, const char *when)
+{
+	volatile uint8_t *reg = s->bus->reg;
+	uint32_t count = 0;
+	uint32_t let_go = 0;
+	uint32_t rise = 0;
+	uint32_t lost = 0;
+
+	m33_hw->demcr |= M33_DEMCR_TRCENA_BITS;
+	m33_hw->dwt_ctrl |= M33_DWT_CTRL_CYCCNTENA_BITS;
+	self_write(s, BUSTEST_COUNTER, 0);
+	busy_wait_us(20);
+	for (uint32_t i = 0; i < TIMED; i++)
+	{
+		uint8_t before = reg[BUSTEST_COUNTER];
+		uint32_t from;
+
+		self_read(s, BUSTEST_COUNTER);
+		from = clock_now();
+		while (reg[BUSTEST_COUNTER] == before && clock_now() - from < TOO_LONG)
+		{
+		}
+		longest(&count, clock_now() - from);
+		busy_wait_us(5 + i % 7);
+	}
+	for (uint32_t i = 0; i < TIMED; i++)
+	{
+		uint32_t from;
+		uint32_t released;
+
+		self_write(s, BUSTEST_SEND, 1);
+		from = clock_now();
+		while (gpio_get(BUS_PIN_NMI) && clock_now() - from < TOO_LONG)
+		{
+		}
+		if (gpio_get(BUS_PIN_NMI))
+		{
+			lost++;
+			continue;
+		}
+		busy_wait_us(5 + i % 7);
+		self_read(s, BUSTEST_ACK);
+		from = clock_now();
+		while (gpio_get_dir(BUS_PIN_NMI) && clock_now() - from < TOO_LONG)
+		{
+		}
+		released = clock_now();
+		longest(&let_go, released - from);
+		while (!gpio_get(BUS_PIN_NMI) && clock_now() - released < TOO_LONG)
+		{
+		}
+		longest(&rise, clock_now() - released);
+		busy_wait_us(5);
+	}
+	printf("  %s, the longest of %u: a read is counted after %lu ns; /NMI is let go after %lu ns, and is high %lu ns later; %lu interrupts never came\n",
+			when, TIMED, (unsigned long)ns(count), (unsigned long)ns(let_go), (unsigned long)ns(rise), (unsigned long)lost);
 }
 
 static bool run_script(self_t *s, const bustest_t *test)
@@ -245,6 +334,7 @@ bool bustest_self(const bus1mhz_t *bus, const bustest_t *test, PIO master)
 {
 	self_t s = {.bus = bus, .pio = master, .look = LIMIT};
 	uint channel[2];
+	uint timer;
 	bool good;
 
 	printf("Self-test:\n");
@@ -255,18 +345,23 @@ bool bustest_self(const bus1mhz_t *bus, const bustest_t *test, PIO master)
 	}
 	take_pins(&s);
 	good = show_soonest(&s, "quiet");
+	show_times(&s, "quiet");
+	timer = (uint)dma_claim_unused_timer(true);
+	dma_timer_set_fraction(timer, 1, HOG_CLOCKS);
 	for (int i = 0; i < 2; i++)
 	{
 		channel[i] = (uint)dma_claim_unused_channel(true);
-		hog(channel[i]);
+		hog(channel[i], timer);
 	}
-	good = show_soonest(&s, "with other DMA flat out") && good;
+	good = show_soonest(&s, "with heavy DMA") && good;
+	show_times(&s, "with heavy DMA");
 	good = run_script(&s, test) && good;
 	for (int i = 0; i < 2; i++)
 	{
 		dma_channel_cleanup(channel[i]);
 		dma_channel_unclaim(channel[i]);
 	}
+	dma_timer_unclaim(timer);
 	good = run_script(&s, test) && good;
 	give_pins_back(&s);
 	printf("SELF-TEST: %s\n", good ? "PASSED" : "FAILED");
