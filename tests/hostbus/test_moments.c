@@ -121,7 +121,7 @@ void floppy_host_step(int dir, uint32_t step_us)
     d.steps++;
 }
 
-void floppy_host_job_start(const i8271_request_t *request, bool_t mfm)
+void floppy_host_look_start(uint8_t *data, unsigned int count, bool_t mfm)
 {
     CHECK(!d.running && (d.cyl == 0));
     d.looks++;
@@ -129,15 +129,28 @@ void floppy_host_job_start(const i8271_request_t *request, bool_t mfm)
     d.look_mfm = mfm;
     d.running = TRUE;
     d.aborted = FALSE;
-    memcpy(request->data, d.cat[d.side], sizeof(d.cat[0]));
+    memcpy(data, d.cat[d.side], count * CAT_SIZE);
 }
 
-unsigned int floppy_host_job_poll(uint8_t *results, bool_t *over)
+bool_t floppy_host_look_poll(bool_t *good)
 {
-    results[0] = results[1] = I8271_OK;
-    *over = TRUE;
+    good[0] = good[1] = TRUE;
     d.running = FALSE;
-    return CAT_SECTORS;
+    return TRUE;
+}
+
+/* No 8271 here: its jobs are in test_floppy_host.c and test_hostbus.py. */
+void floppy_host_8271_start(const i8271_request_t *request)
+{
+    (void)request;
+    CHECK(FALSE);
+}
+
+void floppy_host_8271_poll(unsigned int given,
+                           struct floppy_host_sectors *progress)
+{
+    (void)given;
+    progress->over = TRUE;
 }
 
 void floppy_host_1770_start(const wd1770_request_t *request)

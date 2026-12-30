@@ -494,11 +494,44 @@ static void test_reset(void)
 	check("scan can't work", (COMMAND(0x40, 5, 0, 0x21, 1, 1), finish(5, false)), I8271_LATE);
 }
 
-int main(void)
+/* The bytes come as the disc turns, and go to it as they are given. */
+static void test_streaming(void)
 {
-	/* The clock wraps round in the middle of it all. */
-	now = 0xffffffff - 30000000;
-	disc_init(&disc, &chip);
+	uint32_t began;
+
+	set_up();
+	COMMAND(0x53, 5, 2, 0x21);
+	(void)finish(12, false);
+	began = now;
+	COMMAND(0x53, 5, 3, 0x21);
+	check("the next sector", finish(12, false), I8271_OK);
+	check("comes in the same turn", now - began < 30000, true);
+	began = now;
+	COMMAND(0x53, 5, 4, 0x24);
+	check("and four more", finish(12, false), I8271_OK);
+	check("in the time that they take to pass", now - began < 90000, true);
+
+	COMMAND(0x53, 5, 2, 0x21);
+	while (!(STATUS & I8271_DATA_REQUEST))
+	{
+		tick(1);
+	}
+	check("bytes before the sector is over", disc.busy, true);
+	began = disc.cancels;
+	check("a slow processor", finish(80, false), I8271_LATE);
+	check("stops the disc", disc.cancels, began + 1);
+
+	COMMAND(0x4b, 5, 12, 0x21);
+	check("write a sector that isn't there", finish(20, true), I8271_NOT_FOUND);
+	check("no bytes are asked for", bytes, 0);
+	check("one interrupt", rises, 1);
+	COMMAND(0x4b, 5, 8, 0x24);
+	check("write past the last one", finish(20, true), I8271_NOT_FOUND);
+	check("only the bytes of those that are there", bytes, 512);
+}
+
+static void test_all(void)
+{
 	fill();
 	test_status();
 	test_ready();
@@ -510,6 +543,18 @@ int main(void)
 	test_drives();
 	test_change_of_side();
 	test_reset();
+}
+
+int main(void)
+{
+	/* The clock wraps round in the middle of it all. */
+	now = 0xffffffff - 30000000;
+	disc_init(&disc, &chip);
+	test_all();
+	disc.streams = true;
+	test_all();
+	fill();
+	test_streaming();
 	printf("%u checks, %u failed\n", (unsigned)checks, (unsigned)failures);
 	return failures != 0;
 }

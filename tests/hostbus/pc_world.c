@@ -378,7 +378,7 @@ uint8_t floppy_host_1541_sector(unsigned int sector, uint8_t *data)
 /* The real ones, watched */
 
 static struct {
-    bool_t running, aborted, is_1770, writes;
+    bool_t running, aborted, is_1770, writes, looks;
     uint32_t starts;             /* tx.starts when it began */
     unsigned int cut, whole;     /* writes after an abort */
 } job;
@@ -477,6 +477,7 @@ static void new_job(bool_t is_1770, bool_t writes)
     job.running = TRUE;
     job.aborted = FALSE;
     job.is_1770 = is_1770;
+    job.looks = FALSE;
     job.writes = writes;
     job.starts = tx.starts;
 }
@@ -494,22 +495,43 @@ static void job_over(bool_t over, bool_t lost)
     }
 }
 
-void floppy_host_job_start(const i8271_request_t *request, bool_t mfm)
+void floppy_host_look_start(uint8_t *data, unsigned int count, bool_t mfm)
 {
-    new_job(FALSE, request->op == I8271_OP_WRITE);
-    real_job_start(request, mfm);
+    new_job(FALSE, FALSE);
+    job.looks = TRUE;
+    real_look_start(data, count, mfm);
 }
 
-unsigned int floppy_host_job_poll(uint8_t *results, bool_t *over)
+bool_t floppy_host_look_poll(bool_t *good)
 {
-    unsigned int nr;
+    bool_t over;
 
     touch(TRUE);
-    if (!job.running || job.is_1770)
+    if (!job.running || !job.looks)
         violation("the answer to another job");
-    nr = real_job_poll(results, over);
-    job_over(*over, tx.dry);
-    return nr;
+    over = real_look_poll(good);
+    job_over(over, FALSE);
+    return over;
+}
+
+void floppy_host_8271_start(const i8271_request_t *request)
+{
+    new_job(FALSE, (request->op == I8271_OP_WRITE)
+            || (request->op == I8271_OP_FORMAT));
+    real_8271_start(request);
+}
+
+void floppy_host_8271_poll(unsigned int given,
+                           struct floppy_host_sectors *progress)
+{
+    touch(TRUE);
+    if (!job.running || job.is_1770 || job.looks)
+        violation("the answer to another job");
+    if (job.writes && (given < fdc_job.chip.given))
+        violation("bytes to be written have been taken back");
+    real_8271_poll(given, progress);
+    /* A sector with only some of its bytes */
+    job_over(progress->over, (given % fdc_job.chip.bytes) != 0);
 }
 
 void floppy_host_1770_start(const wd1770_request_t *request)
@@ -547,7 +569,11 @@ static struct {
     uint32_t first_at;   /* when the first sector begins */
     unsigned int count;  /* sectors to do */
     i8271_request_t request;
-    uint8_t data[I8271_BUFFER];
+    unsigned int done;   /* sectors, with their results */
+    uint8_t results[I8271_MAX_SECTORS];
+    unsigned int given;
+    bool_t found;        /* there is a track, of the right density */
+    uint8_t *look;       /* or a look at the catalogue: where it goes */
     unsigned int cut;    /* writes that were cut short, */
     unsigned int whole;  /* and finished after an abort */
 } job;
@@ -630,6 +656,7 @@ bool_t floppy_host_protected(void)
 
 static void new_job(void)
 {
+    job.look = NULL;
     touch(TRUE);
     if (job.running)
         violation("two jobs at once");
@@ -639,56 +666,106 @@ static void new_job(void)
 
 #define SECTOR_US 19000
 
-void floppy_host_job_start(const i8271_request_t *request, bool_t mfm)
+/* A job of the 8271's that begins with this sector, or a look at the catalogue */
+static void plain_job(unsigned int sector, unsigned int count, bool_t mfm)
 {
     unsigned int angle = (td.passed * 32) % TURN_US;
 
     new_job();
     job.is_1770 = FALSE;
-    job.request = *request;
-    job.count = (mfm == under_head()->mfm) ? request->count : 0;
+    job.done = 0;
+    job.found = turning() && (mfm == under_head()->mfm);
+    job.count = count;
     job.first_at = clock_us
-        + (request->sector * SECTOR_US + TURN_US - angle) % TURN_US;
-    if (request->op == I8271_OP_WRITE)
-        memcpy(job.data, request->data, request->count * request->size);
+        + (sector * SECTOR_US + TURN_US - angle) % TURN_US;
 }
 
-unsigned int floppy_host_job_poll(uint8_t *results, bool_t *over)
+void floppy_host_look_start(uint8_t *data, unsigned int count, bool_t mfm)
+{
+    plain_job(0, count, mfm);
+    job.look = data;
+}
+
+bool_t floppy_host_look_poll(bool_t *good)
+{
+    unsigned int i;
+
+    touch(TRUE);
+    if (!job.running || job.is_1770 || (job.look == NULL))
+        violation("the answer to another job");
+    if ((int32_t)(clock_us - job.first_at - job.count * SECTOR_US) < 0)
+        return FALSE;
+    for (i = 0; i < job.count; i++)
+        good[i] = job.found && (td_find(under_head(), i) >= 0)
+            && get_sector(under_head(), i, &job.look[i * 256]);
+    job.running = FALSE;
+    job.look = NULL;
+    return TRUE;
+}
+
+void floppy_host_8271_start(const i8271_request_t *request)
+{
+    plain_job(request->sector, request->count, FALSE);
+    job.request = *request;
+}
+
+/* The sector whose turn it is: its place on the track, or -1 */
+static int32_t sector_now(void)
 {
     const i8271_request_t *rq = &job.request;
-    unsigned int i;
+    int32_t at = job.found
+        ? td_find(under_head(), rq->sector + job.done) : -1;
+
+    return ((at < 0) || (under_head()->byte[at - 24] != rq->track)) ? -1 : at;
+}
+
+/* The next sector, when it has gone by. FALSE: it hasn't. */
+static bool_t sector_done(unsigned int given)
+{
+    const i8271_request_t *rq = &job.request;
+    uint8_t *data = &rq->data[job.done * rq->size];
+
+    if ((int32_t)(clock_us - job.first_at - (job.done + 1) * SECTOR_US) < 0)
+        return FALSE;
+    if (sector_now() < 0) {
+        job.results[job.done++] = turning() ? I8271_NOT_FOUND
+            : I8271_NOT_READY;
+        job.count = job.done;
+        return TRUE;
+    }
+    if (rq->op == I8271_OP_WRITE) {
+        if (given < (job.done + 1) * rq->size)
+            return FALSE;
+        (void)td_write(under_head(), rq->sector + job.done, data);
+    } else if (rq->data != NULL) {
+        (void)get_sector(under_head(), rq->sector + job.done, data);
+    }
+    job.results[job.done++] = I8271_OK;
+    return TRUE;
+}
+
+void floppy_host_8271_poll(unsigned int given,
+                           struct floppy_host_sectors *progress)
+{
+    const i8271_request_t *rq = &job.request;
+    bool_t writes = (rq->op == I8271_OP_WRITE);
 
     touch(TRUE);
     if (!job.running || job.is_1770)
         violation("the answer to another job");
-    if ((int32_t)(clock_us - job.first_at - (job.count + 1) * SECTOR_US) < 0)
-        return 0;
-    *over = TRUE;
-    job.running = FALSE;
-    if (job.count == 0) {
-        results[0] = I8271_NOT_FOUND;
-        return 1;
-    }
-    for (i = 0; i < job.count; i++) {
-        unsigned int r = rq->sector + i, size = rq->size;
-        int32_t at = td_find(under_head(), r);
-        uint8_t data[256];
-
-        if (!turning() || (at < 0)
-            || (under_head()->byte[at - (under_head()->mfm ? 44 : 24)]
-                != rq->track)) {
-            results[i] = turning() ? I8271_NOT_FOUND : I8271_NOT_READY;
-            return i + 1;
-        }
-        if (rq->op == I8271_OP_WRITE) {
-            (void)td_write(under_head(), r, &job.data[i * size]);
-        } else if ((rq->data != NULL) && !job.aborted) {
-            (void)get_sector(under_head(), r, data);
-            memcpy(&rq->data[i * size], data, size);
-        }
-        results[i] = I8271_OK;
-    }
-    return i;
+    if ((rq->op != I8271_OP_READ) && !writes)
+        violation("only the engine's drive can do that");
+    job.given = given;
+    while ((job.done < job.count) && sector_done(given))
+        continue;
+    memcpy(progress->results, job.results, sizeof(job.results));
+    progress->done = job.done;
+    progress->arrived = writes ? 0 : job.done * rq->size;
+    progress->found = job.done + (writes && (job.done < job.count)
+        && ((int32_t)(clock_us - job.first_at - job.done * SECTOR_US) >= 0)
+        && (sector_now() >= 0));
+    job.running = (job.done < job.count);
+    progress->over = !job.running;
 }
 
 void floppy_host_1770_start(const wd1770_request_t *request)
@@ -724,17 +801,18 @@ void floppy_host_1770_poll(unsigned int given,
 
 void floppy_host_job_abort(void)
 {
-    int32_t in = clock_us - job.first_at;
-
     job.aborted = TRUE;
     if (!job.is_1770) {
-        /* Only what has begun */
-        unsigned int begun = (in < 0) ? 0 : in / SECTOR_US + 1;
-        if ((begun != 0) && (begun < job.count)
-            && (job.request.op == I8271_OP_WRITE))
+        const i8271_request_t *rq = &job.request;
+        /* A sector whose bytes are all here is finished. */
+        bool_t whole = (job.look == NULL) && (rq->op == I8271_OP_WRITE)
+            && (job.given == (job.done + 1) * rq->size);
+        if (whole)
             job.whole++;
-        job.count = (begun < job.count) ? begun : job.count;
-        job.first_at = in < 0 ? clock_us - SECTOR_US : job.first_at;
+        else if ((job.look == NULL) && (rq->op == I8271_OP_WRITE)
+                 && (job.given > job.done * rq->size))
+            job.cut++;
+        job.count = job.done + whole;
         return;
     }
     if (td.busy && (td.request.op == WD1770_OP_WRITE) && (heard.size != 0)) {

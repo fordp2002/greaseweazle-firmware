@@ -92,6 +92,12 @@ static int32_t find(const track_t *track, const i8271_request_t *request, uint32
 	return -1;
 }
 
+/* A sector's data and CRC, in microseconds */
+static uint32_t takes(const i8271_request_t *request)
+{
+	return (request->size + 2u) * 64;
+}
+
 /* When the request's next piece will be done */
 static void plan(model_disc_t *disc, uint32_t from)
 {
@@ -111,7 +117,15 @@ static void plan(model_disc_t *disc, uint32_t from)
 		case I8271_OP_WRITE:
 		{
 			which = find(track, request, request->sector + disc->reported);
+			if (which >= 0)
+			{
+				i8271_found(disc->chip, disc->reported + 1);
+			}
 			disc->due = which < 0 ? comes_round(disc, from, 0) + 2 * TURN_US : comes_round(disc, from, (which + 1) * (TURN_US / 20 * 19) / track->sectors);
+			if (disc->streams && disc->due - from < takes(request))
+			{
+				disc->due += TURN_US; /* its beginning has gone by */
+			}
 		}
 		break;
 		case I8271_OP_READ_ID:
@@ -122,6 +136,7 @@ static void plan(model_disc_t *disc, uint32_t from)
 		break;
 		default:
 		{
+			i8271_found(disc->chip, request->count);
 			disc->due = comes_round(disc, from, 0) + TURN_US;
 		}
 		break;
@@ -135,6 +150,7 @@ static void start(void *context, const i8271_request_t *request)
 	disc->request = *request;
 	disc->busy = true;
 	disc->reported = 0;
+	disc->marks = 0;
 	disc->starts++;
 	if (request->op == I8271_OP_SEEK)
 	{
@@ -223,10 +239,27 @@ static uint32_t do_sector(model_disc_t *disc)
 	return sector->fault | (sector->deleted ? I8271_DELETED : 0);
 }
 
+/* Has the processor given what is to be written now? */
+static bool given(const model_disc_t *disc)
+{
+	const i8271_request_t *request = &disc->request;
+
+	if (request->op == I8271_OP_FORMAT)
+	{
+		return disc->chip->given >= request->count * 4u;
+	}
+	return request->op != I8271_OP_WRITE || disc->chip->found <= disc->reported || disc->chip->given >= (disc->reported + 1) * request->size;
+}
+
 static void work(model_disc_t *disc)
 {
 	enum i8271_op op = disc->request.op;
 	uint32_t result;
+
+	if (turning(disc) && !given(disc))
+	{
+		return;
+	}
 
 	if (op != I8271_OP_SEEK && !turning(disc))
 	{
@@ -253,6 +286,29 @@ static void work(model_disc_t *disc)
 	}
 }
 
+/* The bytes that have passed so far, of the sector that is being read */
+static void stream(model_disc_t *disc)
+{
+	const i8271_request_t *request = &disc->request;
+	uint32_t before = disc->reported * request->size;
+	int32_t since = disc->now - (disc->due - takes(request));
+	track_t *track = under_head(disc);
+	int32_t which = find(track, request, request->sector + disc->reported);
+	uint32_t bytes = since < 0 ? 0 : since / 64;
+
+	if (which < 0 || track->sector[which].fault == I8271_ID_CRC || track->sector[which].fault == I8271_CLOCK_ERROR)
+	{
+		return;
+	}
+	bytes = bytes < request->size ? bytes : request->size;
+	if (request->data != NULL)
+	{
+		memcpy(request->data + before, track->sector[which].data, bytes);
+	}
+	disc->marks |= (bytes > 0 && track->sector[which].deleted) ? 1u << (disc->reported & 31) : 0;
+	i8271_arrived(disc->chip, before + bytes, disc->marks);
+}
+
 void disc_run(model_disc_t *disc, uint32_t now)
 {
 	disc->now = now;
@@ -266,6 +322,10 @@ void disc_run(model_disc_t *disc, uint32_t now)
 	{
 		disc->turns++;
 		i8271_index(disc->chip);
+	}
+	if (disc->busy && disc->streams && disc->request.op == I8271_OP_READ && turning(disc))
+	{
+		stream(disc);
 	}
 	if (disc->busy && (int32_t)(now - disc->due) >= 0)
 	{

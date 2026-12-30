@@ -93,6 +93,8 @@ typedef struct
 
 	/* State. */
 	uint8_t encoding;
+	bool through;			/* FM: a mark inside a data field is one more byte
+					 * of it, as for an 8271. Off after fdc_sec_init() */
 	uint8_t state;
 	uint8_t syncs;			/* MFM: A1 marks in a row */
 	bool gcr_bad;			/* GCR: an invalid code in this block */

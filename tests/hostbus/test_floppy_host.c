@@ -100,14 +100,45 @@ static bool_t others_are_as_they_were(uint32_t except)
 
 static i8271_request_t rq;
 
+static struct floppy_host_sectors heard_8271;
+static unsigned int given;       /* bytes of a write or a format */
+static uint32_t give_at;
+static uint32_t slow;            /* the first byte of each sector, us late */
+
+static void start(void)
+{
+    given = 0;
+    memset(&heard_8271, 0, sizeof(heard_8271));
+    real_8271_start(&rq);
+}
+
 static void ask(enum i8271_op op, unsigned int track, unsigned int sector,
-                unsigned int count, bool_t mfm)
+                unsigned int count)
 {
     rq = (i8271_request_t) {
         .op = op, .track = track, .sector = sector, .count = count,
         .size = 256, .data = bytes
     };
-    real_job_start(&rq, mfm);
+    start();
+}
+
+/* The processor gives a byte every 64 us, from when it's asked for them. TRUE
+ * when the job is over. */
+static bool_t poll(void)
+{
+    unsigned int unit = (rq.op == I8271_OP_FORMAT) ? 4 : rq.size;
+    unsigned int wanted = heard_8271.found * unit;
+
+    if (given >= wanted) {
+        give_at = clock_us + 64 + slow;
+    } else if (!host.called_off && ((int32_t)(clock_us - give_at) >= 0)) {
+        given++;
+        give_at += 64;
+    }
+    real_8271_poll(given, &heard_8271);
+    nr = heard_8271.done;
+    memcpy(results, heard_8271.results, sizeof(results));
+    return heard_8271.over;
 }
 
 /* The job runs until it is over: FALSE if that is after so long. */
@@ -119,7 +150,7 @@ static bool_t finish(uint32_t limit_ms)
     nr = 0;
     while (!over && (clock_us - began < limit_ms * 1000)) {
         run_us(20);
-        nr = real_job_poll(results, &over);
+        over = poll();
     }
     took = clock_us - began;
     CHECK(!over || (fdc_job.seq == fdc_job.done));
@@ -143,7 +174,7 @@ static void test_8271_sectors(void)
     at(1, 17);
     for (r = 0; r < 10; r++) {
         memset(bytes, 0, sizeof(bytes));
-        ask(I8271_OP_READ, 17, r, 10 - r, FALSE);
+        ask(I8271_OP_READ, 17, r, 10 - r);
         CHECK(finish(500) && (nr == 10 - r));
         for (i = 0; i < (10 - r) * 256; i++)
             if (bytes[i] != pattern(97, r * 256 + i))
@@ -153,20 +184,18 @@ static void test_8271_sectors(void)
         for (i = 0; i < nr; i++)
             CHECK(results[i] == I8271_OK);
     }
-    ask(I8271_OP_READ, 17, 0, 10, FALSE);
+    ask(I8271_OP_READ, 17, 0, 10);
     rq.data = NULL;
-    real_job_start(&rq, FALSE);
+    start();
     CHECK(finish(500) && (nr == 10) && (results[9] == I8271_OK));
 
     /* One too many, and the wrong track, density or size */
-    ask(I8271_OP_READ, 17, 8, 3, FALSE);
+    ask(I8271_OP_READ, 17, 8, 3);
     CHECK(finish(2000) && (nr == 3) && (results[1] == I8271_OK)
           && (results[2] == I8271_NOT_FOUND));
-    ask(I8271_OP_READ, 18, 0, 1, FALSE);
+    ask(I8271_OP_READ, 18, 0, 1);
     CHECK(finish(2000) && (nr == 1) && (results[0] == I8271_NOT_FOUND));
-    ask(I8271_OP_READ, 17, 0, 1, TRUE);
-    CHECK(finish(2000) && (nr == 1) && (results[0] == I8271_NOT_FOUND));
-    ask(I8271_OP_READ, 17, 0, 32, FALSE);
+    ask(I8271_OP_READ, 17, 0, 32);
     CHECK(finish(2000) && (results[nr - 1] == I8271_NOT_FOUND));
 
     /* Writes, with ordinary and deleted marks */
@@ -175,22 +204,154 @@ static void test_8271_sectors(void)
             want[i] = bytes[i] = i * 5 + r;
         rq = (i8271_request_t) { .op = I8271_OP_WRITE, .track = 17,
             .sector = 3, .count = 4, .size = 256, .deleted = r, .data = bytes };
-        real_job_start(&rq, FALSE);
-        memset(bytes, 0xee, sizeof(bytes)); /* they have been copied */
+        start();
         CHECK(finish(1500) && (nr == 4) && (results[3] == I8271_OK));
         CHECK(!real_protected());
         for (i = 0; i < 4; i++)
             CHECK(sector_is(3 + i, &want[i * 256]));
         CHECK(others_are_as_they_were(0x78));
     }
-    ask(I8271_OP_WRITE, 17, 3, 1, FALSE);
+    ask(I8271_OP_WRITE, 17, 3, 1);
     rq.deleted = TRUE;
-    real_job_start(&rq, FALSE);
+    start();
     CHECK(finish(1500));
-    ask(I8271_OP_READ, 17, 2, 3, FALSE);
+    ask(I8271_OP_READ, 17, 2, 3);
     CHECK(finish(1500) && (nr == 3) && (results[0] == I8271_OK)
           && (results[1] == (I8271_OK | I8271_DELETED))
           && (results[2] == I8271_OK));
+}
+
+/* The bytes come while the sector passes, and go while it is written. */
+static void test_8271_streams(void)
+{
+    static uint8_t want[2560];
+    uint32_t began, first, last, longest, starts;
+    unsigned int i, had, r;
+
+    doing = "8271 streams";
+    new_disc(FALSE);
+    at(0, 9);
+    ask(I8271_OP_READ, 9, 0, 10);
+    while (heard_8271.arrived == 0) {
+        run_us(20);
+        CHECK(!poll());
+    }
+    first = last = clock_us;
+    longest = 0;
+    had = heard_8271.arrived;
+    CHECK(had < 4);
+    while (heard_8271.arrived < 256) {
+        run_us(20);
+        CHECK(!poll() && (nr == 0));
+        if (heard_8271.arrived != had) {
+            CHECK(bytes[heard_8271.arrived - 1]
+                  == pattern(9, heard_8271.arrived - 1));
+            if (clock_us - last > longest)
+                longest = clock_us - last;
+            last = clock_us;
+            had = heard_8271.arrived;
+        }
+    }
+    CHECK((last - first > 16000) && (last - first < 16700));
+    CHECK(longest < 300);
+    CHECK(finish(300) && (nr == 10));
+    CHECK(clock_us - first < 200000); /* all in one turn */
+
+    /* A deleted sector is known by its first byte. */
+    ask(I8271_OP_WRITE, 9, 3, 1);
+    rq.deleted = TRUE;
+    start();
+    CHECK(finish(1500));
+    ask(I8271_OP_READ, 9, 2, 3);
+    while (heard_8271.arrived <= 256) {
+        run_us(20);
+        CHECK(!poll());
+        CHECK((heard_8271.arrived <= 256) || (heard_8271.marks == 2));
+    }
+    CHECK(finish(500) && (heard_8271.marks == 2));
+
+    /* All of a track in one turn, and the first byte not at once */
+    for (slow = 0; slow <= 300; slow += 150) {
+        new_disc(FALSE);
+        for (i = 0; i < sizeof(want); i++)
+            want[i] = bytes[i] = i * 3 + 17 + slow;
+        ask(I8271_OP_WRITE, 9, 0, 10);
+        starts = tx.starts;
+        while (tx.starts == starts) {
+            run_us(20);
+            CHECK(!poll());
+        }
+        began = clock_us;
+        CHECK(given < 30); /* it writes while they come */
+        CHECK(finish(1000) && (nr == 10) && (results[9] == I8271_OK));
+        CHECK(clock_us - began < 200000);
+        for (r = 0; r < 10; r++)
+            CHECK(sector_is(r, &want[r * 256]));
+    }
+    slow = 0;
+
+    /* A sector that isn't there: two index pulses, and no bytes wanted. For a
+     * write it's three. */
+    starts = tx.starts;
+    ask(I8271_OP_READ, 9, 12, 1);
+    CHECK(finish(1000) && (results[0] == I8271_NOT_FOUND));
+    CHECK((took > 200000) && (took < 401000));
+    ask(I8271_OP_WRITE, 9, 12, 1);
+    CHECK(finish(1000) && (results[0] == I8271_NOT_FOUND));
+    CHECK((took > 400000) && (took < 740000) && (given == 0));
+    CHECK(tx.starts == starts);
+
+    /* The bytes stop coming: that sector is spoilt, and no other. */
+    new_disc(FALSE);
+    ask(I8271_OP_WRITE, 9, 4, 3);
+    while (given < 256 + 100) {
+        run_us(20);
+        CHECK(!poll());
+    }
+    real_job_abort();
+    CHECK(finish(20) && !tx.on && !tx.pins);
+    CHECK(others_are_as_they_were(0x30));
+    ask(I8271_OP_READ, 9, 5, 1);
+    CHECK(finish(1000) && (results[0] == I8271_DATA_CRC));
+    ask(I8271_OP_READ, 9, 6, 1);
+    CHECK(finish(1000) && (results[0] == I8271_OK));
+
+    /* The size is the command's, and it reads through marks: over a gap and
+     * the next sector's ID, for one. */
+    new_disc(FALSE);
+    ask(I8271_OP_READ, 9, 2, 1);
+    rq.size = 512;
+    start();
+    CHECK(finish(1000) && (nr == 1) && (results[0] == I8271_DATA_CRC));
+    CHECK(heard_8271.arrived == 512);
+    for (i = 0; (i < 256) && (bytes[i] == pattern(9, 512 + i)); i++)
+        continue;
+    CHECK(i == 256);
+    for (i = 256; (i < 508) && memcmp(&bytes[i], (uint8_t[]) { 0xfe, 9, 0, 3,
+        1 }, 5); i++)
+        continue;
+    CHECK(i < 330);
+    ask(I8271_OP_READ, 9, 2, 1);
+    rq.size = 128;
+    start();
+    CHECK(finish(1000) && (results[0] == I8271_DATA_CRC));
+    CHECK(!memcmp(bytes, (uint8_t[]) { pattern(9, 512), pattern(9, 513) }, 2));
+
+    /* The look at the catalogue, in both densities */
+    for (i = 0; i < 4; i++) {
+        bool_t good[2] = { FALSE, FALSE }, over = FALSE;
+        new_disc(i & 1);
+        at(0, 0);
+        real_look_start(want, 2, i >> 1);
+        for (r = 0; (r < 60000) && !over; r++) {
+            run_us(20);
+            over = real_look_poll(good);
+        }
+        CHECK(over);
+        CHECK(good[0] == ((i & 1) == (i >> 1)) && (good[1] == good[0]));
+        CHECK(!good[0] || ((want[0] == pattern(0, 0))
+                           && (want[511] == pattern(0, 511))));
+    }
 }
 
 static void test_8271_damage(void)
@@ -204,7 +365,7 @@ static void test_8271_damage(void)
         new_disc(FALSE);
         td_spoil(&disc()->track[0][5], 4, damage[i]);
         at(0, 5);
-        ask(I8271_OP_READ, 5, 2, 5, FALSE);
+        ask(I8271_OP_READ, 5, 2, 5);
         CHECK(finish(2000) && (nr == 3));
         CHECK((results[0] == I8271_OK) && (results[1] == I8271_OK));
         CHECK(results[2] == damage[i]);
@@ -219,7 +380,7 @@ static void test_8271_ids(void)
     new_disc(FALSE);
     at(0, 33);
     run_us(70000);
-    ask(I8271_OP_READ_ID, 0, 0, 10, FALSE);
+    ask(I8271_OP_READ_ID, 0, 0, 10);
     CHECK(finish(1000) && (nr == 10));
     for (i = 0; i < 10; i++)
         CHECK((bytes[i * 4] == 33) && (bytes[i * 4 + 1] == 0)
@@ -228,12 +389,12 @@ static void test_8271_ids(void)
     /* A bad one ends it, and its bytes are there. */
     td_spoil(&disc()->track[0][33], 4, I8271_ID_CRC);
     flux_forget();
-    ask(I8271_OP_READ_ID, 0, 0, 10, FALSE);
+    ask(I8271_OP_READ_ID, 0, 0, 10);
     CHECK(finish(1000) && (nr == 5) && (results[3] == I8271_OK)
           && (results[4] == I8271_ID_CRC));
     CHECK(bytes[13] == 0 && bytes[14] == 3);
     new_disc(TRUE); /* there are none in FM */
-    ask(I8271_OP_READ_ID, 0, 0, 1, FALSE);
+    ask(I8271_OP_READ_ID, 0, 0, 1);
     CHECK(finish(2500) && (nr == 1) && (results[0] == I8271_NOT_FOUND));
 }
 
@@ -261,7 +422,7 @@ static void test_8271_format(void)
         rq = (i8271_request_t) { .op = I8271_OP_FORMAT, .count = form[k].nr,
             .size = form[k].size, .gap1 = form[k].gap1, .gap3 = form[k].gap3,
             .gap5 = form[k].gap5, .data = bytes };
-        real_job_start(&rq, FALSE);
+        start();
         CHECK(finish(1000) && (nr == 1) && (results[0] == I8271_OK));
         CHECK(took < 420000);
         CHECK(find_sectors(cells_under_head(), FALSE, f, 64) == form[k].nr);
@@ -278,9 +439,9 @@ static void test_8271_format(void)
         CHECK(j == (form[k].gap5 ? 1 : 0));
         /* The head number in an ID doesn't matter. */
         for (i = 0; i < form[k].nr; i++) {
-            ask(I8271_OP_READ, 40, i, 1, FALSE);
+            ask(I8271_OP_READ, 40, i, 1);
             rq.size = form[k].size;
-            real_job_start(&rq, FALSE);
+            start();
             CHECK(finish(1500) && (results[0] == I8271_OK)
                   && (bytes[0] == 0xe5));
         }
@@ -291,7 +452,7 @@ static void test_8271_format(void)
         memcpy(&bytes[i * 4], (uint8_t[]) { 40, 0, i, 1 }, 4);
     rq = (i8271_request_t) { .op = I8271_OP_FORMAT, .count = 12, .size = 256,
         .gap1 = 16, .gap3 = 21, .data = bytes };
-    real_job_start(&rq, FALSE);
+    start();
     CHECK(finish(1000) && (results[0] != I8271_OK));
 }
 
@@ -443,6 +604,7 @@ static void test_1770_write_track(void)
  * they were. Then another job works. */
 static void test_called_off(void)
 {
+    unsigned int spoilt;
     unsigned int us, i, cut = 0, whole = 0, before = 0;
     uint8_t want[256];
 
@@ -476,32 +638,35 @@ static void test_called_off(void)
            cut, whole);
 
     doing = "8271 write called off";
+    spoilt = 0;
     for (us = 100; us < 300000; us += 5111) {
-        bool_t over = FALSE;
+        bool_t over = FALSE, cut;
         unsigned int good = 0;
 
         new_disc(FALSE);
         run_us(3777);
         for (i = 0; i < 1024; i++)
             bytes[i] = (i & 255) ^ 0xa5;
-        ask(I8271_OP_WRITE, 20, 2, 4, FALSE);
+        ask(I8271_OP_WRITE, 20, 2, 4);
         for (i = 0; (i < us) && !over; i += 20) {
             run_us(20);
-            nr = real_job_poll(results, &over);
+            over = poll();
         }
         if (!over) {
             real_job_abort();
             CHECK(finish(25));
         }
+        cut = (given % 256) != 0;
+        spoilt += cut;
         /* Nothing more is stored. */
         memset(bytes, 0xc3, sizeof(bytes));
-        ask(I8271_OP_READ, 20, 0, 3, FALSE);
+        ask(I8271_OP_READ, 20, 0, 3);
         real_job_abort();
         CHECK(finish(25) && (nr == 0));
-        ask(I8271_OP_READ, 20, 0, 3, FALSE);
+        ask(I8271_OP_READ, 20, 0, 3);
         for (i = 0; i < 2000; i += 20) {
             run_us(20);
-            (void)real_job_poll(results, &over);
+            over = poll();
         }
         real_job_abort();
         CHECK(finish(25) && (nr == 0));
@@ -510,12 +675,13 @@ static void test_called_off(void)
         CHECK(i == 768);
         for (i = 0; i < 1024; i++)
             bytes[i] = (i & 255) ^ 0xa5;
-        /* Each sector is the old one or the new one, never half of each. */
+        /* Each sector is the old one or the new one, but for the one whose
+         * bytes stopped coming: as with a real 8271. */
         CHECK(others_are_as_they_were(0x3c));
         for (i = 2; i < 6; i++)
             good += sector_is(i, bytes)
                 || others_are_as_they_were(0x3ff & ~(1u << i));
-        CHECK(good == 4);
+        CHECK((good == 4) || (cut && (good == 3)));
     }
 }
 
@@ -541,13 +707,13 @@ static void test_disc_out(void)
         for (i = 0; i < 10; i++)
             memcpy(&bytes[i * 4], (uint8_t[]) { 20, 0, i, 1 }, 4);
         switch (kind) {
-        case 0: ask(I8271_OP_READ, 20, 0, 11, FALSE); break;
-        case 1: ask(I8271_OP_WRITE, 20, 0, 11, FALSE); break;
-        case 2: ask(I8271_OP_READ_ID, 0, 0, 30, FALSE); break;
+        case 0: ask(I8271_OP_READ, 20, 0, 11); break;
+        case 1: ask(I8271_OP_WRITE, 20, 0, 11); break;
+        case 2: ask(I8271_OP_READ_ID, 0, 0, 30); break;
         case 3:
             rq = (i8271_request_t) { .op = I8271_OP_FORMAT, .count = 10,
                 .size = 256, .gap1 = 16, .gap3 = 21, .data = bytes };
-            real_job_start(&rq, FALSE);
+            start();
             break;
         case 4: ask_1770(WD1770_OP_READ, FALSE, 20, 12); break;
         case 5: ask_1770(WD1770_OP_WRITE, FALSE, 20, 12); break;
@@ -557,13 +723,13 @@ static void test_disc_out(void)
             bool_t over = FALSE;
             for (i = 0; (i < us) && !over; i += 20) {
                 run_us(20);
-                nr = real_job_poll(results, &over);
+                over = poll();
             }
             if (over)
                 continue;
             disc()->present = FALSE;
             CHECK(finish(1700));
-            CHECK((nr == 1) && (results[0] == I8271_NOT_READY));
+            CHECK((nr > 0) && (results[nr - 1] == I8271_NOT_READY));
         } else {
             unsigned int given = (kind == 6) ? TD_FM_BYTES : 0;
             memset(&heard_1770, 0, sizeof(heard_1770));
@@ -664,11 +830,10 @@ static void test_drive(void)
                 real_step(-1, 0);
         }
         began = settle.moved;
-        ask(writes ? I8271_OP_WRITE : I8271_OP_READ, disc()->head, i / 4, 1,
-            FALSE);
+        ask(writes ? I8271_OP_WRITE : I8271_OP_READ, disc()->head, i / 4, 1);
         while (!(writes ? tx.starts != starts : rx.on) && !over) {
             run_us(20);
-            (void)real_job_poll(results, &over);
+            over = poll();
         }
         CHECK(!over);
         CHECK(clock_us - began >= (writes ? 100000 : 14900));
@@ -688,7 +853,7 @@ static void test_drive(void)
     CHECK((bus_type == BUS_SHUGART) && (delay_params.motor_delay == 0));
     real_lines(UNIT, TRUE, 0);
     run_us(400000);
-    ask(I8271_OP_WRITE, disc()->head, 0, 1, FALSE);
+    ask(I8271_OP_WRITE, disc()->head, 0, 1);
     CHECK(finish(1000) && (results[0] == I8271_OK));
     real_release(); /* at once */
     CHECK((phys.unit == -1) && !td.motor && (pins.head == 1));
@@ -705,6 +870,7 @@ int main(void)
     at(0, 0);
     run_us(400000);
     test_8271_sectors();
+    test_8271_streams();
     test_8271_damage();
     test_8271_ids();
     test_8271_format();

@@ -147,6 +147,7 @@ void fdc_sec_init(fdc_sec_t *s, fdc_encoding_t enc)
 	s->orphans = 0;
 	s->aborts = 0;
 	s->encoding = (uint8_t)enc;
+	s->through = false;
 	s->state = ST_IDLE;
 	fdc_sec_reset(s);
 }
@@ -507,7 +508,7 @@ fdc_sec_event_t fdc_sec_feed(fdc_sec_t *s, uint32_t item)
 	{
 		return a2_feed(s, item);
 	}
-	if (mark)
+	if (mark && !(s->through && (s->state == ST_DATA)))
 	{
 		if (s->state != ST_IDLE)
 		{

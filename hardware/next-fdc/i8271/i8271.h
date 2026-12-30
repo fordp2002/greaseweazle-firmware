@@ -3,7 +3,8 @@
  *
  * What the processor sees is modelled here: eight addresses and the INT pin.
  * The disc is somebody else's: the model asks for whole operations (step the
- * head, read these sectors, write these), and is told as each sector is done.
+ * head, read these sectors, write these). The bytes cross while the disc turns,
+ * as they pass under the head, and it is told as each sector is done.
  * It touches no hardware, so it is the same on the board and on the PC.
  *
  * It does what the chip's software needs, not what its insides do. README.md
@@ -119,8 +120,7 @@ enum i8271_phase
 	I8271_SPECIFYING,
 	I8271_SEEKING,
 	I8271_SETTLING,
-	I8271_COLLECTING, /* bytes from the processor, to write */
-	I8271_WORKING,    /* the disc's turn, and bytes to the processor */
+	I8271_WORKING,    /* the disc's turn, and bytes to or from the processor */
 	I8271_ENDING
 };
 
@@ -146,7 +146,13 @@ struct i8271
 	uint8_t asked;       /* sectors the disc was asked for */
 	uint8_t done;        /* of those, how many the processor has had */
 	volatile uint8_t reported; /* and how many the disc has done */
-	uint16_t position;   /* in the sector */
+	uint8_t taken;       /* WRITE, FORMAT: sectors, or IDs, whose bytes are all here */
+	volatile uint8_t found; /* and how many the disc wants them for */
+	uint16_t position;   /* in the sector, or the ID */
+	uint32_t moved;      /* when the last byte was asked for */
+	volatile uint32_t arrived; /* bytes from the disc, in the buffer */
+	volatile uint32_t marks;   /* bit n: sector n has a deleted mark */
+	volatile uint32_t given;   /* bytes from the processor, in the buffer */
 	uint8_t reports[I8271_MAX_SECTORS];
 	uint8_t reg[32];
 	uint8_t buffer[I8271_BUFFER];
@@ -198,6 +204,24 @@ static inline bool i8271_int(const i8271_t *chip)
 
 /* Call it often: at least at chip->due, if chip->timed. */
 void i8271_poll(i8271_t *chip, uint32_t now);
+
+/* And how long it can wait until the next time, in microseconds: up to a byte's
+ * time while they pass, and I8271_IDLE_US otherwise */
+#define I8271_IDLE_US 20
+#define I8271_BYTE_US 8
+uint32_t i8271_wait(const i8271_t *chip, uint32_t now);
+
+/* From the disc, for a WRITE or a FORMAT: the ID of so many sectors, in all, has
+ * passed under the head, and their bytes are wanted now; or the C H R N of so
+ * many. chip->given says how many bytes are there. They come at the disc's own
+ * rate, so it writes while they do. If one is late, cancel() is called. */
+void i8271_found(i8271_t *chip, uint32_t sectors);
+
+/* From the disc, for a READ or a READ_ID: so many bytes, in all, are in the
+ * buffer. marks: bit n is set if sector n has a deleted data mark, and must be
+ * right before its first byte is counted. A disc that leaves this out, and only
+ * reports, has its bytes passed on a sector at a time. */
+void i8271_arrived(i8271_t *chip, uint32_t bytes, uint32_t marks);
 
 /* From the disc: a seek, a format, or one more sector or ID, is done. Its
  * bytes are in place, those with a bad CRC too. After anything but I8271_OK

@@ -15,10 +15,15 @@
 
 /* FM at 125 kbit/s */
 #define BYTE_US 64
-/* From a sector's last byte to the next one's first, or to the end: at least
- * the two bytes of its CRC. A real gap is longer. */
-#define SECTOR_GAP_US 512
-#define END_US 128
+/* A byte that comes late from the disc is made up for, but only by this much a
+ * byte: the processor needs its time for each. */
+#define LEAST_BYTE_US 60
+/* From when a sector's last byte is asked for to the end: at least the two
+ * bytes of its CRC, and a moment */
+#define CRC_US 128
+#define END_US 160
+/* A command that fails at once */
+#define REFUSAL_US 128
 
 /* The registers. The parameters go to R7 and down. */
 #define R_TRACK 0x07
@@ -137,7 +142,16 @@ static void finish_soon(i8271_t *chip, uint32_t now, uint32_t result)
 {
 	chip->ending = result;
 	chip->phase = I8271_ENDING;
-	wait_until(chip, now + END_US);
+	wait_until(chip, now + REFUSAL_US);
+}
+
+/* The disc is done. Its last byte may be a very short time ago, if the sector
+ * came all at once. */
+static void finish_transfer(i8271_t *chip, uint32_t now, uint32_t result)
+{
+	chip->ending = result;
+	chip->phase = I8271_ENDING;
+	wait_until(chip, now - chip->moved < END_US ? chip->moved + END_US : now);
 }
 
 static void stop(i8271_t *chip)
@@ -150,6 +164,14 @@ static void stop(i8271_t *chip)
 	}
 	chip->phase = I8271_IDLE;
 	chip->timed = false;
+}
+
+/* The next byte is here, and the last one hasn't been dealt with. */
+static void too_late(i8271_t *chip, uint32_t now)
+{
+	stop(chip);
+	chip->status = I8271_BUSY;
+	finish_soon(chip, now, I8271_LATE);
 }
 
 /* ---- The registers ---- */
@@ -212,6 +234,11 @@ static void ask(i8271_t *chip, enum i8271_op op, uint32_t count, enum i8271_phas
 	chip->reported = 0;
 	chip->done = 0;
 	chip->position = 0;
+	chip->taken = 0;
+	chip->found = 0;
+	chip->arrived = 0;
+	chip->marks = 0;
+	chip->given = 0;
 	chip->phase = phase;
 	chip->timed = false;
 	chip->host->start(chip->host->context, &chip->request);
@@ -319,10 +346,7 @@ static void transfer(i8271_t *chip, uint32_t now)
 				finish_soon(chip, now, I8271_NOT_FOUND);
 				break;
 			}
-			request->count = count;
-			chip->position = 0;
-			chip->phase = I8271_COLLECTING;
-			wait_until(chip, now);
+			ask(chip, command == FORMAT ? I8271_OP_FORMAT : I8271_OP_WRITE, count, I8271_WORKING);
 		}
 		break;
 		case READ_ID:
@@ -373,25 +397,11 @@ static bool wants_bytes(const i8271_t *chip, uint32_t report)
 	return result == I8271_OK || result == I8271_DATA_CRC || (command == READ_ID && result == I8271_ID_CRC);
 }
 
-static void ask_for_byte(i8271_t *chip, uint32_t now)
+static void ask_for_byte(i8271_t *chip, uint32_t now, uint32_t next)
 {
 	chip->status = I8271_BUSY | I8271_INT | I8271_DATA_REQUEST;
-	wait_until(chip, now + BYTE_US);
-}
-
-static void collect(i8271_t *chip, uint32_t now)
-{
-	i8271_request_t *request = &chip->request;
-	bool format = command_of(chip) == FORMAT;
-	uint32_t length = request->count * (format ? 4 : request->size);
-
-	if (chip->position < length)
-	{
-		chip->position++;
-		ask_for_byte(chip, now);
-		return;
-	}
-	ask(chip, format ? I8271_OP_FORMAT : I8271_OP_WRITE, request->count, I8271_WORKING);
+	chip->moved = now;
+	wait_until(chip, next);
 }
 
 /* A sector is over: with the disc, and with the processor. */
@@ -405,7 +415,7 @@ static void sector_over(i8271_t *chip, uint32_t now, uint32_t report)
 	chip->done++;
 	if (report != I8271_OK)
 	{
-		finish_soon(chip, now, chip->ending | report);
+		finish_transfer(chip, now, chip->ending | report);
 		return;
 	}
 	if (chip->request.op == I8271_OP_READ || chip->request.op == I8271_OP_WRITE)
@@ -419,35 +429,108 @@ static void sector_over(i8271_t *chip, uint32_t now, uint32_t report)
 		}
 		if (chip->done == chip->asked && left != 0)
 		{
-			finish_soon(chip, now, chip->ending | I8271_NOT_FOUND);
+			finish_transfer(chip, now, chip->ending | I8271_NOT_FOUND);
 			return;
 		}
 	}
 	if (chip->done == chip->asked || format)
 	{
-		finish_soon(chip, now, chip->ending);
+		finish_transfer(chip, now, chip->ending);
 		return;
 	}
-	wait_until(chip, now + SECTOR_GAP_US);
+	wait_until(chip, now + CRC_US);
+}
+
+/* How many bytes of this sector there are to pass on, so far */
+static uint32_t bytes_here(const i8271_t *chip, bool over)
+{
+	uint32_t size = chip->request.size;
+	uint32_t before = chip->done * size;
+	uint32_t arrived = chip->arrived;
+	uint32_t report = chip->marks >> (chip->done & 31) & 1 ? I8271_DELETED : I8271_OK;
+
+	if (over)
+	{
+		return wants_bytes(chip, chip->reports[chip->done]) ? size : 0;
+	}
+	if (arrived <= before || !wants_bytes(chip, report))
+	{
+		return 0;
+	}
+	return arrived - before < size ? arrived - before : size;
+}
+
+/* Each byte goes to the processor as it comes from the disc. */
+static void reading(i8271_t *chip, uint32_t now)
+{
+	bool over = chip->done < chip->reported;
+
+	if (chip->position < bytes_here(chip, over))
+	{
+		if (chip->status & I8271_DATA_REQUEST)
+		{
+			too_late(chip, now);
+			return;
+		}
+		chip->data = chip->buffer[chip->done * chip->request.size + chip->position];
+		chip->position++;
+		ask_for_byte(chip, now, now + LEAST_BYTE_US);
+	}
+	else if (over)
+	{
+		if (chip->status & I8271_DATA_REQUEST)
+		{
+			too_late(chip, now);
+			return;
+		}
+		sector_over(chip, now, chip->reports[chip->done]);
+	}
+}
+
+/* Each byte is asked for at the disc's rate, from when its sector's ID has
+ * passed. A FORMAT's are the IDs, and only the whole track gets a result. */
+static void writing(i8271_t *chip, uint32_t now)
+{
+	const i8271_request_t *request = &chip->request;
+	uint32_t length = request->op == I8271_OP_FORMAT ? 4 : request->size;
+	uint32_t next = chip->due + BYTE_US;
+
+	if (chip->status & I8271_DATA_REQUEST)
+	{
+		too_late(chip, now);
+		return;
+	}
+	if (chip->position == length)
+	{
+		chip->taken++;
+		chip->position = 0;
+	}
+	if (chip->done < chip->reported && (chip->position == 0 || chip->reports[chip->done] != I8271_OK))
+	{
+		sector_over(chip, now, chip->reports[chip->done]);
+		return;
+	}
+	if (chip->taken < chip->found && chip->taken < request->count)
+	{
+		if (chip->position == 0 || (int32_t)(next - now) < LEAST_BYTE_US)
+		{
+			next = now + (chip->position == 0 ? BYTE_US : LEAST_BYTE_US);
+		}
+		chip->position++;
+		ask_for_byte(chip, now, next);
+	}
 }
 
 static void work(i8271_t *chip, uint32_t now)
 {
-	uint32_t report;
-
-	if (chip->done >= chip->reported)
+	if (chip->request.op == I8271_OP_WRITE || chip->request.op == I8271_OP_FORMAT)
 	{
-		return;
+		writing(chip, now);
 	}
-	report = chip->reports[chip->done];
-	if (wants_bytes(chip, report) && chip->position < chip->request.size)
+	else
 	{
-		chip->data = chip->buffer[chip->done * chip->request.size + chip->position];
-		chip->position++;
-		ask_for_byte(chip, now);
-		return;
+		reading(chip, now);
 	}
-	sector_over(chip, now, report);
 }
 
 /* ---- The commands ---- */
@@ -664,9 +747,13 @@ void i8271_write(i8271_t *chip, uint32_t now, uint32_t address, uint8_t value)
 		default:
 		{
 			chip->data = value;
-			if (chip->phase == I8271_COLLECTING && (chip->status & I8271_DATA_REQUEST))
+			if (chip->phase == I8271_WORKING && (chip->status & I8271_DATA_REQUEST) && !wants_bytes(chip, I8271_OK))
 			{
-				chip->buffer[chip->position - 1] = value;
+				uint32_t length = chip->request.op == I8271_OP_FORMAT ? 4 : chip->request.size;
+				uint32_t at = chip->taken * length + chip->position;
+
+				chip->buffer[at - 1] = value;
+				chip->given = at; /* the byte first: the cores' hand-over sees to that */
 			}
 			chip->status &= ~(I8271_DATA_REQUEST | I8271_INT);
 		}
@@ -704,24 +791,11 @@ void i8271_poll(i8271_t *chip, uint32_t now)
 		return;
 	}
 	chip->timed = false;
-	if (chip->status & I8271_DATA_REQUEST)
-	{
-		/* The next byte is here, and the last one hasn't been dealt with. */
-		stop(chip);
-		chip->status = I8271_BUSY;
-		finish_soon(chip, now, I8271_LATE);
-		return;
-	}
 	switch (chip->phase)
 	{
 		case I8271_SETTLING:
 		{
 			transfer(chip, now);
-		}
-		break;
-		case I8271_COLLECTING:
-		{
-			collect(chip, now);
 		}
 		break;
 		case I8271_WORKING:
@@ -739,6 +813,35 @@ void i8271_poll(i8271_t *chip, uint32_t now)
 		}
 		break;
 	}
+}
+
+uint32_t i8271_wait(const i8271_t *chip, uint32_t now)
+{
+	int32_t in = chip->due - now;
+
+	if (!chip->timed)
+	{
+		/* Between a sector's bytes the next one is only a moment away. Before
+		 * them there is time, and DFS 1.20 reads the status without a stop. */
+		return chip->position > 0 ? I8271_BYTE_US : I8271_IDLE_US;
+	}
+	if (in <= 0)
+	{
+		return 1;
+	}
+	/* Between a sector's bytes there is nothing to do until the next is due. */
+	return in < I8271_IDLE_US || (chip->phase == I8271_WORKING && chip->position > 0) ? (uint32_t)in : I8271_IDLE_US;
+}
+
+void i8271_found(i8271_t *chip, uint32_t sectors)
+{
+	chip->found = sectors;
+}
+
+void i8271_arrived(i8271_t *chip, uint32_t bytes, uint32_t marks)
+{
+	chip->marks = marks;
+	chip->arrived = bytes;
 }
 
 void i8271_report(i8271_t *chip, uint8_t result)

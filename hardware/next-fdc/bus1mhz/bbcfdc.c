@@ -92,6 +92,7 @@ void bbcfdc_access(bbcfdc_t *b, uint32_t now, uint32_t pins)
 uint32_t bbcfdc_poll(bbcfdc_t *b, uint32_t now)
 {
 	uint32_t wait;
+	uint32_t in;
 
 	b->disc(&b->i8271, &b->acorn1770, now);
 	i8271_poll(&b->i8271, now);
@@ -99,11 +100,12 @@ uint32_t bbcfdc_poll(bbcfdc_t *b, uint32_t now)
 	show_8271(b);
 	show_1770(b);
 	wait = wd1770_wait(&b->acorn1770.chip, now);
-	if (b->i8271.timed)
+	in = i8271_wait(&b->i8271, now);
+	/* While the 8271's bytes pass, every look counts: the FDC engine is at work,
+	 * and DFS 1.20 reads the status all the time. An idle 1770 can wait. */
+	if (b->i8271.phase == I8271_WORKING && b->acorn1770.chip.phase == WD1770_IDLE)
 	{
-		uint32_t in = b->i8271.due - now;
-
-		wait = in - 1 < wait ? in : wait; /* not if it is now, or past */
+		return in;
 	}
-	return wait;
+	return in < wait ? in : wait;
 }

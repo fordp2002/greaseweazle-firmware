@@ -58,9 +58,11 @@ struct model_disc
 	bool busy;
 	uint32_t due;
 	uint32_t reported;
+	uint32_t marks;
 	i8271_request_t request;
 	uint32_t starts;  /* how many requests, */
 	uint32_t cancels; /* and how many called off */
+	bool streams;     /* a read's bytes come one by one, as from a real disc */
 };
 
 void disc_init(model_disc_t *disc, i8271_t *chip);

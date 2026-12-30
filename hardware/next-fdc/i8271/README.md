@@ -10,10 +10,18 @@ A model of the 8271 floppy disc controller as a BBC Micro sees it: eight address
 
 - **From the computer:** `i8271_read()` and `i8271_write()`, with the address and the time in microseconds. `i8271_int()` is the INT pin. A bus that must have its answer ready uses `i8271_peek()` for each address, and `i8271_was_read()` after a read.
 - **To the disc:** the four functions in `i8271_host_t`. The model asks for a whole operation: a seek, some sectors, some IDs, or a format.
-- **From the disc:** `i8271_report()` as each sector is done, and `i8271_index()` at each index pulse.
-- **Often:** `i8271_poll()`.
+- **From the disc:** `i8271_found()` when a sector's bytes are wanted for a write, `i8271_arrived()` as a read's bytes come, `i8271_report()` as each sector is done, and `i8271_index()` at each index pulse.
+- **Often:** `i8271_poll()`, and `i8271_wait()` says how soon again.
 
-Sectors may be reported one at a time, while the processor is still being given the one before, or all at the end. So the first firmware can read a whole run of sectors and then hand them out, and a later one can do both at once, with no change here.
+**It streams, since 30 December 2026.** Each byte goes to the processor as it passes under the head, and comes from it while the sector is being written, as with the real chip. Before that, whole sectors were read or collected first, which cost turns of the disc. On the rig with DFS 1.20, a 20 KB `*LOAD` went from 3.2 seconds to 2.2.
+
+- **Reading:** a byte that comes late from the disc's side is made up for, at 60 µs a byte in place of 64.
+- **Writing:** the first byte is asked for when the sector's ID has passed. That leaves 18 byte times (11 of gap, 6 of zeros, the mark) before it is needed. If a byte is late, the command ends with &0A, and that sector is left with a bad CRC.
+- **FORMAT:** a sector's C H R N are asked for while the sector before it is written, and the first one's before the index pulse.
+- **READ ID:** an ID's four bytes are passed on once its CRC has been read. So they come a little later than from the real chip, but always by the same amount.
+- **The end of a command** comes when the CRC has been read or written, at least 160 µs after the last byte was asked for.
+
+A simpler disc may still only report: then its bytes are passed on a sector at a time.
 
 Sizes for the RP2350: 3 KB of code, and 4.2 KB of memory for each chip, of which 4 KB is the sector buffer.
 
@@ -27,6 +35,8 @@ make test-65c12 SST=folder   # the Master's processor
 ```
 
 `make test-dfs` needs Acorn's ROMs (`ROMS=` a folder like jsbeeb's `public/roms`), which are **not** in the repository. The small BBC Micro (`tests/bbc_b.c`) is built round our own 6502 (`tools/c1541_6502`). The tests catalogue, load, save, copy, back up a whole disc, compact, rename, format, and meet faults, and compare the discs byte for byte.
+
+Results, 30 December 2026: 390 register checks, on a disc that gives whole sectors and on one that streams, none failed; the DFS tests as below.
 
 Results, 28 December 2026: 179 register checks, none failed; six faults put into what the data sheet corrected were all noticed. 14 of 14 with each of **DFS 0.90, 0.98, 1.00, 1.20 and 1.22**.
 
@@ -82,6 +92,12 @@ The model was written from Intel's sheet, and then read against it again, with i
 
 A track 0 that never comes (&14) was right, but had no test.
 
+**Corrected with streaming, 30 December 2026,** from the 8271's pages in Intel's *Peripheral Design Handbook 1981*:
+
+- A sector is not found (&18) after "one complete revolution (two index marks)". Before, the drive side looked for up to four. ⚠ **A write waits for a third,** as a Gotek gives an extra index pulse after each write.
+- The wanted ID with a bad CRC ends the command (&0C) at once. Before, it was looked for again.
+- The size of a sector is the command's, whatever its ID says. It reads on through any marks inside it, as copy-protected discs need. ⚠ The byte boundaries stay as they were at the data mark. How the real chip treats a mark there hasn't been checked.
+
 **Where the sheet disagrees with itself:**
 
 - SEEK loads the head in the table, but not in the text. The model leaves the head as it is.
@@ -107,6 +123,5 @@ None of this matters to Acorn's DFS. Some copy-protected discs need it.
 - How long the chip takes to begin a command (27 to 211 µs): at once here.
 - A command written while another is running stops the first cleanly. The real chip gets into an odd state that a few programs use.
 - After an ID with the wrong track number, the real chip tries one and two tracks further on.
-- The bytes to write are all collected before the disc is touched, so a sector that isn't there is reported after its data has been taken, not before.
 - The mode register reads back as it was written. In the chip it shares its place with the status.
 - Commands with no meaning give &18: a guess.

@@ -742,8 +742,10 @@ static uint32_t u_cons, u_prod;
 #define floppy_host_index real_index
 #define floppy_host_too_fast real_too_fast
 #define floppy_host_protected real_protected
-#define floppy_host_job_start real_job_start
-#define floppy_host_job_poll real_job_poll
+#define floppy_host_look_start real_look_start
+#define floppy_host_look_poll real_look_poll
+#define floppy_host_8271_start real_8271_start
+#define floppy_host_8271_poll real_8271_poll
 #define floppy_host_1770_start real_1770_start
 #define floppy_host_1770_poll real_1770_poll
 #define floppy_host_job_abort real_job_abort
@@ -765,8 +767,10 @@ static uint32_t u_cons, u_prod;
 #undef floppy_host_index
 #undef floppy_host_too_fast
 #undef floppy_host_protected
-#undef floppy_host_job_start
-#undef floppy_host_job_poll
+#undef floppy_host_look_start
+#undef floppy_host_look_poll
+#undef floppy_host_8271_start
+#undef floppy_host_8271_poll
 #undef floppy_host_1770_start
 #undef floppy_host_1770_poll
 #undef floppy_host_job_abort

@@ -118,12 +118,29 @@ uint32_t floppy_host_index(void);
 bool_t floppy_host_too_fast(void);
 bool_t floppy_host_protected(void);
 
-/* A READ, WRITE, READ_ID or FORMAT, with the head in place. A WRITE's bytes
- * are copied before _start() returns. _poll() gives how many sectors are
- * done, with their results so far; the job is over when it sets *over.
- * mfm: double density, for the READ that looks at a 1770's disc. */
-void floppy_host_job_start(const i8271_request_t *request, bool_t mfm);
-unsigned int floppy_host_job_poll(uint8_t *results, bool_t *over);
+/* Look at the first sectors (up to 2, of 256 bytes) of track 0, with the head
+ * in place. TRUE when it's over: which of them are good, and data has them. */
+void floppy_host_look_start(uint8_t *data, unsigned int count, bool_t mfm);
+bool_t floppy_host_look_poll(bool_t *good);
+
+/* A READ, WRITE, READ_ID or FORMAT for the 8271. The bytes cross as they pass
+ * under the head, both ways, straight from or to request->data: sector after
+ * sector, or ID after ID.
+ * given: how many bytes of a WRITE or FORMAT there are so far. */
+struct floppy_host_sectors {
+    unsigned int found;   /* WRITE, FORMAT: sectors whose bytes (or IDs) are
+                           * wanted now */
+    unsigned int arrived; /* READ, READ_ID: bytes so far */
+    uint32_t marks;       /* READ: bit n: sector n, as far as arrived goes, has
+                           * a deleted data mark */
+    unsigned int done;    /* sectors or IDs that are, and how it went. A FORMAT
+                           * has one result. The first bad one is the last. */
+    uint8_t results[I8271_MAX_SECTORS];
+    bool_t over;
+};
+void floppy_host_8271_start(const i8271_request_t *request);
+void floppy_host_8271_poll(unsigned int given,
+                           struct floppy_host_sectors *progress);
 
 /* The same for the 1770: anything but a SEEK. The bytes must cross as they
  * pass under the head, both ways: ADFS asks for the next sector only just

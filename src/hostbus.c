@@ -83,14 +83,15 @@ static struct shared {
     volatile uint32_t asked;     /* the last request's number */
     volatile uint32_t cancelled; /* the last one that was given up */
     volatile uint32_t lines;     /* I8271_OUT_*, for the 1770 too */
-    volatile uint32_t given;     /* 1770: bytes from the processor */
+    volatile uint32_t given;     /* bytes from the processor */
     /* Written by core 0. */
     volatile uint32_t inputs;    /* I8271_IN_*, or WD1770_* */
     volatile uint32_t turns;     /* index pulses */
     volatile uint32_t answering; /* the request that has results, */
     volatile uint32_t answered;  /* and how many it has. 1770: it is over */
-    volatile uint32_t size;      /* 1770: struct floppy_host_progress */
-    volatile uint32_t arrived;
+    volatile uint32_t size;      /* 1770: struct floppy_host_progress. 8271: */
+    volatile uint32_t arrived;   /* found, in struct floppy_host_sectors */
+    volatile uint32_t marks;
     uint8_t results[I8271_MAX_SECTORS];
 } shared[HB_CHIPS];
 /* Written by core 1. */
@@ -152,7 +153,7 @@ static struct {
     uint32_t step_us;
     int head_was;                /* before the seek */
     bool_t stopped;              /* it came to track 0 with steps left */
-    uint32_t given;              /* bytes of the 1770's write so far */
+    uint32_t given;              /* bytes of the owner's write so far */
     bool_t winding;              /* hostbus_wind_up() */
     time_t wound;
     uint32_t resets;             /* dealt with, */
@@ -297,6 +298,7 @@ static bool_t has_answer(unsigned int chip)
 static void poll_8271(i8271_t *chip)
 {
     struct shared *s = &shared[HB_8271];
+    uint32_t given, answered, arrived;
 
     if (chip_side[HB_8271].turns != s->turns) {
         chip_side[HB_8271].turns++;
@@ -304,11 +306,18 @@ static void poll_8271(i8271_t *chip)
     }
     if (!has_answer(HB_8271))
         return;
+    given = chip->given;
+    __sync_synchronize();
+    s->given = given;
+    answered = s->answered;
+    __sync_synchronize(); /* what came before those results, after */
+    arrived = s->arrived;
+    __sync_synchronize(); /* the marks, and the bytes, after */
+    i8271_arrived(chip, arrived, s->marks);
+    i8271_found(chip, s->size);
     /* One at a time: the host's bus is waiting. */
-    if (chip_side[HB_8271].passed < s->answered) {
-        __sync_synchronize();
+    if (chip_side[HB_8271].passed < answered)
         i8271_report(chip, s->results[chip_side[HB_8271].passed++]);
-    }
 }
 
 static void poll_1770(wd1770_t *chip, uint32_t now)
@@ -438,7 +447,7 @@ static struct shared *answer_for(unsigned int chip)
     struct shared *s = &shared[chip];
 
     if (s->answering != hb.seen[chip]) {
-        s->answered = s->size = s->arrived = 0;
+        s->answered = s->size = s->arrived = s->marks = 0;
         __sync_synchronize();
         s->answering = hb.seen[chip];
     }
@@ -456,6 +465,20 @@ static void answer_results(unsigned int chip, const uint8_t *results,
         s->results[i] = results[i];
     __sync_synchronize();
     s->answered = nr;
+}
+
+/* How the 8271's request is going. */
+static void answer_8271(const struct floppy_host_sectors *p)
+{
+    struct shared *s = answer_for(HB_8271);
+
+    s->marks = p->marks;
+    s->size = p->found;
+    __sync_synchronize(); /* the marks and the bytes first */
+    s->arrived = p->arrived;
+    __sync_synchronize();
+    if (p->done != 0)
+        answer_results(HB_8271, p->results, p->done);
 }
 
 /* How the 1770's request is going. */
@@ -618,8 +641,8 @@ static void saw_format(void)
     disc->trusted = TRUE;
 }
 
-static void look_8271(const i8271_request_t *rq, const uint8_t *results,
-                      unsigned int nr)
+static void look_8271(const i8271_request_t *rq,
+                      const struct floppy_host_sectors *p)
 {
     unsigned int i;
 
@@ -629,9 +652,9 @@ static void look_8271(const i8271_request_t *rq, const uint8_t *results,
         saw_format();
     if ((rq->op != I8271_OP_READ) && (rq->op != I8271_OP_WRITE))
         return;
-    for (i = 0; i < nr; i++) {
+    for (i = 0; i < p->done; i++) {
         bool_t good = (rq->data != NULL) && (rq->size == CAT_SIZE)
-            && (results[i] == I8271_OK);
+            && (p->results[i] == I8271_OK);
         saw_sector(rq->op == I8271_OP_READ, FALSE, rq->sector + i,
                    good ? &rq->data[i * CAT_SIZE] : NULL);
     }
@@ -653,13 +676,13 @@ static void look_1770(const wd1770_request_t *rq,
 }
 
 static bool_t catalogue_same(const struct seen_disc *disc,
-                             const uint8_t *results, unsigned int nr)
+                             const bool_t *good)
 {
     unsigned int i;
 
     for (i = 0; i < CAT_SECTORS; i++)
         if (disc->known[i]
-            && ((i >= nr) || (results[i] != I8271_OK)
+            && (!good[i]
                 || (checksum(&cat_data[i * CAT_SIZE]) != disc->sum[i])))
             return FALSE;
     return TRUE;
@@ -690,13 +713,8 @@ static void set_side(unsigned int side)
 
 static void check_catalogue(void)
 {
-    static const i8271_request_t read_it = {
-        .op = I8271_OP_READ, .count = CAT_SECTORS, .size = CAT_SIZE,
-        .data = cat_data
-    };
-
     set_side(hb.checking - hb.disc[hb.owner][selected(hb.lines)]);
-    floppy_host_job_start(&read_it, hb.checking->mfm);
+    floppy_host_look_start(cat_data, CAT_SECTORS, hb.checking->mfm);
 }
 
 /* ---- Where are the drives? ---- */
@@ -994,26 +1012,26 @@ static void in_place(void)
         return;
     }
     hb.state = HB_JOB;
+    hb.given = 0;
     if (hb.checking) {
         check_catalogue();
     } else if (hb.owner == HB_8271) {
-        floppy_host_job_start(&hb.request, FALSE);
+        floppy_host_8271_start(&hb.request);
     } else if (hb.owner == HB_1541) {
         floppy_host_1541_start(hb.request_1541.track);
     } else {
-        hb.given = 0;
         floppy_host_1770_start(&hb.request_1770);
     }
 }
 
 /* The look at the catalogue is over. */
-static void checked(const uint8_t *results, unsigned int nr)
+static void checked(const bool_t *good)
 {
     struct seen_disc *disc = hb.checking;
 
     hb.checking = NULL;
     set_side(!!(hb.lines & I8271_OUT_SIDE));
-    if (!catalogue_same(disc, results, nr)) {
+    if (!catalogue_same(disc, good)) {
         answer_one(hb.owner, (hb.owner == HB_8271) ? I8271_NOT_READY
                    : WD1770_NOT_FOUND);
         hb.state = HB_IDLE;
@@ -1023,35 +1041,43 @@ static void checked(const uint8_t *results, unsigned int nr)
     hb.state = HB_STEP; /* back to the write */
 }
 
+static void look_at_catalogue(void)
+{
+    bool_t good[CAT_SECTORS];
+
+    if (floppy_host_look_poll(good))
+        checked(good);
+}
+
+/* The bytes of its write that the owner has given */
+static unsigned int given_now(void)
+{
+    uint32_t given = shared[hb.owner].given;
+
+    __sync_synchronize(); /* the bytes after */
+    if (given > hb.given) /* else it may be the next request's */
+        hb.given = given;
+    return hb.given;
+}
+
 static void job_8271(void)
 {
-    uint8_t results[I8271_MAX_SECTORS];
-    bool_t over = FALSE;
-    unsigned int nr = floppy_host_job_poll(results, &over);
+    struct floppy_host_sectors p = { 0 };
 
-    if (hb.checking) {
-        if (over)
-            checked(results, nr);
-        return;
-    }
-    if (over) {
-        look_8271(&hb.request, results, nr);
+    floppy_host_8271_poll(given_now(), &p);
+    if (p.over) {
+        look_8271(&hb.request, &p);
         hb.done[HB_8271] = hb.seen[HB_8271];
         hb.state = HB_IDLE;
     }
-    if (over || (nr != 0))
-        answer_results(HB_8271, results, nr);
+    answer_8271(&p);
 }
 
 static void job_1770(void)
 {
     struct floppy_host_progress p = { 0 };
-    uint32_t given = shared[HB_1770].given;
 
-    __sync_synchronize(); /* the bytes after */
-    if (given > hb.given) /* else it may be the next request's */
-        hb.given = given;
-    floppy_host_1770_poll(hb.given, &p);
+    floppy_host_1770_poll(given_now(), &p);
     if (p.over) {
         look_1770(&hb.request_1770, &p);
         hb.done[HB_1770] = hb.seen[HB_1770];
@@ -1085,13 +1111,16 @@ static void job_1541(void)
 /* Has an aborted job wound up? */
 static bool_t job_wound_up(void)
 {
-    uint8_t results[I8271_MAX_SECTORS];
     struct floppy_host_progress p = { 0 };
-    bool_t over = FALSE;
 
-    if (hb.checking || (hb.owner == HB_8271)) {
-        (void)floppy_host_job_poll(results, &over);
-        return over;
+    if (hb.checking) {
+        bool_t good[CAT_SECTORS];
+        return floppy_host_look_poll(good);
+    }
+    if (hb.owner == HB_8271) {
+        struct floppy_host_sectors sectors = { 0 };
+        floppy_host_8271_poll(hb.given, &sectors);
+        return sectors.over;
     }
     if (hb.owner == HB_1541)
         return floppy_host_1541_poll();
@@ -1174,7 +1203,9 @@ static void work(void)
         if (cancelled()) {
             floppy_host_job_abort();
             hb.state = HB_ABORT;
-        } else if (hb.checking || (hb.owner == HB_8271)) {
+        } else if (hb.checking) {
+            look_at_catalogue();
+        } else if (hb.owner == HB_8271) {
             job_8271();
         } else if (hb.owner == HB_1541) {
             job_1541();

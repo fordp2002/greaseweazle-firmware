@@ -291,18 +291,30 @@ bool_t floppy_host_1541_found(void) { return real_1541_found(); }
 void floppy_host_job_abort(void) { real_job_abort(); }
 
 /* Nobody else is there. */
-void floppy_host_job_start(const i8271_request_t *request, bool_t mfm)
+void floppy_host_look_start(uint8_t *data, unsigned int count, bool_t mfm)
+{
+    (void)data;
+    (void)count;
+    (void)mfm;
+    violation("a look at the catalogue");
+}
+bool_t floppy_host_look_poll(bool_t *good)
+{
+    (void)good;
+    violation("a look at the catalogue");
+    return TRUE;
+}
+void floppy_host_8271_start(const i8271_request_t *request)
 {
     (void)request;
-    (void)mfm;
     violation("an 8271's job");
 }
-unsigned int floppy_host_job_poll(uint8_t *results, bool_t *over)
+void floppy_host_8271_poll(unsigned int given,
+                           struct floppy_host_sectors *progress)
 {
-    (void)results;
-    *over = TRUE;
+    (void)given;
+    progress->over = TRUE;
     violation("an 8271's job");
-    return 0;
 }
 void floppy_host_1770_start(const wd1770_request_t *request)
 {

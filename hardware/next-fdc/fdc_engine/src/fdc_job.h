@@ -182,14 +182,19 @@ struct FDC_PACKED fdc_info
 #define FDC_CHIP_READ_TRACK	4
 #define FDC_CHIP_WRITE_TRACK	5
 #define FDC_CHIP_ADDRESS		6	/* the next ID, good or bad, all six bytes */
+#define FDC_CHIP_FORMAT			7	/* a track, as the 8271 makes it */
 
 /* Results: the WD1770's status bits. */
 #define FDC_CHIP_DELETED		0x20
 #define FDC_CHIP_NOT_FOUND		0x10
 #define FDC_CHIP_CRC				0x08
 #define FDC_CHIP_LOST			0x04
+/* And two that only an 8271 has. */
+#define FDC_CHIP_NO_DATA		0x40	/* no data mark after the ID */
+#define FDC_CHIP_TOO_LONG		0x80	/* a format that didn't fit */
 
 #define FDC_CHIP_MFM_TRACK		6250u
+#define FDC_CHIP_MAX_SECTORS	32
 
 typedef struct
 {
@@ -199,16 +204,27 @@ typedef struct
 	uint8_t track;			/* the number in the ID: verify, read, write */
 	uint8_t sector;		/* read, write */
 	bool deleted;			/* write: with a deleted data mark */
-	uint8_t count;			/* IDs: how many, */
-	bool at_index;			/* and only after the next index pulse */
-	uint8_t *data;			/* room for a sector, a track, 4 bytes an ID, or
-									 * 6 for ADDRESS */
+	uint8_t count;			/* IDs, and an 8271's sectors: how many. IDs: */
+	bool at_index;			/* only after the next index pulse */
+	bool i8271;				/* by the 8271's rules (fdc_chip.c), not the 1770's */
+	uint16_t bytes;		/* 8271: in a sector, whatever its ID says */
+	uint8_t gap1;			/* FORMAT */
+	uint8_t gap3;
+	uint8_t gap5;
+	uint8_t *data;			/* room for the sectors, a track, 4 bytes an ID, or
+									 * 6 for ADDRESS. NULL for an 8271 that only checks */
 	/* From core 0, during it. */
 	volatile uint32_t given;	/* writes: bytes that are in data */
 	/* From core 1, during it. The result counts once the job is done. */
 	volatile uint32_t size;		/* once found: of the sector or track */
 	volatile uint32_t arrived;	/* reads: bytes that are in data */
 	volatile uint8_t result;
+	/* The 8271's, in place of size and result. An entry is there before it is
+	 * counted, and the bytes before both. */
+	volatile uint32_t found;	/* writes: sectors whose bytes are wanted now */
+	volatile uint32_t marks;	/* reads: bit n: sector n has a deleted mark */
+	volatile uint32_t reported;	/* sectors or IDs that are done, */
+	volatile uint8_t results[FDC_CHIP_MAX_SECTORS];	/* and how */
 } fdc_chip_job_t;
 #endif
 

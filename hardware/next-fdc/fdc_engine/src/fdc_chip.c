@@ -14,10 +14,21 @@
  *                its bytes taken as the processor gives them.
  *   read track   every byte from one index pulse to the next.
  *   write track  the same, with the 1770's codes for marks and CRCs.
+ *   format       an 8271's track, its IDs taken as the processor gives them.
  *
- * As on the chip, a sector that isn't found is given up at the fifth index
- * pulse, the head number in an ID isn't looked at, and with no index pulses
- * a job goes on until it is called off.
+ * As on the chips, the head number in an ID isn't looked at, and with no index
+ * pulses a job goes on until it is called off. The 1770 gives a sector up at
+ * the fifth index pulse.
+ *
+ * The 8271 (job.i8271) differs, by Intel's data sheet and what is known of it:
+ *
+ * - Read and write go on from sector to sector, without a stop between them.
+ * - A sector is given up at the second index pulse. For a write it is the
+ *   third here: a Gotek makes one of its own after each write.
+ * - The wanted ID with a bad CRC ends the job, and so does one with no data
+ *   mark after it.
+ * - The size is the command's, not the ID's. It reads on through any marks
+ *   that it meets on the way.
  *
  * Called off during a write: with all its bytes here, the sector is finished.
  * Otherwise WGATE goes off at once, and the sector has a bad CRC.
@@ -26,9 +37,60 @@
  */
 
 #define CHIP_GIVE_UP		5u
+#define CHIP_8271_GIVE_UP	2u
+#define CHIP_8271_WRITE_GIVE_UP	3u
 /* Write track begins with this many bytes in hand (8 ms of MFM): they come
  * by the processor's clock, and the disc may turn faster. */
 #define CHIP_TRACK_LEAD	256u
+
+/* Index pulses, when the search for this sector began */
+static uint32_t chip_since;
+
+/* Where this sector's bytes are: after those of the sectors before it */
+static uint32_t chip_base(const fdc_chip_job_t *c)
+{
+	return c->reported * c->size;
+}
+
+/* A sector or an ID is over. True: so is the job. */
+static bool chip_over(fdc_chip_job_t *c, uint8_t result)
+{
+	if (!c->i8271)
+	{
+		c->result = result;
+		return true;
+	}
+	if (fdc_job.abort && (result == FDC_CHIP_LOST))
+	{
+		return true;	/* cut short because it was called off */
+	}
+	c->results[c->reported] = result;
+	__sync_synchronize();
+	c->reported++;
+	c->sector++;
+	chip_since = idx.count;
+	return ((result & ~FDC_CHIP_DELETED) != 0) || (c->reported == c->count);
+}
+
+/* So many index pulses, and still no such sector */
+static bool chip_gives_up(const fdc_chip_job_t *c)
+{
+	uint32_t turns = CHIP_GIVE_UP;
+
+	if ((c->op == FDC_CHIP_READ) && (c->arrived != chip_base(c)))
+	{
+		return false;	/* it is being read */
+	}
+	if (c->i8271)
+	{
+		turns = (c->op == FDC_CHIP_WRITE) ? CHIP_8271_WRITE_GIVE_UP : CHIP_8271_GIVE_UP;
+	}
+	else if (c->op == FDC_CHIP_VERIFY)
+	{
+		turns++;
+	}
+	return idx.count >= chip_since + turns;
+}
 
 static bool chip_wanted(const fdc_chip_job_t *c, const fdc_id_t *id)
 {
@@ -65,10 +127,11 @@ static bool chip_given(const fdc_chip_job_t *c, uint32_t i)
 	return true;
 }
 
-/* The data field, over the old one. False: too late, and nothing was
- * written. */
+/* The data field, over the old one, and c->result. False: too late, and
+ * nothing was written. */
 static bool chip_write_field(fdc_chip_job_t *c, uint8_t lenc, uint32_t deadline_us)
 {
+	uint32_t from = chip_base(c);
 	uint32_t size = c->size;
 	uint32_t i;
 
@@ -81,9 +144,9 @@ static bool chip_write_field(fdc_chip_job_t *c, uint8_t lenc, uint32_t deadline_
 		fdc_job.late_writes++;
 		return false;
 	}
-	for (i = 0; (i < size) && chip_given(c, i); i++)
+	for (i = 0; (i < size) && chip_given(c, from + i); i++)
 	{
-		wr_byte(c->data[i]);
+		wr_byte(c->data[from + i]);
 	}
 	if (i == size)
 	{
@@ -99,6 +162,11 @@ static bool chip_id(fdc_chip_job_t *c, bool *found, bool *bad_id)
 {
 	const fdc_id_t *id = &sec.id;
 
+	if (c->i8271 && *found && (c->op == FDC_CHIP_READ))
+	{
+		*found = false;
+		return chip_over(c, FDC_CHIP_NO_DATA);	/* the next ID already */
+	}
 	*found = false;
 	if (!chip_wanted(c, id))
 	{
@@ -113,7 +181,7 @@ static bool chip_id(fdc_chip_job_t *c, bool *found, bool *bad_id)
 	if (!id->crc_ok && c->op != FDC_CHIP_IDS)
 	{
 		*bad_id = true;
-		return false;
+		return c->i8271 && chip_over(c, FDC_CHIP_NOT_FOUND | FDC_CHIP_CRC);
 	}
 	*bad_id = false;
 	*found = true;
@@ -127,8 +195,20 @@ static bool chip_id(fdc_chip_job_t *c, bool *found, bool *bad_id)
 		p[3] = id->n;
 		__sync_synchronize();
 		c->arrived += 4;
-		c->result = id->crc_ok ? 0 : FDC_CHIP_CRC;
-		return !id->crc_ok || c->arrived == (uint32_t)c->count * 4u;
+		return chip_over(c, id->crc_ok ? 0 : FDC_CHIP_CRC);
+	}
+	if (c->i8271)
+	{
+		while ((128u << sec.id.n) != c->bytes)
+		{
+			sec.id.n = (sec.id.n + 1u) & 7u;
+		}
+		c->size = c->bytes;
+		if (c->op == FDC_CHIP_WRITE)
+		{
+			c->found = c->reported + 1;
+		}
+		return false;
 	}
 	/* The 1770 looks at two bits of the size. */
 	sec.id.n &= 3u;
@@ -143,19 +223,31 @@ static bool chip_id(fdc_chip_job_t *c, bool *found, bool *bad_id)
 /* The field after the wanted ID: tell of its bytes. True: the job is done. */
 static bool chip_field(fdc_chip_job_t *c, fdc_sec_event_t ev)
 {
-	uint32_t from = c->arrived;
+	uint32_t base = chip_base(c);
+	uint32_t from = c->arrived - base;
 	uint32_t to = (ev == FDC_SEC_DATA) ? sec.len : fdc_sec_data_bytes(&sec);
 
 	if (to > from)
 	{
-		memcpy(&c->data[from], &sec.data[from], to - from);
+		if (c->data != NULL)
+		{
+			memcpy(&c->data[base + from], &sec.data[from], to - from);
+		}
+		if ((from == 0) && sec.deleted)
+		{
+			c->marks |= 1u << (c->reported & 31u);
+		}
 		__sync_synchronize();
-		c->arrived = to;
+		c->arrived = base + to;
 	}
 	if (ev == FDC_SEC_DATA)
 	{
-		c->result = (sec.data_crc_ok ? 0 : FDC_CHIP_CRC) | (sec.deleted ? FDC_CHIP_DELETED : 0);
-		return true;
+		return chip_over(c, (sec.data_crc_ok ? 0 : FDC_CHIP_CRC) | (sec.deleted ? FDC_CHIP_DELETED : 0));
+	}
+	if (c->i8271)
+	{
+		/* The time for a data mark has gone by. */
+		return !sec.id_valid && chip_over(c, FDC_CHIP_NO_DATA);
 	}
 	if ((from > 0) && (to == 0))
 	{
@@ -181,11 +273,13 @@ static void chip_search(fdc_chip_job_t *c)
 	uint32_t from = c->at_index ? 1 : 0;	/* index pulse to begin at */
 	bool done = false;
 
+	chip_since = from;
 	if (c->op == FDC_CHIP_WRITE)
 	{
 		fdc_plat_write_pins(true);
 	}
 	reader_start(lenc, 0);
+	sec.through = c->i8271;
 	index_reset();
 	while (!done && !fdc_job.abort)
 	{
@@ -198,9 +292,9 @@ static void chip_search(fdc_chip_job_t *c)
 			armed = false;
 			fdc_job.late_writes++;
 		}
-		if ((idx.count >= from + CHIP_GIVE_UP + (c->op == FDC_CHIP_VERIFY ? 1u : 0u)) && (c->arrived == 0 || c->op == FDC_CHIP_IDS))
+		if (chip_gives_up(c))
 		{
-			c->result = FDC_CHIP_NOT_FOUND | (bad_id ? FDC_CHIP_CRC : 0);
+			(void)chip_over(c, FDC_CHIP_NOT_FOUND | (bad_id ? FDC_CHIP_CRC : 0));
 			break;
 		}
 		n = fdc_hal_read(hal_rd, iv, 16);
@@ -218,7 +312,15 @@ static void chip_search(fdc_chip_job_t *c)
 					if (++after_id >= gap2)
 					{
 						armed = false;
-						done = chip_write_field(c, lenc, deadline_us);
+						if (chip_write_field(c, lenc, deadline_us))
+						{
+							found = false;
+							done = chip_over(c, c->result);
+							reader_restart();
+							/* What it had read was from before the write. */
+							n = 0;
+							m = 0;
+						}
 					}
 					continue;
 				}
@@ -240,6 +342,7 @@ static void chip_search(fdc_chip_job_t *c)
 				else if (found && (c->op == FDC_CHIP_READ))
 				{
 					done = chip_field(c, ev);
+					found = found && (ev != FDC_SEC_DATA);
 				}
 			}
 		}
@@ -366,6 +469,84 @@ static void chip_write_track(fdc_chip_job_t *c)
 	fdc_plat_write_pins(false);
 }
 
+/* Wait for the processor to give the next sector's ID. */
+static bool chip_id_given(fdc_chip_job_t *c, uint32_t sector)
+{
+	return chip_given(c, sector * 4u + 3u) && !fdc_job.abort;
+}
+
+static void chip_fill(uint8_t b, uint32_t count)
+{
+	while ((count-- > 0) && !w.hit_index && !fdc_job.abort)
+	{
+		wr_byte(b);
+	}
+}
+
+/* An 8271's track: from one index pulse to the next, FM, the data all E5. The
+ * ID of each sector is asked for while the one before it is written. */
+static void chip_format(fdc_chip_job_t *c)
+{
+	uint32_t s;
+	uint32_t i;
+	bool ok = true;
+
+	index_reset();
+	w.started = false;
+	c->found = 1;
+	if (!chip_id_given(c, 0) || !chip_wait_index())
+	{
+		(void)chip_over(c, FDC_CHIP_LOST);
+		return;
+	}
+	fdc_plat_write_pins(true);
+	wr_begin(FDC_LENC_FM, 0, true);
+	if (c->gap5 != 0)
+	{
+		chip_fill(0xff, c->gap5);
+		chip_fill(0x00, 6);
+		wr_mark(0xfc);
+	}
+	chip_fill(0xff, c->gap1);
+	for (s = 0; (s < c->count) && !w.hit_index && ok; s++)
+	{
+		ok = chip_id_given(c, s);
+		if (!ok)
+		{
+			break;
+		}
+		if (s + 1 < c->count)
+		{
+			c->found = s + 2;
+		}
+		wr_sync_mark(FDC_FM, 0xfe);
+		for (i = 0; i < 4; i++)
+		{
+			wr_byte(c->data[s * 4u + i]);
+		}
+		wr_crc();
+		chip_fill(0xff, 11);
+		wr_sync_mark(FDC_FM, 0xfb);
+		chip_fill(0xe5, c->bytes);
+		wr_crc();
+		if (s + 1 < c->count)
+		{
+			chip_fill(0xff, c->gap3);
+		}
+	}
+	if (w.hit_index)
+	{
+		c->result = FDC_CHIP_TOO_LONG;
+	}
+	while (ok && !w.hit_index && !fdc_job.abort)
+	{
+		wr_byte(0xff);
+	}
+	ok = wr_end() && ok;
+	fdc_plat_write_pins(false);
+	(void)chip_over(c, ok ? c->result : FDC_CHIP_LOST);
+}
+
 static void job_chip(void)
 {
 	fdc_chip_job_t *c = &fdc_job.chip;
@@ -381,6 +562,11 @@ static void job_chip(void)
 		case FDC_CHIP_WRITE_TRACK:
 		{
 			chip_write_track(c);
+		}
+		break;
+		case FDC_CHIP_FORMAT:
+		{
+			chip_format(c);
 		}
 		break;
 		default:

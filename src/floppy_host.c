@@ -17,8 +17,8 @@
  *   An 8271's job then ends as "not ready". A 1770's goes on for ever, as it
  *   would on the chip, but a write stops looking for its sector: that would
  *   be on the next disc that is put in.
- * - The 8271's jobs give whole sectors, in host.buf. The 1770's bytes go
- *   straight between the model's buffer and the engine.
+ * - The controllers' bytes go straight between the models' buffers and the
+ *   engine, as they pass under the head.
  *
  * Included by floppy.c after floppy_fdc.c, only with GW_HOSTBUS.
  *
@@ -37,10 +37,10 @@
 /* A turn at 360 rpm is 167 ms, and at 300 rpm 200 ms. */
 #define FAST_TURN_MS 183
 
-/* An 8271's job: the reply's head, an entry for each sector, and the data */
+/* A look at the catalogue: the reply's head, an entry for each of its two
+ * sectors, and the data */
 #define HOST_BUF_SZ (sizeof(struct fdc_result) \
-                     + I8271_MAX_SECTORS * sizeof(struct fdc_sector) \
-                     + I8271_BUFFER)
+                     + 2 * (sizeof(struct fdc_sector) + 256))
 
 /* The longest time between index pulses while a disc turns, as in hostbus.c */
 #define HOST_NO_PULSE_MS 1000
@@ -61,7 +61,7 @@ static struct {
     uint32_t turn_nr;            /* floppy_host_index(), when that pulse */
     time_t turn_time;            /* came, and the turn before it. 0: not */
     uint32_t turn;               /* known */
-    i8271_request_t request;     /* the 8271's */
+    uint8_t *look;               /* where a look at the catalogue goes */
     uint8_t buf[HOST_BUF_SZ] aligned(4);
 } host;
 
@@ -269,158 +269,112 @@ void floppy_host_job_abort(void)
     fdc_job.abort = 1;
 }
 
-/* ---- The 8271's ---- */
+/* ---- A look at the catalogue ---- */
 
-static void host_sectors(const i8271_request_t *rq, bool_t mfm)
+void floppy_host_look_start(uint8_t *data, unsigned int count, bool_t mfm)
 {
     struct fdc_req *q = &fdc_job.req;
-    bool_t writes = (rq->op == I8271_OP_WRITE);
 
+    host.look = data;
     memset(q, 0, sizeof(*q));
     q->encoding = mfm ? FDC_LENC_MFM : FDC_LENC_FM;
-    q->flags = FDC_LFLAG_ANY_HEAD | (rq->deleted ? FDC_WFLAG_DELETED : 0);
-    q->cyl_id = rq->track;
-    q->first_sector = rq->sector;
-    q->nr_sectors = rq->count;
-    while ((128u << q->size_code) < rq->size)
-        q->size_code++;
-    if (writes)
-        memcpy(host.buf, rq->data, rq->count * rq->size);
-    host_job(writes ? FDC_OP_WRITE_SECTOR : FDC_OP_READ, writes, FALSE);
+    q->flags = FDC_LFLAG_ANY_HEAD;
+    q->nr_sectors = count;
+    q->size_code = 1;
+    host_job(FDC_OP_READ, FALSE, FALSE);
 }
 
-static void host_ids(const i8271_request_t *rq)
+bool_t floppy_host_look_poll(bool_t *good)
+{
+    const struct fdc_result *res = (const struct fdc_result *)host.buf;
+    const struct fdc_sector *e = (const struct fdc_sector *)(res + 1);
+    unsigned int i, nr = fdc_job.req.nr_sectors;
+
+    if (!host_job_over())
+        return FALSE;
+    for (i = 0; i < nr; i++)
+        good[i] = !host.called_off && !host.no_disc
+            && (res->status == FDC_ACK_OKAY) && (e[i].status == FDC_LSEC_OK);
+    memcpy(host.look, e + nr, nr * 256);
+    return TRUE;
+}
+
+/* ---- The 8271's ---- */
+
+void floppy_host_8271_start(const i8271_request_t *request)
 {
     fdc_chip_job_t *c = &fdc_job.chip;
 
     memset(c, 0, sizeof(*c));
-    c->op = FDC_CHIP_IDS;
-    c->count = rq->count;
-    c->at_index = TRUE;
-    c->data = rq->data;
-    host_job(FDC_OP_CHIP, FALSE, FALSE);
-}
-
-static void host_format(const i8271_request_t *rq)
-{
-    struct fdc_track_req *t = &fdc_job.track;
-    struct fdc_track_sector *h = (struct fdc_track_sector *)host.buf;
-    unsigned int i;
-
-    memset(t, 0, sizeof(*t));
-    t->encoding = FDC_LENC_FM;
-    t->nr_sectors = rq->count;
-    while ((128u << t->size_code) < rq->size)
-        t->size_code++;
-    /* With no index mark, gap 1 comes straight after the index pulse. */
-    t->flags = rq->gap5 ? FDC_WFLAG_IAM : 0;
-    t->gap4a = rq->gap5 ? rq->gap5 : rq->gap1;
-    t->gap1 = rq->gap1;
-    t->gap2 = 11;
-    t->gap3 = rq->gap3;
-    t->gap_byte = 0xff;
-    memset(host.buf, 0, rq->count * sizeof(*h));
-    for (i = 0; i < rq->count; i++) {
-        h[i].c = rq->data[i * 4];
-        h[i].h = rq->data[i * 4 + 1];
-        h[i].r = rq->data[i * 4 + 2];
-        h[i].n = rq->data[i * 4 + 3];
-    }
-    memset(&h[rq->count], 0xe5, rq->count * rq->size);
-    host_job(FDC_OP_WRITE_TRACK, TRUE, FALSE);
-}
-
-void floppy_host_job_start(const i8271_request_t *request, bool_t mfm)
-{
-    host.request = *request;
-    if ((request->count > I8271_MAX_SECTORS)
-        || (request->count * request->size > I8271_BUFFER)) {
-        /* More than a track holds: there is no such sector. */
-        host.request.count = 0;
-        host.state = HJ_NONE;
-        return;
-    }
+    c->i8271 = TRUE;
+    c->track = request->track;
+    c->sector = request->sector;
+    c->count = request->count;
+    c->bytes = request->size;
+    c->deleted = request->deleted;
+    c->data = request->data;
     switch (request->op) {
     case I8271_OP_READ_ID:
-        host_ids(request);
+        c->op = FDC_CHIP_IDS;
+        c->at_index = TRUE;
         break;
     case I8271_OP_FORMAT:
-        host_format(request);
+        c->op = FDC_CHIP_FORMAT;
+        c->gap1 = request->gap1;
+        c->gap3 = request->gap3;
+        c->gap5 = request->gap5;
+        break;
+    case I8271_OP_WRITE:
+        c->op = FDC_CHIP_WRITE;
         break;
     default:
-        host_sectors(request, mfm);
+        c->op = FDC_CHIP_READ;
         break;
     }
+    host_job(FDC_OP_CHIP, (c->op == FDC_CHIP_WRITE)
+             || (c->op == FDC_CHIP_FORMAT), FALSE);
 }
 
-static uint8_t host_sector_result(uint8_t status)
+static uint8_t host_result(uint8_t result)
 {
-    switch (status) {
-    case FDC_LSEC_OK:       return I8271_OK;
-    case FDC_LSEC_DELETED:  return I8271_DELETED;
-    case FDC_LSEC_ID_CRC:   return I8271_ID_CRC;
-    case FDC_LSEC_NO_DATA:  return I8271_CLOCK_ERROR;
-    case FDC_LSEC_DATA_CRC: return I8271_DATA_CRC;
-    default:                return I8271_NOT_FOUND;
-    }
+    uint8_t deleted = (result & FDC_CHIP_DELETED) ? I8271_DELETED : 0;
+
+    if (result & FDC_CHIP_NOT_FOUND)
+        return (result & FDC_CHIP_CRC) ? I8271_ID_CRC : I8271_NOT_FOUND;
+    if (result & FDC_CHIP_NO_DATA)
+        return I8271_CLOCK_ERROR;
+    if (result & FDC_CHIP_LOST)
+        return I8271_LATE;
+    if (result & FDC_CHIP_TOO_LONG)
+        return I8271_WRITE_FAULT;
+    if (result & FDC_CHIP_CRC)
+        return deleted | ((fdc_job.chip.op == FDC_CHIP_IDS) ? I8271_ID_CRC
+                          : I8271_DATA_CRC);
+    return deleted | I8271_OK;
 }
 
-/* What went wrong with the whole job, or I8271_OK */
-static uint8_t host_job_result(uint8_t ack)
+void floppy_host_8271_poll(unsigned int given,
+                           struct floppy_host_sectors *progress)
 {
-    switch (ack) {
-    case FDC_ACK_OKAY:           return I8271_OK;
-    case FDC_ACK_NO_INDEX:       return I8271_NOT_READY;
-    case FDC_ACK_FLUX_UNDERFLOW: return I8271_LATE;
-    default:                     return I8271_WRITE_FAULT;
-    }
-}
-
-unsigned int floppy_host_job_poll(uint8_t *results, bool_t *over)
-{
-    const i8271_request_t *rq = &host.request;
-    const struct fdc_result *res = (const struct fdc_result *)host.buf;
-    const struct fdc_sector *e = (const struct fdc_sector *)(res + 1);
-    const uint8_t *data = (const uint8_t *)(e + rq->count);
+    fdc_chip_job_t *c = &fdc_job.chip;
     unsigned int i;
 
-    if (rq->count == 0) {
-        *over = TRUE;
-        results[0] = I8271_NOT_FOUND;
-        return 1;
-    }
-    if (!host_job_over())
-        return 0;
-    *over = TRUE;
-    if (host.called_off)
-        return 0;
-    if (host.no_disc) {
-        results[0] = I8271_NOT_READY;
-        return 1;
-    }
-
-    if (rq->op == I8271_OP_READ_ID) {
-        unsigned int nr = fdc_job.chip.arrived / 4;
-        memset(results, I8271_OK, nr);
-        if (fdc_job.chip.result & FDC_CHIP_CRC)
-            results[nr - 1] = I8271_ID_CRC;
-        else if (nr != rq->count)
-            results[nr++] = I8271_NOT_FOUND;
-        return nr;
-    }
-
-    /* The status is first in a write track's reply too. */
-    results[0] = host_job_result(res->status);
-    if ((results[0] != I8271_OK) || (rq->op == I8271_OP_FORMAT))
-        return 1;
-    for (i = 0; i < rq->count; i++) {
-        results[i] = host_sector_result(e[i].status);
-        if ((rq->op == I8271_OP_READ) && (rq->data != NULL))
-            memcpy(&rq->data[i * rq->size], &data[i * rq->size], rq->size);
-        if (results[i] & ~I8271_DELETED)
-            return i + 1;
-    }
-    return i;
+    __sync_synchronize(); /* the bytes first */
+    c->given = given;
+    progress->over = host_job_over();
+    progress->done = c->reported;
+    __sync_synchronize(); /* what came before those results, after */
+    for (i = 0; i < progress->done; i++)
+        progress->results[i] = host_result(c->results[i]);
+    if (progress->over && host.no_disc && !host.called_off
+        && (progress->done < c->count)
+        && ((progress->done == 0)
+            || !(progress->results[progress->done - 1] & ~I8271_DELETED)))
+        progress->results[progress->done++] = I8271_NOT_READY;
+    progress->arrived = c->arrived;
+    __sync_synchronize(); /* the marks, and the bytes, after */
+    progress->marks = c->marks;
+    progress->found = c->found;
 }
 
 /* ---- The 1770's ---- */
