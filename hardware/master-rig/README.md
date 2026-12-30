@@ -62,7 +62,7 @@ The first bus test still wants a register that counts its own reads: it would sh
 
 ## Programming the chip
 
-    minipro -p 'ATF22V10C(UES)' -w RIG8271.jed
+    minipro -p ATF22V10B -w RIG8271.jed
 
-That name matches the file's 5,892 fuses, the label text included. IC7 is the low-voltage ATF22LV10C, which
-minipro has no name for, so let it verify the chip. More in `docs/MASTER_RIG_BUILD.md` §2.
+The name must match the chip. The owner's IC7 is an ATF22V10B-15PU, programmed and verified this way on 30 December
+2026. The entry for the C, `'ATF22V10C(UES)'`, fails verification on it. More in `docs/MASTER_RIG_BUILD.md` §2.
