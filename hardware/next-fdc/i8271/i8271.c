@@ -178,6 +178,11 @@ static uint32_t read_register(i8271_t *chip, uint32_t number)
 	}
 }
 
+static bool is_outputs(uint32_t number)
+{
+	return (number & 0x20) && (number & 7) == (R_OUTPUTS & 7);
+}
+
 static void write_register(i8271_t *chip, uint32_t number, uint32_t value)
 {
 	number &= 0x3f;
@@ -185,7 +190,7 @@ static void write_register(i8271_t *chip, uint32_t number, uint32_t value)
 	{
 		chip->reg[number] = value;
 	}
-	else if ((number & 7) == (R_OUTPUTS & 7))
+	else if (is_outputs(number))
 	{
 		set_outputs(chip, value);
 	}
@@ -473,7 +478,10 @@ static void start_command(i8271_t *chip, uint32_t now)
 	uint32_t selects = chip->command & SELECTS;
 
 	chip->ending = I8271_OK;
-	if ((chip->outputs & SELECTS) != selects)
+	/* A new value for the outputs themselves goes out in one step. DFS changes
+	 * sides with a command that selects no drive: the disc side could see the
+	 * drive let go for a moment, and then it isn't ready. */
+	if ((chip->outputs & SELECTS) != selects && !(command_of(chip) == WRITE_REGISTER && is_outputs(chip->reg[R_TRACK])))
 	{
 		set_outputs(chip, deselected(chip) | selects);
 	}

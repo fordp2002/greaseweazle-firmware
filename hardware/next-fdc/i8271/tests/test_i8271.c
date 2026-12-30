@@ -382,6 +382,37 @@ static void test_tracks(void)
 	check("counts from the track register", disc.drive[0].head, 5);
 }
 
+/* The outputs, as someone who is always looking sees them */
+static void (*real_outputs)(void *context, uint8_t lines);
+static uint32_t let_go;
+
+static void watched_outputs(void *context, uint8_t lines)
+{
+	if (!(lines & I8271_OUT_SELECT0) || !(lines & I8271_OUT_LOAD_HEAD))
+	{
+		let_go++;
+	}
+	real_outputs(context, lines);
+}
+
+/* DFS changes sides with &3A, which selects no drive, and a value that does. */
+static void test_change_of_side(void)
+{
+	set_up();
+	COMMAND(0x3a, 0x23, 0x48);
+	real_outputs = disc.host.outputs;
+	disc.host.outputs = watched_outputs;
+	let_go = 0;
+	COMMAND(0x3a, 0x23, 0x68);
+	check("side 1", disc.outputs, 0x68);
+	COMMAND(0x3a, 0x23, 0x48);
+	check("side 0", disc.outputs, 0x48);
+	check("the drive isn't let go on the way", let_go, 0);
+	COMMAND(0x3a, 0x17, 0xc1);
+	check("another register does let it go", disc.outputs, 0);
+	disc.host.outputs = real_outputs;
+}
+
 static void test_drives(void)
 {
 	set_up();
@@ -477,6 +508,7 @@ int main(void)
 	test_format();
 	test_tracks();
 	test_drives();
+	test_change_of_side();
 	test_reset();
 	printf("%u checks, %u failed\n", (unsigned)checks, (unsigned)failures);
 	return failures != 0;

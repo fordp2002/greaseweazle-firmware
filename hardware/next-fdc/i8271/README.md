@@ -70,6 +70,8 @@ The model was written from Intel's sheet, and then read against it again, with i
 | Low current | goes with the head of the drive that is selected | stayed as the other drive had it, if the new one's head was in place already |
 | READ ID | checks each ID's CRC | the drive side passed over a bad ID and gave the next. Now its four bytes come, and then &0C |
 
+**Found on the rig, 30 December 2026, and corrected:** DFS changes sides with &3A &23, a command whose own select bits are 0. The model let the drive go for an instant before it set the new value. When the disc side saw that, the drive was "not ready" for half a second, and DFS 1.20's `*BACKUP` from side to side sometimes failed. The new value now goes out in one step. What the real chip's lines do in between hasn't been checked.
+
 A track 0 that never comes (&14) was right, but had no test.
 
 **Where the sheet disagrees with itself:**
