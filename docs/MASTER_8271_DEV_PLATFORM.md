@@ -50,7 +50,7 @@ The Greaseweazle Next study has this shape already. On the Spectrum Next, the FP
 | Fit | Part | Why |
 |---|---|---|
 | Yes | J8, the 1 MHz bus header | The bus |
-| Yes | IC7, the ATF22LV10C, with a new PLD (§3.3) | Select and strobes |
+| Yes | IC7, an ATF22V10B, with a new PLD (§3.3) | Select and strobes |
 | Socket only | IC5 (the ATF16V8 ID ROM's place) | Its socket carries A0–A4, D0–D7, the select, +5 V and 0 V: the Dupont leads start here |
 | Yes | The user port lead, and the decoupling | Power |
 | No | IC1–IC4 (6850s; their sockets may stay as pick-up points), IC8–IC12, the opto-isolators, DIN sockets, LEDs D2 and D5, the 7805, the USB-B | MIDI only |
