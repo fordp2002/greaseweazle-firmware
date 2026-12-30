@@ -4,7 +4,7 @@
 
 A model of the 8271 floppy disc controller as a BBC Micro sees it: eight addresses and an interrupt. It is for the Master 128 test rig (`docs/MASTER_8271_DEV_PLATFORM.md`, on the `test-code` branch), and later for a dual FDC board. It has no hardware access, so the same code runs on the board and on the PC. MIT.
 
-**Status:** it runs Acorn's own DFS, unchanged, on the PC. The switch that shares the drive with the PC is built round it (`src/hostbus.c`, tested in `tests/hostbus`). The rig image `-bbcfdc` has it, but no board has run it yet.
+**Status:** it runs Acorn's own DFS, unchanged, on the PC. The switch that shares the drive with the PC is built round it (`src/hostbus.c`, tested in `tests/hostbus`). The rig image `-bbcfdc` has it. On the rig (30 December 2026), Acorn's DFS 1.20 reads, writes, formats and copies whole discs with it, and `test8271.bas` passes.
 
 ## Using it
 
@@ -22,12 +22,20 @@ Sizes for the RP2350: 3 KB of code, and 4.2 KB of memory for each chip, of which
 ```bash
 make test        # register by register, on a model disc: under a second
 make test-dfs    # Acorn's DFS on a small BBC Micro and a Master: a few seconds
+make test-basic  # test8271.bas on the Master: a few seconds
 make test-65c12 SST=folder   # the Master's processor
 ```
 
 `make test-dfs` needs Acorn's ROMs (`ROMS=` a folder like jsbeeb's `public/roms`), which are **not** in the repository. The small BBC Micro (`tests/bbc_b.c`) is built round our own 6502 (`tools/c1541_6502`). The tests catalogue, load, save, copy, back up a whole disc, compact, rename, format, and meet faults, and compare the discs byte for byte.
 
 Results, 28 December 2026: 179 register checks, none failed; six faults put into what the data sheet corrected were all noticed. 14 of 14 with each of **DFS 0.90, 0.98, 1.00, 1.20 and 1.22**.
+
+**Register by register on the rig, 30 December 2026:** `test8271.bas`, in BASIC with some assembler, sends the 8271 its commands itself, with no DFS between. It checks the results, the bytes and the number of interrupts: the status register, the special registers, "not ready", FORMAT, READ ID, VERIFY, deleted data, sectors of 128 bytes, IDs of another track, a processor that is too slow, DMA, bad tracks, and when the head is let go. 231 checks, none wrong, in about 30 seconds. The PC then read the tracks as flux, and Greaseweazle's own decoder found what should be there.
+
+- It formats tracks 70 to 75 of drive 0, so a scratch disc only. An `.ssd` in a Gotek can't hold what it writes: use an HFE (slot 913 of the tests stick).
+- `faulty_track.py` makes a track 77 with a bad data CRC and a bad ID, for the last few checks.
+- **It reads the catalogue first, as DFS does.** Before it did, every write was refused as "not ready": the board had seen another disc in that drive. So the guard against writing to the wrong disc works on the rig.
+- Not checked: a protected disc on the rig (it is in the PC's tests), and the track register after a seek past bad tracks, where the model gives the real track. No source says what the chip gives.
 
 **On a Master 128 too, 28 December 2026** (`-master`; `tests/bbc_master.h`): Acorn's own MOS 3.20, with DFS 1.20 patched for &FC80 in sideways RAM, passes the same 14. Its 65C12 (`tests/mos65c12.h`) is right on every bus cycle in 233,000 recorded instructions ([SingleStepTests](https://github.com/SingleStepTests/65x02), MIT, not in the repository), and Klaus Dormann's 6502 and 65C12 test programs pass on it. Opcodes that Acorn's chip has as one-byte NOPs, and the recorded chip hasn't, are only in the second.
 
