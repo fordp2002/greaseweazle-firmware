@@ -96,7 +96,7 @@ enum wd1770_phase
 	WD1770_IDLE,
 	WD1770_SPINNING,        /* six index pulses, for the motor */
 	WD1770_SETTLING,        /* 30 ms, for the head */
-	WD1770_ENDING,          /* a moment, for a command that can't be done */
+	WD1770_ENDING,          /* a moment, before a command that did nothing ends */
 	WD1770_SEEKING,
 	WD1770_VERIFYING,
 	WD1770_READING,
@@ -111,6 +111,7 @@ struct wd1770
 	uint32_t due;           /* when the next byte is, or the head has settled */
 	uint32_t first;         /* when a write's first byte must have come */
 	uint32_t quiet;         /* when DRQ or INTRQ last went off */
+	uint32_t began;         /* when the command came */
 	bool type1;             /* the status is a type I command's */
 	bool mfm;
 	bool held;              /* /MR is low */

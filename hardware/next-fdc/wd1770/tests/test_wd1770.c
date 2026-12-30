@@ -719,11 +719,37 @@ static void test_master_latch(void)
 	check(board.chip.held, "and its reset");
 }
 
+/* Acorn's Aform sends a RESTORE at track 0, and then waits for BUSY to go on
+ * and off. */
+static void test_nothing_to_do(void)
+{
+	static const uint8_t head[] = { 0x00, 0x08, 0x10, 0x18, 0x60, 0x70 };
+
+	set_up(true);
+	command(0x00, false);
+	for (uint32_t i = 0; i < sizeof(head); i++)
+	{
+		uint32_t from = now;
+
+		wr(DATA, 0);
+		wr(COMMAND, head[i]);
+		run_for(80);
+		check(rd(STATUS) & WD1770_BUSY, "%02X at track 0 is busy for a moment", head[i]);
+		while ((rd(STATUS) & WD1770_BUSY) && now - from < 1000)
+		{
+			run_for(1);
+		}
+		check(now - from < 200, "%02X at track 0: not for long: %u us", head[i], (unsigned)(now - from));
+		check(rd(TRACK) == 0 && (rd(STATUS) & WD1770_TRACK0), "%02X: still at track 0", head[i]);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	now = argc > 1 ? strtoul(argv[1], NULL, 0) : 0;
 	test_registers();
 	test_head();
+	test_nothing_to_do();
 	test_motor();
 	for (int mfm = 0; mfm < 2; mfm++)
 	{

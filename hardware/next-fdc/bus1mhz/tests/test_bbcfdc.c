@@ -188,6 +188,9 @@ static void crossing(void)
 	poll();
 	wd1770_report(&board.acorn1770.chip, 0);
 	poll();
+	check((shown(12) & WD1770_BUSY) != 0 && !bbcfdc_nmi(&board), "is busy for a moment, with nothing to do");
+	now += 100;
+	poll();
 	check(bbcfdc_nmi(&board) && !(shown(12) & WD1770_BUSY), "and ends, with an interrupt");
 	was_read(12, WD1770_MOTOR | WD1770_BUSY);
 	check(bbcfdc_nmi(&board), "a read that still saw BUSY leaves the interrupt");

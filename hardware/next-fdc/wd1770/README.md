@@ -121,9 +121,8 @@ One more turned up while testing: after a status read ended an interrupt, a WRIT
 
 ## What is left out, or not checked
 
-- `*FORMAT` in ADFS, which is on Acorn's utilities disc. WRITE TRACK in double density is tested register by register.
 - The 1772 and its faster stepping.
 - Write precompensation: the model ignores that bit, and the drive side will decide.
 - READ TRACK gives the track's bytes in step from the start. The real chip loses its place in the gaps between marks.
 - The bytes of a sector to be written go to the disc side a little ahead of the disc. The real chip has one byte in hand.
-- How long the chip takes to begin a command: at once here.
+- How long the chip takes to begin a command: at once here. A head command with nothing to do, such as RESTORE at track 0, is busy for 100 µs all the same, as Acorn's ADFS formatter waits to see BUSY go on and then off.

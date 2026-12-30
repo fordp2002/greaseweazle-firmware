@@ -39,6 +39,7 @@
 #define FIRST_BYTES   11    /* the processor's time for the first one, */
 #define TRACK_BYTES   3     /* and in WRITE_TRACK */
 #define REFUSAL_US    20
+#define LEAST_BUSY_US 100   /* a head command with nothing to do. The sheet: BUSY may not show for 48 us */
 #define CATCH_UP_US   2
 #define GAP_US        3     /* /NMI works by its edge: DRQ and INTRQ share it */
 
@@ -178,7 +179,12 @@ static void head_moved(wd1770_t *chip, uint32_t now)
 	}
 	else
 	{
-		finish(chip, 0);
+		/* A program may wait for BUSY to go on, and then off. */
+		uint32_t soonest = chip->began + LEAST_BUSY_US;
+
+		chip->phase = WD1770_ENDING;
+		chip->result = 0;
+		chip->due = reached(now, soonest) ? now : soonest;
 	}
 }
 
@@ -411,6 +417,7 @@ static void command(wd1770_t *chip, uint32_t now, uint32_t value)
 	intrq_read(chip, now);
 	chip->each_index = false;
 	chip->turns = 0;
+	chip->began = now;
 	motor(chip, true);
 	if (was_on || (value & NO_SPIN_UP))
 	{

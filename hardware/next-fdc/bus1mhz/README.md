@@ -126,7 +126,7 @@ do that, as an old drive did with its 40/80 switch at 40 (`HOST_DOUBLE_STEP`; of
 ## The rig's image: the 8271 and the 1770
 
 `greaseweazle-rp2350-next-bbcfdc.uf2` (28 December 2026) has the whole Greaseweazle, the FDC engine and
-both disc controllers, at &FC80 and &FC88. **It runs on the rig since 30 December 2026:** DFS 1.20, DFS 2.24 and ADFS 1.50 read and write the Gotek. Formatting hasn't been tried there. `scripts/rp2350/build.sh --board next`
+both disc controllers, at &FC80 and &FC88. **It runs on the rig since 30 December 2026:** DFS 1.20, DFS 2.24 and ADFS 1.50 read, write and format on the Gotek. `scripts/rp2350/build.sh --board next`
 makes it; the CMake setting `GW_BBCFDC_WIRING` says whose control latch the 1770 has: `MASTER` (the default) or
 `BBC_B`.
 
