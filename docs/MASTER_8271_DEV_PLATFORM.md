@@ -71,7 +71,7 @@ The Next board end is **J6's pads**, from the board generator's pin map (`hardwa
 | A0–A3 | IC5 socket pins 2–5 | A0 B9, A1 B10, A2 B11, A3 B12 | Straight from J8 27–30. A3 picks the chip |
 | /IORQ (the page's select) | IC5 socket pin 11 (`CS_ID`, IC7 pin 16) | A17 | IC7 decodes &FC80–&FC8F (§3.3) |
 | /RD | IC7 pin 21 (`RWB`), at any empty 6850 socket's pin 13 | A18 | Reprogrammed from "buffered R/W" |
-| /WR | IC7 pin 20 (`Y3`), at D2's cathode (leave D2 off) | A19 | Reprogrammed |
+| /WR | IC7 pin 15, at TP1 (also on pin 20, at D2: leave D2 off) | A19 | Reprogrammed |
 | /RESET | J8 pin 14 (`/RST`) | B20 | Nothing else on the UMI4M carries it: a wire to the header pin |
 | /NMI | JP32 pin 1 (the INT TYPE jumper's NMI side, J8 pin 6) | A14 (INTRQ) | The Next board drives it open drain; leave JP32 unlinked. Both chips interrupt through it: the 8271's INT, and the 1770's INTRQ and DRQ, ORed in the firmware as on Acorn's 1770 interfaces |
 | 0 V | IC5 socket pin 10 | B6, B7 or B14 | And the USB ground: keep the leads short |
@@ -89,7 +89,7 @@ IC7's inputs are already 1MHzE (on the CLK pin, IC7.1), A0–A7, /PGFC (IC7.10) 
 SEL      = A7 * /A6 * /A5 * /A4 * /CNPGFC               ; &FC80–&FC8F (A3 goes to the board)
 /CSID    = SEL                                          ; IC7.16 → /IORQ
 /RD      = SEL *  RW * CLK                              ; IC7.21 → /RD (1MHzE high, a read)
-/WR      = SEL * /RW * CLK                              ; IC7.20 → /WR (1MHzE high, a write)
+/WR      = SEL * /RW * CLK                              ; IC7.15 → /WR (1MHzE high, a write), and IC7.20
 ```
 
 **Written and simulated** (27 December 2026) with Acorn's published timings: `hardware/master-rig/`. No chip has been programmed yet.

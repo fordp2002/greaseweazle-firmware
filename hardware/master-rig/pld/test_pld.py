@@ -26,7 +26,8 @@ TERMS = {23: 8, 22: 10, 21: 12, 20: 14, 19: 16, 18: 16, 17: 14, 16: 12, 15: 10, 
 COLUMNS = [1, 23, 2, 22, 3, 21, 4, 20, 5, 19, 6, 18, 7, 17, 8, 16, 9, 15, 10, 14, 11, 13]
 CLK, PGFC, RW = 1, 10, 11
 ADDRESS = [2, 3, 4, 5, 6, 7, 8, 9]
-LATCH, CSID, WR, RD = 15, 16, 20, 21
+OLD_LATCH = 15          # the UMI4M's own
+WRTP, CSID, LATCH, WR, RD = 15, 16, 17, 20, 21
 
 
 class Chip:
@@ -113,7 +114,7 @@ def check_old(path):
                 for pin, base in selects.items():
                     want = int(not (not pgfc and a & 0x78 == base))
                     assert out[pin] == want, (path, hex(a), pgfc, pin, out[pin])
-                assert out[21] == rw and out[LATCH] == pgfc
+                assert out[21] == rw and out[OLD_LATCH] == pgfc
     print("PASS: the simulator agrees with the UMI4M's own chip, 1,024 cases")
 
 
@@ -125,13 +126,13 @@ def check_truth(chip):
                 out = clocked(chip, a, pgfc, rw)
                 assert out[CSID] == int(not page), hex(a)
                 assert out[RD] == int(not (page and rw)), hex(a)
-                assert out[WR] == int(not (page and not rw)), hex(a)
+                assert out[WR] == out[WRTP] == int(not (page and not rw)), hex(a)
                 assert out[LATCH] == pgfc
                 low = chip.settle(pins_for(a, pgfc, rw, 0))
-                assert low[RD] == low[WR] == 1, "a strobe with 1MHzE low"
+                assert low[RD] == low[WR] == low[WRTP] == 1, "a strobe with 1MHzE low"
     undriven = [p for p, v in chip.out.items() if v is None]
-    assert undriven == [23, 22, 19, 18, 17, 14], undriven
-    print("PASS: every address, page and direction, 1,024 cases; the six spare pins are not driven")
+    assert undriven == [23, 22, 19, 18, 14], undriven
+    print("PASS: every address, page and direction, 1,024 cases; the five spare pins are not driven")
 
 
 # The bus model, in ns. 1MHzE is high for the second half of each 1000. A cycle
@@ -214,7 +215,7 @@ class Bus:
                 if chip.out[pin] == value:
                     continue
                 chip.out[pin] = value
-                if pin in (RD, WR):
+                if pin in (RD, WRTP):
                     address = sum(pins[p] << i for i, p in enumerate(ADDRESS))
                     if value == 0:
                         began[pin] = (t, address)
