@@ -210,10 +210,12 @@ static void go(int ms)
     }
 }
 
+static bool_t fm; /* the 1770 is in single density */
+
 static void ask_1770(wd1770_op_t op, int steps, uint8_t sector)
 {
     wd1770_request_t rq = {
-        .op = op, .mfm = TRUE, .steps = steps, .sector = sector,
+        .op = op, .mfm = !fm, .steps = steps, .sector = sector,
         .to_track0 = (op == WD1770_OP_SEEK) && (steps < -80), .data = buffer
     };
 
@@ -451,6 +453,64 @@ static void test_other_side(void)
     ask_1770(WD1770_OP_READ, 0, 5);
     go(10);
     CHECK((d.starts == 1) && (d.start_side == 1));
+}
+
+/* An ADFS disc has its map on side 0 only, and is read again there. */
+static void test_adfs_disc_changed(void)
+{
+    see_and_lose("ADFS: another disc, and its map read, then a write to side 1");
+    hostbus_take(HB_1770);
+    go(1500);
+    select_1770(NULL, 1, 1);
+    go(2);
+    do_sector(WD1770_OP_READ, 0);
+    do_sector(WD1770_OP_READ, 1);
+    let_go();
+    memset(d.cat[0], 0x33, sizeof(d.cat[0]));
+    memset(d.cat[1], 0x44, sizeof(d.cat[1]));
+    /* Before it has read the new map, neither side can be written. */
+    write_on_side_1();
+    CHECK(answered() && (shared[HB_1770].results[0] == WD1770_NOT_FOUND));
+    select_1770(NULL, 1, 0);
+    go(2);
+    do_sector(WD1770_OP_READ, 0);
+    do_sector(WD1770_OP_READ, 1);
+    select_1770(NULL, 1, 1);
+    go(2);
+    d.starts = 0;
+    ask_1770(WD1770_OP_WRITE, 0, 5);
+    go(10);
+    CHECK((d.looks == 1) && (d.starts == 1) && (d.start_side == 1));
+    CHECK(!answered());
+}
+
+/* A DFS disc has a catalogue on each side. */
+static void test_dfs_sides(void)
+{
+    fm = TRUE;
+    see_and_lose("DFS: another disc, and one side's catalogue read");
+    hostbus_take(HB_1770);
+    go(1500);
+    select_1770(NULL, 1, 1);
+    go(2);
+    do_sector(WD1770_OP_READ, 0);
+    do_sector(WD1770_OP_READ, 1);
+    let_go();
+    memset(d.cat[1], 0x44, sizeof(d.cat[1]));
+    hostbus_take(HB_1770);
+    go(1500);
+    select_1770(NULL, 1, 0);
+    go(2);
+    do_sector(WD1770_OP_READ, 0);
+    do_sector(WD1770_OP_READ, 1);
+    select_1770(NULL, 1, 1);
+    go(2);
+    d.starts = 0;
+    ask_1770(WD1770_OP_WRITE, 0, 5);
+    go(10);
+    CHECK((d.looks == 1) && (d.look_side == 1) && (d.starts == 0));
+    CHECK(answered() && (shared[HB_1770].results[0] == WD1770_NOT_FOUND));
+    fm = FALSE;
 }
 
 /* A 1541 with the drive, its motor on, and the disc up to speed */
@@ -869,6 +929,8 @@ int main(void)
     test_no_disc();
     test_reset();
     test_other_side();
+    test_adfs_disc_changed();
+    test_dfs_sides();
     printf("%u checks, %u failures\n", checks, failures);
     return failures != 0;
 }

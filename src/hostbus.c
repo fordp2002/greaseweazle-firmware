@@ -24,7 +24,9 @@
  *   at again before its first write after the drive comes back. If it isn't
  *   the same, writes get "not ready" (from the 1770, "not found") until the
  *   controller has read the catalogue for itself. A side whose catalogue was
- *   never seen goes by the other side's. Formatting is allowed.
+ *   never seen goes by the other side's. ADFS's map is on side 0 only, for
+ *   both sides, so in double density side 1 goes by side 0 if that was seen.
+ *   Formatting is allowed.
  * - A request is known by its number. A result with an old number is of a
  *   request that the controller has given up, and goes nowhere.
  * - The 1770 has no "not ready". A request that can't be done now, because
@@ -669,6 +671,8 @@ static struct seen_disc *must_check(void)
     struct seen_disc *disc = disc_now();
     unsigned int side = !!(hb.lines & I8271_OUT_SIDE);
 
+    if (side && disc[-1].mfm && (disc[-1].known[0] || disc[-1].known[1]))
+        disc--;
     if (disc->trusted)
         return NULL;
     if (!disc->known[0] && !disc->known[1])
