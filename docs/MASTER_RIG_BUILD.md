@@ -12,7 +12,7 @@ This guide goes from a bare UMI4M to a passed bus test. The rig joins a BBC Mast
 
 **Done:** the self-test, IC7, both power-ups, 194 rounds of the bus test (12,912,640 memory accesses, no errors, 205 seconds), and reading, writing and formatting with both controllers (§10).
 
-**Next:** the rest of `MASTER_8271_DEV_PLATFORM.md` §8: the 8271's register-level checks, deleted data, READ ID and errors. The hours-long bus test (§8) was put off by the owner, and can run whenever nobody needs the Master.
+**Next:** `MASTER_8271_DEV_PLATFORM.md` §8 has real discs (step 8), and phase 2 of the 8271, streaming. Both wait for the owner's word. The hours-long bus test (§8) was put off by the owner, and can run whenever nobody needs the Master.
 
 **The Master's settings were changed for this.** It starts in DFS 2.24 in bank 4, with banks 5, 6, 9 and 13 unplugged. Bank 13 was unplugged before we began. To put the rest back: `*INSERT 9`, `*INSERT 5`, `*INSERT 6`, `*CONFIGURE FILE 13`, CTRL-BREAK. The filing systems in banks 4, 5 and 6 are lost when the Master is switched off.
 
@@ -246,5 +246,7 @@ All on the Gotek. Files were compared byte for byte with what the PC had. Slot 1
 - **ADFS 1.50:** `Aform`, on the Master's Welcome disc, as `*RUN Aform 0 L`.
 
 **⚠ Never run Acorn's own `Aform` on the rig.** It works the Master's own 1770 directly, so it would format a disc in the Master's own drive. `hardware/master-rig/patch_aform.py` makes a copy that uses the rig's.
+
+**The 8271 register by register:** `test8271.bas` passes, 231 checks, on slot 913 (`hardware/next-fdc/i8271/README.md` in `gw-next`). It covers deleted data, READ ID, odd sector sizes and IDs, bad CRCs and a slow processor. Every write was refused until the program had read the catalogue, because the disc in the drive had been changed: the guard against writing to the wrong disc works.
 
 **To test quickly, let the PC do the work.** It writes the test files and the directory to a scratch slot over USB, the Master only loads and saves them, and the PC reads the whole disc back. Sending each file through the One ROM takes about 10 seconds; this way a save takes 3 to 8.
