@@ -12,9 +12,9 @@ This guide goes from a bare UMI4M to a passed bus test. The rig joins a BBC Mast
 
 **Done:** the self-test, IC7, both power-ups, 194 rounds of the bus test (12,912,640 memory accesses, no errors, 205 seconds), and reading, writing and formatting with both controllers (§10).
 
-**Next:** the rest of `MASTER_8271_DEV_PLATFORM.md` §8, beginning with `*COMPACT` and copying a whole disc. The hours-long bus test (§8) was put off by the owner, and can run whenever nobody needs the Master.
+**Next:** the rest of `MASTER_8271_DEV_PLATFORM.md` §8: the 8271's register-level checks, deleted data, READ ID and errors. The hours-long bus test (§8) was put off by the owner, and can run whenever nobody needs the Master.
 
-**The Master's settings were changed for this.** It starts in DFS 1.20 in bank 5, with banks 4, 6, 9 and 13 unplugged. Bank 13 was unplugged before we began. To put the rest back: `*INSERT 9`, `*INSERT 4`, `*INSERT 6`, `*CONFIGURE FILE 13`, CTRL-BREAK. The filing systems in banks 4, 5 and 6 are lost when the Master is switched off.
+**The Master's settings were changed for this.** It starts in DFS 2.24 in bank 4, with banks 5, 6, 9 and 13 unplugged. Bank 13 was unplugged before we began. To put the rest back: `*INSERT 9`, `*INSERT 5`, `*INSERT 6`, `*CONFIGURE FILE 13`, CTRL-BREAK. The filing systems in banks 4, 5 and 6 are lost when the Master is switched off.
 
 **What went wrong on the way, so look here first:**
 
@@ -32,6 +32,7 @@ This guide goes from a bare UMI4M to a passed bus test. The rig joins a BBC Mast
 | The Master crashes when a big file is loaded | It ran past &8000, into the filing system's own bank of RAM |
 | ADFS can't write to side 1 after the PC has changed the disc | A fault in our firmware, corrected on 30 December 2026 (`MASTER_8271_DEV_PLATFORM.md` §5.3) |
 | `Aform` hangs before the first track (seen only on the PC's simulated Master) | A fault in our firmware, corrected on 30 December 2026: a RESTORE at track 0 ended before the program could see BUSY |
+| `Drive fault 10` now and then while copying from one side to the other with DFS 1.20, or half a second's pause at a change of side | A fault in our firmware, corrected on 30 December 2026: the drive was let go for an instant at each change of side, so it could be "not ready" |
 
 ## 1. What you need
 
@@ -230,6 +231,8 @@ All on the Gotek. Files were compared byte for byte with what the PC had. Slot 1
 | Reading | Slot 100: all 23 files, 162,246 bytes | Slot 100: the same | Slot 120: all 640 KB, both sides |
 | Writing | Slot 910: 1 to 25,000 bytes, an overwrite, a delete | Slot 910: the same | Slot 912: the same, a subdirectory, and a 25,000-byte file from side 0 on to side 1 |
 | The whole disc read by the PC afterwards | Nothing changed that shouldn't have | The same | The same |
+| `*COMPACT`: 24 files with 122 sectors of gaps | Slot 911: all files right and close together | The same, in about 70 seconds | Not tried |
+| A whole side copied, `*BACKUP 0 2` | Slot 911: all 800 sectors the same, in 73 seconds | The same, in about 65 | Not tried |
 | The PC asks while the Master has the drive | Refused with error 28 | The same | The same |
 | Formatting | Slot 910, `FORM80`: 80 tracks in about 53 seconds | Slot 910, `*FORM 80 0`: about 65 seconds, then `*VERIFY 0` in 24 | Slot 912, `Aform`: 160 tracks, formatted and verified in about 130 seconds |
 | A Reset frees the drive | At once, as CTRL-BREAK | At once, with a plain Reset and as CTRL-BREAK | Not tried |
