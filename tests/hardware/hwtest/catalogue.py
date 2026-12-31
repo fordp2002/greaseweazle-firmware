@@ -191,6 +191,26 @@ class Image:
         return data[:self.format.size].ljust(self.format.size, b"\x00")
 
 
+@dataclasses.dataclass(frozen=True)
+class UsbFloppyImage:
+    """A disc for the USB floppy only: the stick has it, these tests don't
+    use it."""
+    slot: int
+    id: str
+    file: str
+    tag: str             # its section in IMG.CFG
+    sha256: str
+    notes: str = ""
+
+    @property
+    def path(self):
+        return os.path.join(master_dir(), "images", self.file)
+
+    @property
+    def stick_name(self):
+        return f"DSKA{self.slot:04d}.{self.tag}.IMG"
+
+
 class Catalogue:
     def __init__(self, stick="tests"):
         self.name = stick
@@ -209,6 +229,8 @@ class Catalogue:
             d["format"] = self.formats[d["format"]]
             self.images.append(Image(**d))
         self.images.sort(key=lambda i: i.slot)
+        self.usb_floppy = ([UsbFloppyImage(**d) for d in raw.get("usb_floppy", [])]
+                           if stick == "tests" else [])
         self.by_slot = {i.slot: i for i in self.images}
         self.by_id = {i.id: i for i in self.images}
         for f in self.formats.values() if stick == "tests" else ():
@@ -232,7 +254,7 @@ class Catalogue:
     def problems(self, check_hashes=True):
         """Everything wrong with the catalogue or the library, as text."""
         out = []
-        slots = [i.slot for i in self.images]
+        slots = sorted(i.slot for i in self.images + self.usb_floppy)
         if len(set(slots)) != len(slots):
             out.append("duplicate slot numbers")
         if not slots or slots[0] != 0 or slots[-1] > MAX_SLOT:
@@ -243,8 +265,13 @@ class Catalogue:
             out.append("only the tests stick may have scratch slots")
         if len(self.by_id) != len(self.images):
             out.append("duplicate image ids")
-        for i in self.images:
-            if i.role not in ROLES:
+        for i in self.usb_floppy:
+            if not 900 <= i.slot <= MAX_SLOT:
+                out.append(f"slot {i.slot}: the USB floppy's discs are scratch ones, 9xx")
+            if f"[{i.tag}" not in self.stick["img_cfg"]:
+                out.append(f"slot {i.slot}: no {i.tag} in IMG.CFG")
+        for i in self.images + self.usb_floppy:
+            if isinstance(i, Image) and i.role not in ROLES:
                 out.append(f"slot {i.slot}: unknown role {i.role!r}")
             if not os.path.exists(i.path):
                 out.append(f"slot {i.slot}: missing library file {i.path}")

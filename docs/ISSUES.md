@@ -636,3 +636,13 @@ Owner's decision: measure in the drive detection, make it faster later if needed
   2. A change to FlashFloppy so that the v3 writer can store a run of ones (with `OP_SkipBits`, as the reader understands). A point for Keir.
 - **Other encodings** ⚠ not checked: MFM never has two ones in a row, so it is safe. FM's 0xFF bytes (Acorn's gaps) are all ones in the cells and would be hit the same way, but the FM scratch slots on the stick are HFE v1 (`HXCPICFE`), which has no opcodes.
 - **Done: way 1** (owner, 23 Dec 2026). `tools/make_hfe.py` now always builds HFE v1; slot 941 rebuilt (sha256 `40a20c5a…`), and `hfe-rpm = 300` added to the stick's `FF.CFG` and the catalogue's template. `check_stick` passes on slots 400, 913, 914, 915 and 941. On 2.14 (V4.1), slot 941: Write Sectors (75) of `galway-test.d64`, 35 tracks in 21.6 s, each read back; then Read Track (64), Read Sector (65) and Read Sectors (74) all 683/683 and the same as the d64, and stock flux (`gw read` + `gw convert`) the same, every zone at 200.0 ms. Then Write Track (66) of the blank scratch d64, 35 tracks in 22.0 s: 74 and stock flux the same as the blank, and `check_stick` passes, so slot 941 is back to its catalogued contents.
+
+## 14. FlashFloppy loses an index pulse when the head steps just before it (31 December 2026)
+
+**Found on the PC only** ⚠, in FlashFloppy's unit tests, while adding the drive simulation (branch `drive-simulation`). Not tried on the Gotek.
+
+- **What happens:** a step some 7 to 10 ms before the index loses that index pulse, so the next one comes 400 ms after the last instead of 200. Steps every 0.15 ms from 170 ms to 200 ms after the index, and every 4 ms before that, found no other window.
+- **Whose code:** Keir's as well as ours. The same with `write-drain = realtime` and with `background`, on `793e0dd` without the new options.
+- **Where** (from the timing, not proven): the window fits the 10 ms that `dma_rd_handle()` allows for fetching the new track. The index falls in it, while the timer is being handed from the free-running index to the new read stream.
+- **Harm:** small. A host that waits for the index waits one revolution more, and one that measures the speed across a step sees half of it. The 1 s disc-change rule isn't affected.
+- **To do:** decide whether to fix it, and tell Keir if it shows on the Gotek too.

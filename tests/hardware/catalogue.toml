@@ -22,7 +22,7 @@
 #   0    a disc no test writes: where a Gotek may land after a restart
 #   1xx  Acorn       2xx  PC       3xx  ZX Spectrum
 #   4xx  Commodore   5xx  Apple    (kept for them)
-#   9xx  scratch: 91x Acorn, 92x PC, 93x Spectrum, 94x Commodore, 95x Apple,
+#   9xx  scratch: 91x Acorn, 92x PC (924-928 for the USB floppy), 93x Spectrum, 94x Commodore, 95x Apple,
 #        96x Atari, 97x Dragon and CoCo, 98x PC-98
 # Tricky's stick has nothing past 436, so no test can write to it.
 
@@ -48,6 +48,46 @@ da-negative-steps = 10
 # rate (the 1541's speed zones). HFE v3 cannot store a written GCR sync
 # (docs/ISSUES.md no. 13).
 hfe-rpm = 300
+"""
+# For the files with a tag in their name (DSKA0924.xt360.IMG); FlashFloppy
+# finds the geometry of the others as before.
+img_cfg = """
+# A 40-track disc in a 1.2M drive: it turns faster, and steps twice.
+[xt360::368640]
+cyls = 40
+heads = 2
+step = 2
+secs = 9
+bps = 512
+rpm = 360
+rate = 300
+
+[xt320::327680]
+cyls = 40
+heads = 2
+step = 2
+secs = 8
+bps = 512
+rpm = 360
+rate = 300
+
+[xt160::163840]
+cyls = 40
+heads = 1
+step = 2
+secs = 8
+bps = 512
+rpm = 360
+rate = 300
+
+# The same disc in a 360K drive
+[pc360::368640]
+cyls = 40
+heads = 2
+secs = 9
+bps = 512
+rpm = 300
+rate = 250
 """
 
 [formats.dfs-ss80]
@@ -1257,3 +1297,47 @@ format = "pc98-2hd"
 role = "scratch"
 sha256 = "0a05c3bd2d5acff75e32842c808a5d553e0a89c9ab67aca06c218bb6e956421f"
 notes = "Blank, full size, every byte E5 on the disc. Write tests use and change it. Built by tools/make_images.py."
+
+# Discs for the USB floppy (branch usb-floppy), made by
+# tools/make_usbfloppy_images.py. The tests here don't know about them: they
+# need IMG.CFG, above, and turn or step unlike anything else. All are scratch.
+
+[[usb_floppy]]
+slot = 924
+id = "xt-360k-a"
+file = "usbfloppy/xt-360k-a.img"
+tag = "xt360"
+sha256 = "759accf207f7933c284ba1d67aca37bc4308a1bd5f5bf69dbf88054ee5eb9b3a"
+notes = "360K disc as a 1.2M drive sees it: 360 rpm, 300 kbit/s, two steps for each track."
+
+[[usb_floppy]]
+slot = 925
+id = "xt-360k-b"
+file = "usbfloppy/xt-360k-b.img"
+tag = "xt360"
+sha256 = "1d6841ff38982770f719213dc5f8c74d42dc818ac4ed952229170f04b0cbc4db"
+notes = "A second one, to change it for."
+
+[[usb_floppy]]
+slot = 926
+id = "dos1-320k"
+file = "usbfloppy/dos1-320k.img"
+tag = "xt320"
+sha256 = "72ee18f5d3b68dba537c70c0a8657344d5b0f8af738f7984645f8b2d58f4e32a"
+notes = "DOS 1's 320K, in a 1.2M drive."
+
+[[usb_floppy]]
+slot = 927
+id = "dos1-160k"
+file = "usbfloppy/dos1-160k.img"
+tag = "xt160"
+sha256 = "f8fff29c421aeb90b6ade1c519c37a84a140f4313762f61fe8d0f8a32e057a57"
+notes = "DOS 1's 160K, one side, in a 1.2M drive."
+
+[[usb_floppy]]
+slot = 928
+id = "pc-360k-300rpm"
+file = "usbfloppy/pc-360k-300rpm.img"
+tag = "pc360"
+sha256 = "da4405ad7a197631126a9e1261e875682d37fbc98306fb1394a35cf3524edb9f"
+notes = "360K disc as a 360K drive sees it: 300 rpm, 250 kbit/s. Set drive=360 in the USB floppy, as a Gotek has no end stop at track 40."

@@ -7,6 +7,7 @@ Writes $GW_HWTEST_DIR/stick-tests/ (everything the tests use) and
 stick-tricky/ (Tricky's menu and its Acorn games); GW_HWTEST_DIR is by default
 ~/fordp2002/gotek-tests. In each:
   FF.CFG          FlashFloppy settings, from the catalogue
+  IMG.CFG         the geometry of the USB floppy's discs (tests stick only)
   DSKAnnnn.ext    one file per slot, copied from the pristine library
   MANIFEST.txt    slot, file, id, role, format, title, SHA-256
 
@@ -54,7 +55,7 @@ def build(name, a):
     stick = cat.stick_dir
     old_digest = folder_digest(stick) if os.path.isdir(stick) else None
     os.makedirs(stick, exist_ok=True)
-    ours = {"FF.CFG", "MANIFEST.txt"} | {i.stick_name for i in cat.images}
+    ours = {"FF.CFG", "IMG.CFG", "MANIFEST.txt"} | {i.stick_name for i in cat.images}
     for name in os.listdir(stick):
         if name.upper().startswith("DSKA") or name in ours:
             os.remove(os.path.join(stick, name))
@@ -63,6 +64,10 @@ def build(name, a):
     with open(os.path.join(stick, "FF.CFG"), "w", newline="\n") as f:
         f.write("# Built by tests/hardware/tools/build_stick.py from catalogue.toml\n")
         f.write(cat.stick["ff_cfg"].lstrip("\n"))
+    if cat.usb_floppy:
+        with open(os.path.join(stick, "IMG.CFG"), "w", newline="\n") as f:
+            f.write("# Built by tests/hardware/tools/build_stick.py from catalogue.toml\n")
+            f.write(cat.stick["img_cfg"].lstrip("\n"))
     manifest = ["# slot  file           role     format    id / title / SHA-256"]
     total = 0
     for i in cat.images:
@@ -71,6 +76,9 @@ def build(name, a):
         total += os.path.getsize(dst)
         manifest.append(f"{i.slot:5d}  {i.stick_name:14s} {i.role:8s} {i.format.name:9s} "
                         f"{i.id}  {i.title!r}  {i.sha256}")
+    for i in cat.usb_floppy:
+        shutil.copyfile(i.path, os.path.join(stick, i.stick_name))
+        manifest.append(f"{i.slot:5d}  {i.stick_name:14s} for the USB floppy  {i.id}  {i.sha256}")
     with open(os.path.join(stick, "MANIFEST.txt"), "w", newline="\n") as f:
         f.write("\n".join(manifest) + "\n")
 
@@ -81,6 +89,8 @@ def build(name, a):
     for role in ("library", "test", "scratch"):
         n = sum(1 for i in cat.images if i.role == role)
         print(f"  {role:8s} {n}")
+    if cat.usb_floppy:
+        print(f"  USB floppy {len(cat.usb_floppy)} more")
     if others:
         print(f"  Other files left in the folder (not from the catalogue): {others}")
     if new_digest != old_digest and name == "tests" and not a.keep_state:
