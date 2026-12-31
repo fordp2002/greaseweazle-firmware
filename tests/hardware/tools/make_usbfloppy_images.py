@@ -83,6 +83,12 @@ def data_area(name):
     return first, (tracks * heads * spt - first) // spc * 4 // 5 * spc
 
 
+def pattern(name, disc):
+    """The contents of PATTERN.BIN, from the disc's image."""
+    first, length = data_area(name)
+    return disc[first * SECTOR:(first + length) * SECTOR]
+
+
 def make(name):
     layout, kind = LAYOUTS[DISCS[name][0]], DISCS[name][1]
     tracks, heads, spt, media, spc, spf, root = layout

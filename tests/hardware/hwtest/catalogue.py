@@ -210,6 +210,16 @@ class UsbFloppyImage:
     def stick_name(self):
         return f"DSKA{self.slot:04d}.{self.tag}.IMG"
 
+    @property
+    def uuid(self):
+        """The disc's serial number as Linux writes it, or None: DOS 4 and
+        later have one, after a 29 hex."""
+        with open(self.path, "rb") as f:
+            boot = f.read(512)
+        if boot[38] != 0x29 or boot[510:] != b"\x55\xaa":
+            return None
+        return f"{boot[42]:02X}{boot[41]:02X}-{boot[40]:02X}{boot[39]:02X}"
+
 
 class Catalogue:
     def __init__(self, stick="tests"):

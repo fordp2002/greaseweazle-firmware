@@ -18,6 +18,7 @@ Tests of Greaseweazle firmware on real hardware: a Greaseweazle (today the V4.1 
 | `tools/apple2_gotek.py` | Apple II GCR on the Gotek (2.15): reads a test slot with 64, 65, 74 and 82, or takes a scratch slot through 75, 83 and 66, each checked by 64, 74, 82 and stock flux (82 and 83 only on the FDC image) | Yes |
 | `tools/apple2_splice.py` | Where Write Sectors FDC (83) splices an Apple sector, measured from flux (FDC image) | Yes |
 | `tools/make_usbfloppy_images.py` | Makes the old PC discs for the USB floppy | Yes |
+| `usb_floppy/` | Tests of the USB floppy (branch `usb-floppy`) as Linux sees it: discs noticed, mounted, read and written | Yes |
 | `tools/linux_mount_check.py` | Starts Linux in a virtual machine with those discs as USB discs, and mounts, reads and writes each | Yes |
 | `tools/build_stick.py` | Builds both stick folders (or one, `--stick`) from the catalogues, checking every hash | Yes |
 | `staging-images/` | Drop new images here to be added (see its README) | Folder only |
@@ -74,6 +75,22 @@ Scratch slots are the only ones tests write, and are always 9xx. FlashFloppy all
 | 443–447 (Bikes SSD) | 100–104 | | 480–482 (scratch HFE) | 913–915 |
 | 448–449 (Bikes DSD) | 110–111 | | 483–486 (scratch Spectrum) | 930–933 |
 | 450–452 (Bikes ADL) | 120–122 | | 487–488 (PCW) | 300–301 |
+
+## The USB floppy in Linux
+
+`usb_floppy/` tests what Linux makes of the USB floppy's discs. It runs only when named, as the board can't be a Greaseweazle at the same time.
+
+```sh
+$PY -m pytest usb_floppy --level full                      # image files, no hardware (half a minute)
+$PY -m pytest usb_floppy --usb-floppy CA0F45D965A04555     # the board, with the tests stick in its Gotek
+```
+
+- **Levels:** `confidence` is one disc, `quick` (the default) six, one for each way that Linux treats them, and `full` all 18. `-m "not writes"` leaves the discs as they are.
+- **The board** must run the USB floppy's development build (`scripts/load.sh --dev` there), and FlashFloppy needs `da-negative-steps`. The tests change the disc themselves, then have Linux look again until it shows the new one, as a user would. It can't notice by itself here: the command that changes the disc steps the head, which clears Disc Change.
+- **Discs that open by themselves** are mounted by `udisks`, as the desktop does it.
+- **The others need root,** so Linux in a virtual machine gets the USB floppy for the length of the test. `hwtest/linux_vm.py` says how to get the kernel image that it needs; without one these tests are skipped.
+- **The board starts read only.** The tests allow writing, and put the board's settings back at the end. `test_read_only.py` makes it read only, opens a disc as the desktop does, and checks that nothing on it has changed.
+- **DOS 1.0's disc** can't be mounted. The test checks that, and compares the whole disc.
 
 ## Adding images
 
