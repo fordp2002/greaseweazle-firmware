@@ -34,8 +34,14 @@ bool floppy_ready(void);
 uint32_t floppy_block_count(void);
 bool floppy_write_protected(void);
 
-/* True once after a disc has been inserted (report UNIT ATTENTION). */
+/*
+ * True once after a disc has been inserted (report UNIT ATTENTION). Once more
+ * after a read or write has reported it, unless the PC has asked for the size
+ * since: Linux reads block 0 right after asking for the size, and ignores what
+ * comes of it (sd_read_block_zero()), so it would keep the old disc's size.
+ */
 bool floppy_take_media_changed(void);
+void floppy_size_told(void);
 
 /* Each returns true on success, or false with *sense filled in. */
 bool floppy_read_block(uint32_t lba, uint8_t *dst, floppy_sense_t *sense);

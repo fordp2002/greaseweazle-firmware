@@ -10,6 +10,7 @@
 #include <string.h>
 #include "config.h"
 #include "control.h"
+#include "dbg.h"
 #include "floppy.h"
 #include "settings.h"
 
@@ -195,6 +196,10 @@ void control_line(char *line, void (*put)(const char *text))
 			putf(put, "error: %s\n", error);
 			return;
 		}
+	}
+	else if (strcmp(cmd, "log") == 0)
+	{
+		dbg_replay(put);
 	}
 #endif
 	else

@@ -65,6 +65,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert code == 0 and json.loads(kept.read_text()) == {"read_only": "on", "step_ms": "8"}, text
         code, text = run(b, "info")
         assert "write protected" in text and "yes" in text, text
+        code, text = run(b, "set", "read_only=off")
+        assert code == 0 and "can be written to" in text, text
+        run(b, "set", "read_only=on")
         for wrong in ("step_ms=99", "colour=red", "read_only", "read_only=on off"):
             code, text = run(b, "set", wrong)
             assert code == 1 and text.startswith("Error"), text

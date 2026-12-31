@@ -21,6 +21,7 @@ catch (e)
 }
 
 const PAGE = "file://" + path.resolve(__dirname, "../../web/index.html");
+const KEPT = "greaseweazle-usb-floppy-settings";
 let failures = 0;
 
 function check(name, ok, detail)
@@ -149,22 +150,50 @@ async function test360()
 	await p.click("#connect");
 	await p.waitForSelector("#board:visible");
 	await p.waitForFunction(() => document.querySelectorAll("#map i.x").length > 0);
+	check("the map", (await p.locator("#map i").count()) === 80 && (await p.locator("#map i.x").count()) === 1 && (await p.locator("#map i.o").count()) === 39);
+	check("the bad sector", (await text(b, "#badList")).trim() === "Track 5, side 1: sector 4." && (await text(b, "#mapNote")).includes("1 sector couldn't"), await text(b, "#badList"));
+	check("the first time, it asks about writing, and warns about this disc", (await p.isVisible("#writeAsk")) && (await p.isVisible("#writeNow")) && !(await p.isChecked("#writeAlways")));
+	await shot(b, "write");
+	await p.click("#writeNo");
+	await p.waitForFunction((k) => localStorage.getItem(k) === '{"asked":"yes"}', KEPT);
+	check("read only as it comes: nothing sent", !b.sent.includes("set ") && (await text(b, "#writingName")) === "Discs are read only" && (await text(b, "#discFacts")).includes("write protected"), b.sent);
+	await shot(b, "360");
+	await p.click("#writingChange");
+	check("allowing it asks again", (await p.isVisible("#writeAsk")) && !b.sent.includes("set "));
+	await p.keyboard.press("Enter");
+	check("Enter keeps it read only", !(await p.isVisible("#writeAsk")) && !b.sent.includes("set "));
+	await p.click("#writingChange");
+	await p.click("#writeYes");
+	await p.waitForSelector("#narrow:visible");
+	check("writing allowed, this time only", b.sent.includes("set read_only off\n") && (await text(b, "#writingName")) === "Discs can be written to" && (await p.evaluate((k) => localStorage.getItem(k), KEPT)) === '{"asked":"yes"}');
 	check("only our boards are offered", (await p.evaluate(() => window.asked.filters[0].usbVendorId)) === 0x1209);
 	check("the disc", (await text(b, "#discName")) === "360K" && (await text(b, "#discFacts")).includes("two steps for each track"), await text(b, "#discFacts"));
 	check("the drive", /80 tracks · 360 rpm · PC drive A/.test(await text(b, "#driveFacts")), await text(b, "#driveFacts"));
-	check("the map", (await p.locator("#map i").count()) === 80 && (await p.locator("#map i.x").count()) === 1 && (await p.locator("#map i.o").count()) === 39);
-	check("the bad sector", (await text(b, "#badList")).trim() === "Track 5, side 1: sector 4." && (await text(b, "#mapNote")).includes("1 sector couldn't"), await text(b, "#badList"));
 	check("the warning about narrow tracks", await p.isVisible("#narrow"));
 	await p.click("summary");
-	check("all the settings", (await p.locator("#board select").count()) === 7 && (await p.locator("#set_step_ms").inputValue()) === "6");
-	await shot(b, "360");
+	check("all the settings", (await p.locator("#board select").count()) === 6 && (await p.locator("#set_step_ms").inputValue()) === "6");
+	await shot(b, "allowed");
 
-	await p.selectOption("#set_read_only", "on");
+	await p.click("#writingChange");
 	await p.waitForFunction(() => document.getElementById("discFacts").textContent.includes("write protected"));
-	check("read only: sent, shown and no warning", b.sent.includes("set read_only on\n") && !(await p.isVisible("#narrow")) && (await p.locator("#set_read_only").inputValue()) === "on");
+	check("read only: sent, shown and no warning", b.sent.includes("set read_only on\n") && !(await p.isVisible("#narrow")) && (await text(b, "#writingName")) === "Discs are read only");
 	await p.selectOption("#set_step_ms", "10");
 	await p.waitForFunction(() => !document.getElementById("set_step_ms").disabled);
-	check("kept in the browser", (await p.evaluate(() => localStorage.getItem("greaseweazle-usb-floppy-settings"))) === '{"read_only":"on","step_ms":"10"}');
+	await p.click("#writingChange");
+	await p.check("#writeAlways");
+	await p.click("#writeYes");
+	await p.waitForFunction((k) => localStorage.getItem(k) === '{"asked":"yes","step_ms":"10","read_only":"off"}', KEPT);
+	check("it says that writing is the default", (await text(b, "#writingNote")).includes("your default"));
+	await p.click("#writingChange");
+	await p.waitForFunction((k) => localStorage.getItem(k) === '{"asked":"yes","step_ms":"10"}', KEPT);
+	check("read only again ends the default", !(await text(b, "#writingNote")).includes("your default"));
+	await p.click("#writingChange");
+	await p.check("#writeAlways");
+	await p.click("#writeYes");
+	await p.waitForFunction((k) => localStorage.getItem(k) === '{"asked":"yes","step_ms":"10","read_only":"off"}', KEPT);
+	await p.selectOption("#set_step_ms", "11");
+	await p.waitForFunction(() => !document.getElementById("set_step_ms").disabled);
+	check("kept in the browser, whatever else changes", (await p.evaluate((k) => localStorage.getItem(k), KEPT)) === '{"asked":"yes","step_ms":"11","read_only":"off"}');
 
 	console.log("A power cut, and back again");
 	b.proc.kill();
@@ -175,13 +204,14 @@ async function test360()
 	await p.evaluate(() => { window.refuse = 2; window.plugIn(); });
 	await p.waitForSelector("#board:visible");
 	check("connected by itself, though the port was busy at first", (await p.evaluate(() => window.opened)) === 2);
-	check("the kept settings are sent", b.sent.includes("set read_only on\n") && b.sent.includes("set step_ms 10\n") && (await p.locator("#set_step_ms").inputValue()) === "10" && (await text(b, "#message")).includes("last time"));
+	check("the kept settings are sent", b.sent.includes("set read_only off\n") && b.sent.includes("set step_ms 11\n") && (await p.locator("#set_step_ms").inputValue()) === "11" && (await text(b, "#message")).includes("last time") && (await text(b, "#message")).includes("can be written to") && !(await p.isVisible("#writeAsk")));
 	await p.waitForFunction(() => document.getElementById("discName").textContent === "No disc");
 	check("no disc: no map", !(await p.isVisible("#mapBox")));
 
 	await p.click("#reset");
 	await p.waitForFunction(() => (document.getElementById("set_step_ms").value === "6") && !document.getElementById("set_step_ms").disabled);
-	check("back to automatic", (await p.locator("#set_read_only").inputValue()) === "off" && (await p.evaluate(() => localStorage.getItem("greaseweazle-usb-floppy-settings"))) === "{}");
+	await p.waitForFunction((k) => localStorage.getItem(k) === '{"asked":"yes"}', KEPT);
+	check("back to how it comes", (await text(b, "#writingName")) === "Discs are read only" && b.sent.includes("set read_only on\n"));
 
 	console.log("Disconnecting, and back to the Greaseweazle");
 	await p.click("#connect");
@@ -211,6 +241,10 @@ async function test144()
 	console.log("A board that was allowed before; a small, light window");
 	await p.waitForSelector("#board:visible");
 	await p.waitForFunction(() => document.querySelectorAll("#map i").length === 160);
+	check("a disc for this drive: asked, without the warning about this one", (await p.isVisible("#writeAsk")) && !(await p.isVisible("#writeNow")));
+	check("the question fits the window", await p.evaluate(() => { const r = document.getElementById("writeAsk").getBoundingClientRect(); return (r.left >= 0) && (r.right <= innerWidth); }));
+	await shot(b, "144write");
+	await p.click("#writeNo");
 	check("connected without asking", (await p.evaluate(() => window.asked)) === undefined);
 	check("1.44M, no warning", (await text(b, "#discName")) === "1.44M" && !(await p.isVisible("#narrow")));
 	check("nothing is wider than the window", await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -226,7 +260,7 @@ async function test144()
 	});
 	await p.selectOption("#set_blank", "999");
 	await p.waitForSelector("#message.bad:visible");
-	check("a refused value isn't kept", (await text(b, "#message")).includes("refused") && (await p.locator("#set_blank").inputValue()) === "auto" && !(await p.evaluate(() => localStorage.getItem("greaseweazle-usb-floppy-settings"))));
+	check("a refused value isn't kept", (await text(b, "#message")).includes("refused") && (await p.locator("#set_blank").inputValue()) === "auto" && (await p.evaluate((k) => localStorage.getItem(k), KEPT)) === '{"asked":"yes"}');
 	await p.waitForFunction(() => document.getElementById("driveFacts").textContent.startsWith("No drive"));
 	await context.close();
 

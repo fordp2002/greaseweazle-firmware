@@ -81,6 +81,7 @@ typedef struct
 	 * 2.3 s later. */
 	bool gotek;
 	int below;                     /* steps below track 0 */
+	bool da_clears_dskchg;         /* the way back has steps after the change */
 	uint16_t slot;
 	uint16_t slot_wanted;
 	uint32_t da_commands;          /* image changes asked for */

@@ -19,8 +19,9 @@ It is a stand-alone binary for the Greaseweazle Next hardware. It makes the driv
 | What | State |
 |---|---|
 | On a Gotek, 1.44M (the first version) | Whole disc read (22 kB/s) and written (8 kB/s), FAT12 made and files copied with Linux: all right |
-| On a Gotek: discs changed while running, back to the Greaseweazle | Host tests only |
-| 5.25" formats, settings, the settings page, the MODE button when busy | Host tests only |
+| On a Gotek: 18 DOS discs, 160K to 800K, in Linux | Seen, mounted, read and written, except DOS 1.0's, which Linux can only copy (`tests/hardware/usb_floppy` on the branch `test-code`) |
+| On a Gotek: discs changed with its buttons, read only, back to the Greaseweazle by command | Right. Linux notices a change in 7 to 12 s |
+| The settings page, 1.2M, blank and damaged discs, the MODE button when busy | Host tests only |
 | A real drive | Not yet |
 | Windows, macOS | Not tried |
 
@@ -96,7 +97,7 @@ It takes about half a second for each place with no drive. A drive that is plugg
 - **Pin 2 (density)** is high for high density in a 360 rpm drive, as the Panasonic JU-475's manual has it, and low in others. Set `density` if yours wants the opposite.
 - **DOS 1 discs (160K and 320K)** are found, but Linux only mounts DOS 1.1's, with `mount -t msdos -o dos1xfloppy`, and not DOS 1.0's. Discs that a modern system can't open are left to the Greaseweazle. See the [manual](MANUAL.md#5-old-dos-discs-on-linux); `tests/hardware/tools/linux_mount_check.py` on the branch `test-code` measures it.
 
-> **Writing a 360K disc in a 1.2M drive:** its head writes a track half as wide. If the disc was written in a 360K drive before, the old track's edges stay beside the new one, and a real 360K drive may then read neither. Use a 360K drive for discs that must go back to an old PC, or a blank disc that no 360K drive has written to. To be safe, set `read_only=on`.
+> **Writing a 360K disc in a 1.2M drive:** its head writes a track half as wide. If the disc was written in a 360K drive before, the old track's edges stay beside the new one, and a real 360K drive may then read neither. Use a 360K drive for discs that must go back to an old PC, or a blank disc that no 360K drive has written to. The board starts read only, which is safe.
 
 ### Noticing a change of disc
 
@@ -106,7 +107,7 @@ It takes about half a second for each place with no drive. A drive that is plugg
 
 ### Settings
 
-It finds everything by itself, so usually nothing needs to be set. If it does, either of these does it, while the drive is in use:
+It finds everything by itself, so usually nothing needs to be set except `read_only`, to write. Either of these does it, while the drive is in use:
 
 - **The settings page,** `web/index.html`: open it in Chrome, Edge or another browser with Web Serial, on Windows, macOS, Linux or ChromeOS (tried on Linux only). There is nothing to install. It shows the drive, the disc and a map of its tracks with any bad sectors, changes the settings, and turns the board back into a Greaseweazle. It is one file, and works from a disk or a web site. It uses no network.
 - **The command line,** `tools/usbfloppy.py` (Python with pyserial):
@@ -115,7 +116,7 @@ It finds everything by itself, so usually nothing needs to be set. If it does, e
 tools/usbfloppy.py info                    # the drive and disc it has found
 tools/usbfloppy.py bad                     # sectors that couldn't be read so far
 tools/usbfloppy.py settings                # the settings, and what each can be
-tools/usbfloppy.py set read_only=on        # change some
+tools/usbfloppy.py set read_only=off       # change some: this allows writing
 tools/usbfloppy.py restore                 # after a power cycle: all of them again
 ```
 
@@ -123,7 +124,7 @@ tools/usbfloppy.py restore                 # after a power cycle: all of them ag
 |---|---|---|
 | `drive` | auto | The kind of drive: 360, 720, 1200 or 1440 (its tracks are then not counted) |
 | `double_step` | auto | Two steps for each track: on or off, whatever the disc looks like |
-| `read_only` | off | on: the PC sees a write-protected disc, and nothing is ever written |
+| `read_only` | on | on: the PC sees a write-protected disc, and nothing is ever written. off: it can write. The settings page asks, with warnings, and can keep off as the default in that browser |
 | `density` | auto | Pin 2 for high density: `hd_high` or `hd_low` |
 | `step_ms` | 6 | Time for a step, 3 to 20 ms. 6 suits any 5.25" drive; a 3.5" one can take 3 |
 | `place` | auto | With two drives on the cable: `select0`, `pc_a` or `select1` |

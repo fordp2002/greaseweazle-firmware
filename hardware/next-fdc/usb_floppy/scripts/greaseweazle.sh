@@ -18,7 +18,8 @@ fi
 CHIP=$(echo "$2" | sed -nE 's/^GW00002350(..)(..)(..)(..)(..)(..)(..)(..)$/\4\3\2\1\8\7\6\5/p')
 [ -n "$CHIP" ] || { echo "Not an RP2350 Greaseweazle's serial number: $2" >&2; exit 1; }
 PICOTOOL=$(bash -c '. "$1/scripts/rp2350/pico-env.sh"; command -v picotool' _ "$GW_ROOT")
-"$PICOTOOL" reboot --vid 0x1209 --pid 0x0001 --ser "$CHIP"
+# -f: it has a serial port too, which picotool would rather use
+"$PICOTOOL" reboot -f --vid 0x1209 --pid 0x0001 --ser "$CHIP"
 for _ in $(seq 50); do
 	for port in /dev/serial/by-id/usb-*_Greaseweazle_"$2"*; do
 		[ -e "$port" ] && { echo "Greaseweazle: $port"; exit 0; }

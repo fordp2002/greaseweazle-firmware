@@ -117,6 +117,9 @@ def cmd_set(chan, texts, path):
         kept[name] = value
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(kept, indent=2) + "\n", encoding="utf-8")
+        if (name, value) == ("read_only", "off"):
+            print("Discs can be written to now. A PC may change a disc just by opening it, and a 1.2M\n"
+                  "drive can spoil a 360K disc for an old PC: set read_only=on for discs that matter.\n")
     cmd_settings(chan)
 
 

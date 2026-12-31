@@ -417,6 +417,11 @@ void dbg_init(void)
 {
 }
 
+void dbg_replay(void (*put)(const char *text))
+{
+	put("(the log is on stdout here)\n");
+}
+
 void dbg_printf(const char *fmt, ...)
 {
 	va_list ap;
@@ -651,7 +656,7 @@ void sim_insert(bool write_protected)
 void sim_remove(void)
 {
 	sim.present = false;
-	sim.dskchg = true;
+	sim.dskchg = !sim.da_clears_dskchg;
 }
 
 void sim_damage_sector(int cyl, int head, int r, int spt)

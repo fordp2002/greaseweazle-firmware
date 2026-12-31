@@ -10,12 +10,61 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 #include "pico/stdlib.h"
 #include "hardware/uart.h"
 #include "hardware/gpio.h"
 #include "board.h"
 #include "config.h"
 #include "dbg.h"
+
+#if GWU_DEV
+#define LOG_SIZE    8192u
+
+static char log_text[LOG_SIZE];
+static uint32_t log_end;            /* counts on for ever */
+static bool in_line;
+
+static void log_add(const char *text)
+{
+	while (*text != 0)
+	{
+		log_text[log_end++ % LOG_SIZE] = *text++;
+	}
+}
+
+static void log_message(const char *text)
+{
+	char when[16];
+
+	if (!in_line)
+	{
+		snprintf(when, sizeof(when), "%lu ", (unsigned long)(time_us_64() / 1000u));
+		log_add(when);
+	}
+	log_add(text);
+	in_line = (text[0] != 0) && (text[strlen(text) - 1u] != '\n');
+}
+
+void dbg_replay(void (*put)(const char *text))
+{
+	uint32_t end = log_end;
+	uint32_t at = (end > LOG_SIZE) ? end - LOG_SIZE : 0;
+	char part[65];
+
+	while (at != end)
+	{
+		uint32_t n = 0;
+
+		while ((n < sizeof(part) - 1u) && (at != end))
+		{
+			part[n++] = log_text[at++ % LOG_SIZE];
+		}
+		part[n] = 0;
+		put(part);
+	}
+}
+#endif
 
 void dbg_init(void)
 {
@@ -45,6 +94,9 @@ void dbg_printf(const char *fmt, ...)
 	{
 		n = sizeof(buf) - 1;
 	}
+#if GWU_DEV
+	log_message(buf);
+#endif
 	for (int i = 0; i < n; i++)
 	{
 		if (buf[i] == '\n')

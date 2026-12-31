@@ -10,4 +10,7 @@
 void dbg_init(void);
 void dbg_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
+/* Development only: the last few KB of it, each line with its time in ms. */
+void dbg_replay(void (*put)(const char *text));
+
 #endif

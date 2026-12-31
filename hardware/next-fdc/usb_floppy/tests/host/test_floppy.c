@@ -105,8 +105,11 @@ static bool wait_ready(uint32_t ms)
 
 static void start(int drive_tracks, int drive_heads, uint32_t rpm)
 {
+	bool changed;
+
 	sim_reset(drive_tracks, drive_heads, rpm);
 	settings_reset();
+	(void)setting_set("read_only", "off", &changed);    /* it comes as on: test_read_only() */
 	floppy_init();
 }
 
@@ -457,6 +460,17 @@ static void test_change_motor_off(void)
 			bool ok = write ? floppy_write_block(41, blk, &s) : floppy_read_block(40, blk, &s);
 
 			CHECK(!ok && (s.key == 0x06) && (s.asc == 0x28), "%s after the change: ok %d, %02X/%02X", write ? "write" : "read", ok, s.key, s.asc);
+			/* Linux may ignore that, so once more, unless it asks for the size. */
+			if (write)
+			{
+				floppy_size_told();
+				CHECK(!floppy_take_media_changed(), "told again, though the PC has the size");
+			}
+			else
+			{
+				CHECK(floppy_take_media_changed(), "not told again");
+				CHECK(!floppy_take_media_changed(), "told a third time");
+			}
 		}
 		run_ms(4000);
 		CHECK(sim_other_disc_untouched(), "the new disc was written to");
@@ -934,6 +948,24 @@ static void test_gotek(void)
 	CHECK(wait_ready(12000) && (sim.slot == 923), "not ready with the other image");
 	CHECK(sim_other_disc_untouched(), "the other image was written to");
 
+	/* Again, on a board that has learnt from a real change that pin 34 is
+	 * Disc Change. The command's own steps clear it. */
+	two_discs();
+	sim.dskchg = true;
+	run_ms(6000);
+	CHECK(wait_ready(12000), "not ready after a change");
+	(void)read_all(1440);
+	run_ms(4000);
+	(void)floppy_take_media_changed();
+	sim.gotek = true;
+	sim.slot = sim.slot_wanted = 922;
+	sim.da_clears_dskchg = true;
+	CHECK(command("gotek slot 923"), "slot 923: %s", reply);
+	run_ms(3000);
+	s.key = 0;
+	CHECK(!floppy_ready() || floppy_take_media_changed() || (!floppy_read_block(700, blk, &s) && (s.key == 0x06)), "the other image wasn't noticed, with the line known");
+	CHECK(sim_other_disc_untouched(), "the other image was written to");
+
 	/* In the middle of a write, with the motor on */
 	two_discs();
 	sim.gotek = true;
@@ -1026,8 +1058,29 @@ static void test_early_dos(void)
 	}
 }
 
+/* As it comes, nothing is ever written, though the disc itself allows it. */
+static void test_read_only(void)
+{
+	uint8_t blk[MFM_SECTOR_SIZE] = { 0 };
+	floppy_sense_t s;
+
+	printf("Read only, as it comes\n");
+	start(80, 2, 300);
+	fill_image(2880, true, 18, 2);
+	sim_format(80, 2, 18, 500000, image);
+	sim_insert(false);
+	settings_reset();
+	CHECK(command("get") && replied("read_only=on\n"), "%s", reply);
+	CHECK(wait_ready(12000) && floppy_write_protected(), "not write protected");
+	CHECK(!floppy_write_block(7, blk, &s) && (s.key == 0x07), "written: %02X/%02X", s.key, s.asc);
+	CHECK(read_all(2880) == 0, "read errors");
+	run_ms(3000);
+	CHECK((sim.writes == 0) && (disc_mismatches(80, 2, 18) == 0), "the disc was written to");
+}
+
 static void test_all(void)
 {
+	test_read_only();
 	test_gotek();
 	test_525();
 	test_early_dos();

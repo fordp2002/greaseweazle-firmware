@@ -45,7 +45,7 @@ static const setting_def_t defs[SET_COUNT] =
 	{
 		"read_only", "on off",
 		{ { "on", 1 }, { "off", 0 } },
-		0, 0, 0
+		0, 0, 1
 	},
 	[SET_DENSITY] =
 	{

@@ -177,6 +177,32 @@ select:disabled
 	border-radius: 6px;
 }
 
+.warning.bad
+{
+	border-color: var(--red);
+}
+
+#writing
+{
+	border-left: 4px solid var(--green);
+}
+
+#writing.on
+{
+	border-left-color: var(--red);
+}
+
+dialog li
+{
+	margin-bottom: 6px;
+}
+
+dialog ul
+{
+	margin: 0 0 12px;
+	padding-left: 20px;
+}
+
 .map
 {
 	display: grid;
@@ -301,11 +327,17 @@ dialog
 </section>
 
 <main id="board" hidden>
+	<section id="writing">
+		<h2 id="writingName"></h2>
+		<p id="writingNote"></p>
+		<button id="writingChange"></button>
+	</section>
+
 	<section>
 		<h2>Disc</h2>
 		<div id="discName">&nbsp;</div>
 		<div id="discFacts" class="muted"></div>
-		<div id="narrow" class="warning" hidden><b>Take care when writing to this disc.</b> It is a 40-track disc in an 80-track drive, whose head writes narrower tracks. A real 360K drive may not read them afterwards. To keep the disc safe, set it to read only below.</div>
+		<div id="narrow" class="warning" hidden><b>Take care when writing to this disc.</b> It is a 40-track disc in an 80-track drive, whose head writes narrower tracks. A real 360K drive may not read them afterwards. To keep the disc safe, make discs read only above.</div>
 		<div id="mapBox" hidden>
 			<div id="map" class="map" role="img"></div>
 			<p id="mapNote" class="muted" style="margin-top: 8px"></p>
@@ -326,7 +358,7 @@ dialog
 			<div id="more"></div>
 		</details>
 		<div class="row">
-			<button id="reset">Everything back to automatic</button>
+			<button id="reset">Everything back to how it comes</button>
 		</div>
 		<p class="muted" style="margin-top: 12px">The board forgets its settings when the power goes. This browser keeps them, and sends them again whenever it connects.</p>
 	</section>
@@ -337,6 +369,25 @@ dialog
 		<button id="gw">Back to Greaseweazle</button>
 	</section>
 </main>
+
+<dialog id="writeAsk">
+	<h2>May this computer write to your discs?</h2>
+	<p><b>Keep them read only if you have old discs that matter.</b> You can still open and copy everything.</p>
+	<p>If you allow writing:</p>
+	<ul>
+		<li><b>Just opening a disc changes it.</b> Many computers open a disc as soon as it is in, mark it as in use, and change the dates of files.</li>
+		<li><b>A 1.2M drive can spoil a 360K disc</b> for the old PC it came from, as its head writes narrower tracks.</li>
+		<li><b>An old disc may not survive being written.</b> Copy it first.</li>
+	</ul>
+	<p>You need writing to save files on a disc, or to format one.</p>
+	<p id="writeNow" class="warning bad" hidden><b>The disc that is in now</b> is a 40-track disc in an 80-track drive: the 360K case above.</p>
+	<p>If you allow it, any change to your discs is <b>at your own risk</b>.</p>
+	<p><label><input type="checkbox" id="writeAlways"> <b>Make writing the default:</b> allow it whenever this browser connects, without asking</label></p>
+	<div class="row">
+		<button id="writeNo" class="main" autofocus>Keep read only</button>
+		<button id="writeYes">Allow writing</button>
+	</div>
+</dialog>
 
 <dialog id="gwAsk">
 	<h2>Back to Greaseweazle?</h2>
@@ -355,14 +406,13 @@ const PID = 0x0001;
 const ANSWER_MS = 20000;     // it may be in the middle of a track
 const LOOK_MS = 2000;
 const KEPT = "greaseweazle-usb-floppy-settings";
-const DEFAULTS = { read_only: "off", step_ms: "6" };     // the others: auto
+const DEFAULTS = { read_only: "on", step_ms: "6" };      // the others: auto
 
 const SIZES = { auto: "Automatic", 160: "160K", 180: "180K", 320: "320K", 360: "360K", 720: "720K", 1200: "1.2M", 1440: "1.44M" };
 
 // What people see for the board's own names. A setting it has that isn't here is still shown.
 const SETTINGS =
 {
-	read_only: { name: "Writing to discs", help: "Read only: this computer sees a write-protected disc.", words: { off: "Allowed", on: "Read only" } },
 	blank: { name: "Size of a blank disc", help: "What an unformatted disc is offered as, for formatting.", words: SIZES },
 	drive: { name: "Kind of drive", help: "Automatic counts the drive's tracks and measures its speed.", words: Object.assign({}, SIZES, { 360: "360K, 5.25 inch", 720: "720K, 3.5 inch", 1200: "1.2M, 5.25 inch", 1440: "1.44M, 3.5 inch" }), more: true },
 	double_step: { name: "Two steps for each track", help: "For 40-track discs in an 80-track drive.", words: { auto: "Automatic", on: "Always", off: "Never" }, more: true },
@@ -376,6 +426,7 @@ const $ = (id) => document.getElementById(id);
 let board = null;
 let lookTimer = 0;
 let tracksRead = "";
+let narrowDisc = false;
 
 function el(tag, props, ...children)
 {
@@ -637,7 +688,9 @@ function showInfo(i)
 		}
 	}
 	$("discFacts").textContent = facts.join(" · ");
-	$("narrow").hidden = !(there && (i.double_step === "yes") && (i.write_protected !== "yes"));
+	narrowDisc = there && (i.double_step === "yes");
+	$("narrow").hidden = !(narrowDisc && (i.write_protected !== "yes"));
+	$("writeNow").hidden = !narrowDisc;
 
 	const place = { "select 0": "first drive on a straight cable", "PC drive A": "PC drive A, beyond the twist", "select 1": "second drive, or PC drive B" };
 
@@ -691,9 +744,23 @@ function choicesOf(text)
 	return text.split(" ");
 }
 
+function showWriting(allowed)
+{
+	$("writing").className = allowed ? "on" : "";
+	$("writingName").textContent = allowed ? "Discs can be written to" : "Discs are read only";
+	$("writingNote").textContent = allowed ? (kept().read_only === "off" ? "This is your default in this browser. " : "") + "Just opening a disc can change it. Make discs read only before you put in one that matters." :
+		"Nothing on them can change, whatever this computer does. To save files on a disc or to format one, allow writing first.";
+	$("writingChange").textContent = allowed ? "Make discs read only" : "Allow writing…";
+	$("writingChange").className = allowed ? "main" : "";
+	$("writingChange").dataset.allowed = allowed ? "yes" : "";
+	$("writingChange").disabled = false;
+}
+
 function showSettings(now, choices)
 {
-	const names = [...Object.keys(SETTINGS).filter((n) => n in now), ...Object.keys(now).filter((n) => !(n in SETTINGS))];
+	showWriting(now.read_only !== "on");
+
+	const names = [...Object.keys(SETTINGS).filter((n) => n in now), ...Object.keys(now).filter((n) => !(n in SETTINGS) && (n !== "read_only"))];
 
 	$("settings").replaceChildren();
 	$("more").replaceChildren();
@@ -768,7 +835,7 @@ async function change(wanted)
 {
 	const b = board;
 
-	for (const s of document.querySelectorAll("#board select"))
+	for (const s of document.querySelectorAll("#board select, #writingChange"))
 	{
 		s.disabled = true;
 	}
@@ -776,7 +843,10 @@ async function change(wanted)
 	try
 	{
 		await send(b, wanted);
-		keep(Object.assign(kept(), wanted));
+		// Allowing writing is only kept if asked for: see allowWriting().
+		const { read_only, ...others } = wanted;
+
+		keep(Object.assign(kept(), others));
 	}
 	catch (e)
 	{
@@ -788,7 +858,7 @@ async function change(wanted)
 	try
 	{
 		showSettings(await b.pairs("get"), await b.pairs("choices"));
-		$("set_" + Object.keys(wanted)[0])?.focus();
+		(wanted.read_only ? $("writingChange") : $("set_" + Object.keys(wanted)[0]))?.focus();
 	}
 	catch (e)
 	{
@@ -800,6 +870,29 @@ async function change(wanted)
 	look();
 }
 
+function askWriting()
+{
+	$("writeAlways").checked = false;
+	$("writeAsk").showModal();
+}
+
+// The board starts read only by itself, so only the other answer needs keeping.
+async function allowWriting(allow, always)
+{
+	const b = board;
+
+	if (!b)
+	{
+		return;
+	}
+	await change({ read_only: allow ? "off" : "on" });
+	if (b === board)
+	{
+		keep(Object.assign(kept(), { asked: "yes", read_only: (allow && always) ? "off" : undefined }));
+		showWriting($("writingChange").dataset.allowed === "yes");
+	}
+}
+
 function lost(b, why)
 {
 	if (b !== board)
@@ -808,6 +901,7 @@ function lost(b, why)
 	}
 	board = null;
 	clearTimeout(lookTimer);
+	$("writeAsk").close();
 	b.close();
 	show(false, "Not connected");
 	say(why, true);
@@ -845,7 +939,7 @@ async function connect(port)
 			try
 			{
 				await send(b, wanted);
-				say("Your settings from last time have been sent to the board.");
+				say("Your settings from last time have been sent to the board." + (wanted.read_only ? " Discs can be written to." : ""));
 			}
 			catch (e)
 			{
@@ -859,6 +953,10 @@ async function connect(port)
 		}
 		show(true, "Connected, version " + info.version);
 		look();
+		if (!kept().asked && (now.read_only === "on") && !wanted.read_only)
+		{
+			askWriting();
+		}
 	}
 	catch (e)
 	{
@@ -931,8 +1029,23 @@ $("reset").addEventListener("click", async () =>
 			all[name] = DEFAULTS[name] || "auto";
 		}
 	}
+	if ($("writingChange").dataset.allowed)
+	{
+		all.read_only = DEFAULTS.read_only;
+	}
 	await change(all);
-	keep({});
+	keep({ asked: "yes" });
+});
+
+$("writingChange").addEventListener("click", () => $("writingChange").dataset.allowed ? allowWriting(false) : askWriting());
+$("writeNo").addEventListener("click", () => $("writeAsk").close());
+$("writeAsk").addEventListener("close", () => board && keep(Object.assign(kept(), { asked: "yes" })));
+$("writeYes").addEventListener("click", () =>
+{
+	const always = $("writeAlways").checked;
+
+	$("writeAsk").close();
+	allowWriting(true, always);
 });
 
 $("gw").addEventListener("click", () => $("gwAsk").showModal());

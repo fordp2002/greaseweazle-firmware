@@ -10,6 +10,8 @@
 
 #include <string.h>
 #include "tusb.h"
+#include "config.h"
+#include "dbg.h"
 #include "floppy.h"
 
 static floppy_sense_t pending;
@@ -17,6 +19,9 @@ static bool pending_valid;
 
 static void fail(uint8_t lun, const floppy_sense_t *s)
 {
+#if GWU_DEV
+	dbg_printf("scsi: %02X/%02X/%02X\n", s->key, s->asc, s->ascq);
+#endif
 	pending = *s;
 	pending_valid = true;
 	tud_msc_set_sense(lun, s->key, s->asc, s->ascq);
@@ -63,6 +68,10 @@ void tud_msc_capacity_cb(uint8_t lun, uint32_t *block_count, uint16_t *block_siz
 {
 	(void)lun;
 	*block_count = floppy_block_count();
+	floppy_size_told();
+#if GWU_DEV
+	dbg_printf("scsi: capacity %lu\n", (unsigned long)*block_count);
+#endif
 	*block_size = 512;
 }
 
@@ -94,6 +103,12 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void *buff
 	floppy_sense_t s;
 
 	clear_pending();
+#if GWU_DEV
+	if ((lba % 8u) == 0)
+	{
+		dbg_printf("scsi: read %lu\n", (unsigned long)lba);
+	}
+#endif
 	if ((offset != 0) || (bufsize < 512))
 	{
 		floppy_sense_t e = { 0x05, 0x24, 0x00 };

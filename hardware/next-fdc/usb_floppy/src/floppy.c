@@ -109,6 +109,7 @@ static struct
 static side_t side[2];
 static int cache_cyl = -1;
 static bool media_changed;
+static bool tell_again;             /* told by a read or write, but its size not asked for yet */
 static bool deferred_error;
 static absolute_time_t last_access;
 static absolute_time_t last_poll;
@@ -336,6 +337,7 @@ static bool other_disc(floppy_sense_t *sense)
 	if (sense)
 	{
 		media_changed = false;     /* told here */
+		tell_again = true;
 		deferred_error = false;
 	}
 	set_sense(sense, SK_UNIT_ATTENTION, 0x28, 0x00);
@@ -978,6 +980,7 @@ void floppy_init(void)
 	reload_wanted = false;
 	pin34 = PIN34_UNKNOWN;
 	media_changed = false;
+	tell_again = false;
 	deferred_error = false;
 	memset(&identity, 0, sizeof(identity));
 	flux_init();
@@ -1162,10 +1165,16 @@ bool floppy_write_protected(void)
 
 bool floppy_take_media_changed(void)
 {
-	bool c = media_changed;
+	bool c = media_changed || tell_again;
 
 	media_changed = false;
+	tell_again = false;
 	return c;
+}
+
+void floppy_size_told(void)
+{
+	tell_again = false;
 }
 
 static bool common_checks(uint32_t lba, floppy_sense_t *sense)
@@ -1322,6 +1331,9 @@ const char *floppy_gotek(int slot, bool while_on, gotek_status_t *st)
 	error = gotek_select(slot, st, big.flux, FLUX_MAX, verify_buf);
 	if (!while_on)
 	{
+		/* Its steps have cleared Disc Change, so look at the disc itself. */
+		invalidate_cache();
+		identity.check = true;
 		drive_off();
 	}
 	return error;
