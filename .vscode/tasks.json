@@ -41,6 +41,19 @@
             "problemMatcher": ["$gcc"]
         },
         {
+            "label": "Build Greaseweazle Next (with USB floppy)",
+            "type": "shell",
+            "command": "scripts/rp2350/build.sh --board next",
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "USB floppy tests (host)",
+            "type": "shell",
+            "command": "make -C hardware/next-fdc/usb_floppy/tests/host test",
+            "group": "test",
+            "problemMatcher": ["$gcc"]
+        },
+        {
             "label": "Flash: gw update (dist .upd)",
             "type": "shell",
             "command": "gw update out/greaseweazle-firmware-1.8/greaseweazle-firmware-1.8.upd",
