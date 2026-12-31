@@ -75,10 +75,12 @@ typedef struct
 	double jitter;                 /* fraction of a cell */
 	uint64_t swap_out_at;          /* the disc is taken out then (0: no), */
 	uint64_t swap_in_at;           /* and sim_other_disc put in */
-	/* A Gotek with FlashFloppy: steps go on to 255, its Direct Access track.
-	 * Back from there, it mounts sim_other_disc if another slot was chosen,
-	 * and otherwise the same one, 2.3 s later. */
+	/* A Gotek with our FlashFloppy, and an end stop (max-cyl): ten steps out
+	 * below track 0 give its Direct Access track. Back from there, it mounts
+	 * sim_other_disc if another slot was chosen, and otherwise the same one,
+	 * 2.3 s later. */
 	bool gotek;
+	int below;                     /* steps below track 0 */
 	uint16_t slot;
 	uint16_t slot_wanted;
 	uint32_t da_commands;          /* image changes asked for */

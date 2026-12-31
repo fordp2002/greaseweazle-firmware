@@ -7,6 +7,8 @@
 CC ?= gcc
 CFLAGS ?= -O2 -g -Wall -Wextra -Werror -std=c11 -D_DEFAULT_SOURCE -I../../src
 PYTHON ?= python3
+# The node_modules folder that has Playwright, for the page's test
+PLAYWRIGHT ?= $(firstword $(NODE_PATH) $(shell npm root -g 2>/dev/null))
 # One with pyserial
 TOOL_PYTHON ?= $(firstword $(wildcard $(HOME)/.local/share/pipx/venvs/greaseweazle/bin/python) $(PYTHON))
 
@@ -17,7 +19,7 @@ PIO_HEADER ?= ../../../../../build-rp2350-next/usb_floppy/flux.pio.h
 
 SIM_CFLAGS = -Isim -DGWU_BOARD_BREADBOARD=1 -DMODE_BUTTON_PIN=40 -DGWU_DEV=1 -Wno-unused-parameter
 
-.PHONY: all test clean pin34-0 pin34-1 pin34-2 pin34-3
+.PHONY: all test clean pin34-0 pin34-1 pin34-2 pin34-3 page
 
 all: test_mfm test_floppy control_pty
 
@@ -32,12 +34,15 @@ control_pty: control_pty.c sim/sim_drive.c sim/sim_drive.h $(FIRMWARE) $(SRC)/*.
 
 test: test_mfm test_floppy control_pty
 	./test_mfm
-	$(MAKE) --no-print-directory -Oline -j4 pin34-0 pin34-1 pin34-2 pin34-3
+	$(MAKE) --no-print-directory -Otarget -j5 pin34-0 pin34-1 pin34-2 pin34-3 page
 	$(PYTHON) test_pio.py $(PIO_HEADER)
 	$(TOOL_PYTHON) test_tool.py
 
 pin34-0 pin34-1 pin34-2 pin34-3: pin34-%: test_floppy
 	./test_floppy $*
+
+page: control_pty
+	@if command -v node >/dev/null; then NODE_PATH="$(PLAYWRIGHT)" node test_page.js; else echo "SKIPPED: test_page.js needs node"; fi
 
 clean:
 	rm -f test_mfm test_floppy control_pty

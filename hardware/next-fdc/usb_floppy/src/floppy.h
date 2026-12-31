@@ -70,6 +70,9 @@ void floppy_get_info(floppy_info_t *info);
 /* The sectors that couldn't be read when this track was last: bit R-1 */
 uint32_t floppy_bad_sectors(uint8_t cyl, uint8_t head);
 
+/* Has this track been read since the disc went in? */
+bool floppy_track_read(uint8_t cyl, uint8_t head);
+
 /* A setting has changed: look for the drive and the disc again. To the PC
  * it's as if the disc had been taken out and put back. */
 void floppy_request_reload(void);

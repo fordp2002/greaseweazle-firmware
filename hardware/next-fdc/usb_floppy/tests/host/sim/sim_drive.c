@@ -194,6 +194,8 @@ void gpio_pull_up(uint pin)
 
 /* ---- FlashFloppy's Direct Access track, 255 (its src/image/da.c) ---- */
 
+#define DA_STEPS 10      /* da-negative-steps on our test stick */
+
 static sim_track_t da_track;
 
 static void da_cells(uint32_t *pos, uint32_t cells, int n)
@@ -307,7 +309,7 @@ static void da_written(const uint32_t *words, uint32_t ncells)
 	}
 }
 
-/* A step from 254 to 253: it mounts the image chosen. */
+/* A step back towards track 0: it mounts the image chosen. */
 static void da_leave(void)
 {
 	if (sim.slot_wanted == sim.slot)
@@ -329,22 +331,33 @@ void gpio_put(uint pin, bool value)
 		bool in = !level[PIN_DIR];
 
 		sim.steps++;
-		sim.head_pos += in ? 1 : -1;
+		if (sim.gotek && in && (sim.below > 0))
+		{
+			sim.below--;
+			if (sim.below == DA_STEPS - 1)
+			{
+				da_leave();
+			}
+		}
+		else if (sim.gotek && !in && (sim.head_pos == 0))
+		{
+			sim.below++;
+		}
+		else
+		{
+			sim.head_pos += in ? 1 : -1;
+		}
 		if (sim.head_pos < 0)
 		{
 			sim.head_pos = 0;
 		}
-		if (sim.head_pos > (sim.gotek ? 255 : (sim.drive_tracks - 1)))
+		if (sim.head_pos > sim.drive_tracks - 1)
 		{
-			sim.head_pos = sim.gotek ? 255 : (sim.drive_tracks - 1);
+			sim.head_pos = sim.drive_tracks - 1;
 		}
 		if (sim.head_pos > sim.furthest)
 		{
 			sim.furthest = sim.head_pos;
-		}
-		if (sim.gotek && !in && (sim.head_pos == 253))
-		{
-			da_leave();
 		}
 		if (sim.present)
 		{
@@ -456,14 +469,10 @@ uint32_t flux_read(uint16_t *buf, uint32_t max, uint32_t duration_us)
 		sim_advance(duration_us);
 		return 0;
 	}
-	if (sim.head_pos >= SIM_MAX_TRACKS)
+	if (sim.below >= DA_STEPS)
 	{
 		da_make_track();
 		t = &da_track;
-		if (sim.head_pos != 255)
-		{
-			da_track.ncells = 0;
-		}
 	}
 	else
 	{
@@ -523,7 +532,7 @@ bool flux_write_track(const uint32_t *words, uint32_t nwords, uint32_t rate_bps)
 	{
 		return false;
 	}
-	if (sim.head_pos >= SIM_MAX_TRACKS)
+	if (sim.below >= DA_STEPS)
 	{
 		da_written(words, nwords * 32u);
 	}

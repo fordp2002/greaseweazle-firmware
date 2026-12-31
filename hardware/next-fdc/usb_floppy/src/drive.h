@@ -94,14 +94,13 @@ void drive_step_out_and_in(void);
 
 #if GWU_DEV
 /*
- * DEVELOPMENT ONLY. A Gotek goes on counting where a real drive has met its
- * end stop, so step in a hundred, and count the steps back to track 0. Only
- * after that may drive_gotek_to() go to a track that no drive has. Come back
- * with drive_gotek_back().
+ * DEVELOPMENT ONLY. Our FlashFloppy counts steps out below track 0, and gives
+ * its Direct Access track after FF.CFG's da-negative-steps of them. A real
+ * drive's head stays where it is, at its end stop, and so does stock
+ * FlashFloppy's.
  */
-bool drive_is_gotek(void);
-void drive_gotek_to(uint8_t cyl);
-bool drive_gotek_back(void);
+bool drive_below_track_0(void);
+bool drive_back_to_track_0(void);
 #endif
 
 bool drive_trk00(void);

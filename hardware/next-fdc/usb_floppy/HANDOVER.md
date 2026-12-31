@@ -34,6 +34,7 @@ floppy.c      block device: detection, one-cylinder cache, write-back, verify, m
 drive.c       GPIO drive control: select, motor, step, side, DENSEL, sensors, index timing
 flux.c/.pio   PIO1 SM0 capture (one count per flux interval, DMA), SM1 track write (side-set WDATA, DMA)
 settings.c    what can be set while running (RAM only)
+web/          the settings page (Web Serial), one file
 control.c     its commands, as lines of text; control_usb.c is the serial port
 gotek.c       development build only: changes a Gotek's image
 mfm.c         portable IBM MFM decoder (simple PLL + A1 sync state machine) and track encoder
@@ -96,7 +97,7 @@ Key facts:
 ### 7.3 Possible improvements (ask first)
 
 - Write precompensation for the inner tracks of HD discs.
-- A "USB floppy" page in gwl_image, over the settings channel.
+- Load this binary from the settings page, with WebUSB (the RP2350's bootloader). Needs a trial first.
 - Cache more than one cylinder (SRAM allows several).
 - Make write-back asynchronous, so USB stays responsive.
 - Make the MODE button eject or cycle the drive unit, with the LED showing state.

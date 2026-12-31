@@ -1107,6 +1107,11 @@ uint32_t floppy_bad_sectors(uint8_t cyl, uint8_t head)
 	return (disk.state == MEDIA_READY) ? bad_sectors[cyl][head] : 0;
 }
 
+bool floppy_track_read(uint8_t cyl, uint8_t head)
+{
+	return (disk.state == MEDIA_READY) && track_read[cyl][head];
+}
+
 void floppy_get_info(floppy_info_t *info)
 {
 	memset(info, 0, sizeof(*info));

@@ -84,6 +84,25 @@ static void bad(void (*put)(const char *text))
 	}
 }
 
+/* A letter for each track: . not read yet, o all right, x bad sectors */
+static void map(void (*put)(const char *text))
+{
+	floppy_info_t i;
+
+	floppy_get_info(&i);
+	for (uint8_t h = 0; h < i.heads; h++)
+	{
+		char row[FLOPPY_MAX_CYLS + 1];
+
+		for (uint8_t c = 0; c < i.cyls; c++)
+		{
+			row[c] = !floppy_track_read(c, h) ? '.' : (floppy_bad_sectors(c, h) != 0) ? 'x' : 'o';
+		}
+		row[i.cyls] = 0;
+		putf(put, "side%u=%s\n", h, row);
+	}
+}
+
 #if GWU_DEV
 /* gotek [slot N | pull N]: see floppy_gotek() */
 static const char *gotek(const char *what, const char *number, void (*put)(const char *text))
@@ -129,6 +148,10 @@ void control_line(char *line, void (*put)(const char *text))
 	else if (strcmp(cmd, "bad") == 0)
 	{
 		bad(put);
+	}
+	else if (strcmp(cmd, "map") == 0)
+	{
+		map(put);
 	}
 	else if (strcmp(cmd, "get") == 0)
 	{
@@ -176,7 +199,7 @@ void control_line(char *line, void (*put)(const char *text))
 #endif
 	else
 	{
-		put("error: commands are info, bad, get, choices, set NAME VALUE, greaseweazle\n");
+		put("error: commands are info, bad, map, get, choices, set NAME VALUE, greaseweazle\n");
 		return;
 	}
 	put("ok\n");

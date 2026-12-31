@@ -842,6 +842,11 @@ static void test_settings(void)
 	CHECK(!floppy_read_block(18, blk, &s), "cylinder 1 read without the double step");
 	CHECK(command("info") && !replied("bad_sectors=0\n"), "unread sectors not counted: %s", reply);
 	CHECK(command("bad") && replied("bad=1.0: 1 2 3 4 5 6 7 8 9\n"), "bad: %s", reply);
+	CHECK(command("map") && (strncmp(reply, "side0=.x......", 14) == 0) && replied("side1=.x......"), "map: %s", reply);
+	CHECK(floppy_read_block(0, blk, &s) && command("map") && replied("side0=ox"), "map: %s", reply);
+	sim_remove();
+	run_ms(5000);
+	CHECK(command("map") && (strcmp(reply, "ok\n") == 0), "a map with no disc: %s", reply);
 
 	/* Pin 2 the other way round */
 	start(82, 2, 360);
@@ -872,22 +877,26 @@ static void test_gotek(void)
 {
 	uint8_t blk[MFM_SECTOR_SIZE];
 	floppy_sense_t s;
-	uint32_t steps;
 
 	printf("Changing a Gotek's image\n");
 
 	/* Never on a real drive: it isn't moved past its end stop for it, nor written. */
 	two_discs();
-	CHECK(!command("gotek slot 923") && replied("isn't a Gotek"), "a real drive was taken for a Gotek: %s", reply);
-	CHECK((sim.furthest < 80) && (sim.writes == 0), "track %d, %u writes", sim.furthest, sim.writes);
+	(void)floppy_ready();
+	sim.furthest = 0;
+	CHECK(!command("gotek slot 923") && replied("not a Gotek"), "a real drive was taken for a Gotek: %s", reply);
+	CHECK((sim.furthest <= 1) && (sim.head_pos == 0) && (sim.writes == 0), "track %d, now %d, %u writes", sim.furthest, sim.head_pos, sim.writes);
 	CHECK((read_all(1440) == 0) && !floppy_take_media_changed(), "the disc isn't as it was");
 	start(40, 2, 300);
 	fill_image(720, true, 9, 2);
 	sim_format(40, 2, 9, 250000, image);
 	sim_insert(false);
 	CHECK(wait_ready(12000), "not ready");
-	steps = sim.steps;
-	CHECK(!command("gotek") && (sim.steps == steps), "a 40-track drive's head was moved");
+	sim.head_pos = 0;
+	drive_forget_position();
+	sim.furthest = 0;
+	CHECK(!command("gotek") && (sim.furthest <= 1) && (sim.head_pos == 0), "a 40-track drive's head went to track %d", sim.furthest);
+	CHECK(read_all(720) == 0, "the 40-track disc isn't as it was");
 
 	/* The motor is off when the image changes, the last write done by then. */
 	two_discs();
@@ -929,11 +938,38 @@ static void test_gotek(void)
 	memset(blk, 0x78, sizeof(blk));
 	CHECK(floppy_write_block(300, blk, &s), "write: %02X/%02X", s.key, s.asc);
 	CHECK(command("gotek pull 923"), "pull: %s", reply);
+	/* At once, it may only be taken into RAM: without Disc Change, it takes a
+	 * second without index pulses to know. It must not get to the other disc. */
+	(void)floppy_write_block(301, blk, &s);
+	run_ms(1200);
 	CHECK(!floppy_write_block(301, blk, &s), "a write was accepted for the disc that has gone");
 	run_ms(6000);
 	CHECK(wait_ready(12000) && (sim.slot == 923), "not ready with the other image");
 	CHECK(sim_other_disc_untouched(), "the other image was written to");
 	CHECK(sim.da_others == 0, "something else was written to the stick");
+	CHECK((sim.below == 0) && (sim.furthest < 80), "%d steps below track 0, furthest %d", sim.below, sim.furthest);
+
+	/* A command that broke off left the count below track 0. */
+	two_discs();
+	sim.gotek = true;
+	sim.slot = sim.slot_wanted = 922;
+	CHECK(command("gotek"), "%s", reply);
+	run_ms(6000);
+	CHECK(wait_ready(12000), "not ready");
+	sim.head_pos = 0;
+	sim.below = 5;
+	drive_forget_position();
+	CHECK(command("gotek slot 923") && (sim.below == 0), "from 5 below: %s, %d", reply, sim.below);
+
+	/* A Gotek with a 40-track drive's end stop */
+	start(40, 2, 300);
+	fill_image(720, true, 9, 2);
+	sim_format(40, 2, 9, 250000, image);
+	sim_insert(false);
+	sim.gotek = true;
+	sim.slot = sim.slot_wanted = 928;
+	CHECK(wait_ready(12000), "not ready");
+	CHECK(command("gotek") && replied("slot=928\n") && (sim.furthest < 40), "40 tracks: %s", reply);
 }
 
 static void test_all(void)

@@ -18,7 +18,7 @@ It is a stand-alone binary for the Greaseweazle Next hardware. It makes the driv
 |---|---|
 | On a Gotek, 1.44M (the first version) | Whole disc read (22 kB/s) and written (8 kB/s), FAT12 made and files copied with Linux: all right |
 | On a Gotek: discs changed while running, back to the Greaseweazle | Host tests only |
-| 5.25" formats, settings, the MODE button when busy | Host tests only |
+| 5.25" formats, settings, the settings page, the MODE button when busy | Host tests only |
 | A real drive | Not yet |
 | Windows, macOS | Not tried |
 
@@ -104,7 +104,10 @@ It takes about half a second for each place with no drive. A drive that is plugg
 
 ### Settings
 
-It finds everything by itself, so usually nothing needs to be set. If it does, `tools/usbfloppy.py` (Python with pyserial) does it while the drive is in use:
+It finds everything by itself, so usually nothing needs to be set. If it does, either of these does it, while the drive is in use:
+
+- **The settings page,** `web/index.html`: open it in Chrome, Edge or another browser with Web Serial, on Windows, macOS, Linux or ChromeOS (tried on Linux only). There is nothing to install. It shows the drive, the disc and a map of its tracks with any bad sectors, changes the settings, and turns the board back into a Greaseweazle. It is one file, and works from a disk or a web site. It uses no network.
+- **The command line,** `tools/usbfloppy.py` (Python with pyserial):
 
 ```sh
 tools/usbfloppy.py info                    # the drive and disc it has found
@@ -125,8 +128,8 @@ tools/usbfloppy.py restore                 # after a power cycle: all of them ag
 | `blank` | auto | The size in KB for a blank disc: 160, 180, 320, 360, 720, 1200 or 1440 |
 
 - A change acts as if the disc had been taken out and put back. What the PC had written goes to the disc first.
-- The board forgets them when the power goes, as its flash is never written. The tool keeps them on the PC for `restore`.
-- **For other programs:** the settings channel is a USB serial port ("USB Floppy Settings"). A line there is a command: `info`, `bad`, `get`, `choices`, `set NAME VALUE` or `greaseweazle`. The answer is lines of `name=value`, then `ok`, or `error: ` and why.
+- The board forgets them when the power goes, as its flash is never written. The page keeps them in the browser and sends them again when it connects. The command line keeps its own on the PC, for `restore`.
+- **For other programs:** the settings channel is a USB serial port ("USB Floppy Settings"). A line there is a command: `info`, `bad`, `map`, `get`, `choices`, `set NAME VALUE` or `greaseweazle`. The answer is lines of `name=value`, then `ok`, or `error: ` and why.
 
 `src/config.h` has the rest, for a build of your own: `SETTLE_MS`, `MOTOR_SPINUP_MS`, `MOTOR_IDLE_OFF_MS`, `DISC_GONE_MS`, `READ_RETRIES`, `WRITE_RETRIES`, `VERIFY_WRITES`, `FLUSH_IDLE_MS`.
 
@@ -156,7 +159,7 @@ The Greaseweazle Next's pins agree with the firmware's (`inc/mcu/rp2/pins.h`), w
 ## Tests
 
 ```sh
-make -C tests/host test      # after the build above, which makes flux.pio.h; about 20 s
+make -C tests/host test      # after the build above, which makes flux.pio.h; about 30 s
 ```
 
 | Test | Covers |
@@ -164,6 +167,7 @@ make -C tests/host test      # after the build above, which makes flux.pio.h; ab
 | `test_mfm` | The MFM decoder and encoder on every supported format: speed ±3%, drift, jitter, corrupt sectors, noise, wrong cylinder |
 | `test_floppy` | The firmware's own `floppy.c`, `drive.c` and `mfm.c` against a simulated drive and disc, once for each kind of pin 34 (Disc Change, two kinds of READY, nothing): every wiring, a drive plugged in late or moved; detection of every PC size from DOS 1's 160K to 1.44M, in 360K, 1.2M (one and two speeds) and 3.5" drives, and +3 180K in a 42-track drive; the settings channel; the MODE button while busy; the Gotek commands; reading every block; write-back by idle time and by flush; blank-disc formatting; write protect; damaged sectors; writes that fail verification; discs changed with the motor off, and at 84 moments of a run of reads or writes. `./test_floppy -v 1` shows the firmware's debug log for one kind |
 | `test_tool.py` | `tools/usbfloppy.py` against the firmware's own settings channel (needs pyserial) |
+| `test_page.js` | The settings page in headless Chromium, with the firmware's own settings channel behind a stand-in for the browser's serial port. Needs Node with Playwright (`make test PLAYWRIGHT=<its node_modules>`), and is skipped without |
 | `test_pio.py` | Both PIO programs through a small PIO model: capture timing (2 × count + 6 cycles) and write cell timing (16 cycles, 7-cycle pulses) |
 
 ### On a Gotek (development build only)
@@ -176,7 +180,7 @@ make -C tests/host test      # after the build above, which makes flux.pio.h; ab
 | `tools/usbfloppy.py gotek slot 923` | Writes what is waiting, then changes the image with the motor off |
 | `tools/usbfloppy.py gotek pull 923` | Changes it with the motor on and leaves what is waiting unwritten, as when someone pulls the disc out in the middle of a copy |
 
-The rest of the firmware isn't told of the change, so it has to notice by itself. Direct Access is on track 255, where no real drive may be sent. So it first steps in 100 tracks and counts them back: only a Gotek gives 100. A normal build has none of this code.
+The rest of the firmware isn't told of the change, so it has to notice by itself. Direct Access is reached by steps below track 0, so the Gotek needs our FlashFloppy with `da-negative-steps` in its FF.CFG. A real drive's head just stays at its end stop, and nothing is written unless FlashFloppy has answered. A normal build has none of this code.
 
 ## Files
 
@@ -194,7 +198,8 @@ The rest of the firmware isn't told of the change, so it has to notice by itself
 | `src/settings.c`, `src/control.c`, `src/control_usb.c` | The settings, their commands, and the USB serial port |
 | `src/gotek.c` | The development build's Gotek commands |
 | `src/config.h` | Build-time settings |
-| `tools/usbfloppy.py` | Information and settings, from the PC |
+| `web/index.html` | The settings page |
+| `tools/usbfloppy.py` | The same on the command line |
 | `scripts/load.sh` | Load into RAM, through the repository's `flash.sh` |
 | `scripts/greaseweazle.sh` | Back to the Greaseweazle firmware, over USB |
 | `tests/bench/usb_floppy.py` | A SCSI client for tests on the bench, past the PC's own driver |

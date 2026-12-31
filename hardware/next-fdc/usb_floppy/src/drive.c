@@ -479,48 +479,38 @@ bool drive_seek(uint8_t cyl)
 }
 
 #if GWU_DEV
-#define GOTEK_STEPS   100
+/* FF.CFG's da-negative-steps is 16 at most. */
+#define BELOW_TRACK_0  16
 
-bool drive_is_gotek(void)
+bool drive_below_track_0(void)
 {
-	int steps = 0;
-
-	if ((tracks < 80) || !drive_recalibrate())
+	if (!drive_recalibrate())
 	{
 		return false;
 	}
-	for (int i = 0; i < GOTEK_STEPS; i++)
-	{
-		find_step(true);
-	}
-	while (!drive_trk00() && (steps <= GOTEK_STEPS))
+	for (int i = 0; i < BELOW_TRACK_0; i++)
 	{
 		find_step(false);
-		steps++;
-	}
-	cur_phys_cyl = drive_trk00() ? 0 : -1;
-	return steps == GOTEK_STEPS;
-}
-
-void drive_gotek_to(uint8_t cyl)
-{
-	for (int i = 0; i < cyl; i++)
-	{
-		step_pulse(true);
 	}
 	cur_phys_cyl = -1;
 	sleep_ms(SETTLE_MS);
+	return true;
 }
 
-bool drive_gotek_back(void)
+bool drive_back_to_track_0(void)
 {
-	for (int i = 0; (i < 260) && !drive_trk00(); i++)
+	/* TRK00 stays on until the head really leaves track 0: at the first step
+	 * for a real drive, which hadn't moved. */
+	for (int i = 0; (i <= 2 * BELOW_TRACK_0) && drive_trk00(); i++)
 	{
-		step_pulse(false);
+		find_step(true);
 	}
-	cur_phys_cyl = drive_trk00() ? 0 : -1;
-	sleep_ms(SETTLE_MS);
-	return cur_phys_cyl == 0;
+	if (drive_trk00())
+	{
+		cur_phys_cyl = -1;
+		return false;
+	}
+	return drive_recalibrate();
 }
 #endif
 
