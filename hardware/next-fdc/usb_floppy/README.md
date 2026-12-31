@@ -4,6 +4,8 @@
 
 Connect an old PC's **360K or 1.2M drive** to a modern PC, and use its discs like any other disc: open them, copy files, format them. No special software is needed on the PC. 3.5" drives work too, but for those a USB floppy drive does the same job.
 
+**To use it, read the [user manual](MANUAL.md).** This file is for building and developing it.
+
 It is a stand-alone binary for the Greaseweazle Next hardware. It makes the drive on the 34-way header appear as a **USB Mass Storage** device: 512-byte blocks, IBM PC MFM formats.
 
 - **Runs from RAM only.** It is loaded into SRAM over USB from BOOTSEL and never writes flash. The Greaseweazle Next firmware in flash is untouched. Power-cycle the board, or hold MODE for 2 s, to get it back.
@@ -60,7 +62,7 @@ Unmount the disc first, then any of these:
 
 | Feature | Behaviour |
 |---|---|
-| Formats | IBM MFM, 512-byte sectors numbered from 1, up to 24 per track: 1.2M, 360K, 320K, 180K, 160K, 1.44M, 720K and similar, including the Spectrum +3's 180K (40 × 1 × 9) |
+| Formats | IBM MFM, 512-byte sectors numbered from 1, up to 24 per track: 1.2M, 360K, 320K, 180K, 160K, 1.44M, 720K and similar, other makers' early DOS formats (80 tracks in double density, 10 sectors), including the Spectrum +3's 180K (40 × 1 × 9) |
 | The drive | Found by itself, however it is connected: see below |
 | Detection | Spindle speed from INDEX. Data rate tried in turn: 500 then 250 kbit/s at 300 rpm, or 500 then 300 kbit/s at 360 rpm. Sectors per track and sides from cylinder 0. Cylinders from the boot sector's BPB if it is sane, or for DOS 1 discs from the first byte of the FAT, otherwise by probing cylinders 79 and 39 |
 | 5.25" drives | 40 or 80 tracks, the speed, pin 2 and double stepping are worked out: see below |
@@ -92,7 +94,7 @@ It takes about half a second for each place with no drive. A drive that is plugg
 - **A 360K disc in a 1.2M drive** is read and written with two steps for each track. That is found from the disc: its cylinder 1 is under the drive's track 2.
 - **The data rate** of such a disc is 300 kbit/s there, as the drive turns at 360 rpm. A drive that slows to 300 rpm for double density works too.
 - **Pin 2 (density)** is high for high density in a 360 rpm drive, as the Panasonic JU-475's manual has it, and low in others. Set `density` if yours wants the opposite.
-- **DOS 1 discs (160K and 320K)** are found, but Linux only mounts them with `mount -t msdos -o dos1xfloppy`.
+- **DOS 1 discs (160K and 320K)** are found, but Linux only mounts DOS 1.1's, with `mount -t msdos -o dos1xfloppy`, and not DOS 1.0's. Discs that a modern system can't open are left to the Greaseweazle. See the [manual](MANUAL.md#5-old-dos-discs-on-linux); `tests/hardware/tools/linux_mount_check.py` on the branch `test-code` measures it.
 
 > **Writing a 360K disc in a 1.2M drive:** its head writes a track half as wide. If the disc was written in a 360K drive before, the old track's edges stay beside the new one, and a real 360K drive may then read neither. Use a 360K drive for discs that must go back to an old PC, or a blank disc that no 360K drive has written to. To be safe, set `read_only=on`.
 
@@ -199,6 +201,7 @@ The rest of the firmware isn't told of the change, so it has to notice by itself
 | `src/gotek.c` | The development build's Gotek commands |
 | `src/config.h` | Build-time settings |
 | `web/index.html` | The settings page |
+| `MANUAL.md` | The user manual. Its picture of the page comes from `test_page.js` (`PAGE_SHOT`) |
 | `tools/usbfloppy.py` | The same on the command line |
 | `scripts/load.sh` | Load into RAM, through the repository's `flash.sh` |
 | `scripts/greaseweazle.sh` | Back to the Greaseweazle firmware, over USB |

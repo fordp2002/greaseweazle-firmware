@@ -671,10 +671,15 @@ static void check_format(const char *what, int cyls, int heads, int spt, uint32_
 	CHECK(command("info") && replied("bad_sectors=0\n"), "%s: info: %s", what, reply);
 }
 
-/* DOS 1: no parameter block, but the size's byte in the FAT */
+/* DOS 1: no parameter block, but the size's byte in the FAT. The boot sectors
+ * begin as DOS 1.00's (which knew only 160K) and 1.10's do. */
 static void dos1_image(uint32_t blocks, uint8_t media)
 {
+	static const uint8_t dos100[32] = "\xEB\x2F\x14\0\0\0\x60\0 7-May-81";
+	static const uint8_t dos110[32] = "\xEB\x27\x90\x08\0\x14";
+
 	fill_image(blocks, false, 0, 0);
+	memcpy(image, (blocks == 320) ? dos100 : dos110, 32);
 	image[512] = media;
 	image[513] = 0xFF;
 	image[514] = 0xFF;
@@ -972,10 +977,60 @@ static void test_gotek(void)
 	CHECK(command("gotek") && replied("slot=928\n") && (sim.furthest < 40), "40 tracks: %s", reply);
 }
 
+/* Other makers' DOS machines: 80 tracks in double density, one-sided or not,
+ * and 10 sectors. With a parameter block, and with nothing to go by. */
+static void test_early_dos(void)
+{
+	static const struct
+	{
+		int cyls;
+		int heads;
+		int spt;
+	} sizes[] =
+	{
+		{ 80, 1, 8 }, { 80, 1, 9 }, { 80, 1, 10 }, { 80, 2, 8 }, { 80, 2, 9 }, { 80, 2, 10 }, { 40, 1, 10 }, { 40, 2, 10 }
+	};
+	static const struct
+	{
+		int tracks;
+		uint32_t rpm;
+		uint32_t rpm_low;
+		uint32_t rate;
+	} drives[] =
+	{
+		{ 41, 300, 0, 250000 }, { 82, 300, 0, 250000 }, { 82, 360, 0, 300000 }, { 82, 360, 300, 250000 }
+	};
+	char what[80];
+
+	printf("5.25 inch: other makers' early DOS formats\n");
+	for (unsigned d = 0; d < sizeof(drives) / sizeof(drives[0]); d++)
+	{
+		for (unsigned f = 0; f < sizeof(sizes) / sizeof(sizes[0]); f++)
+		{
+			bool step = (sizes[f].cyls == 40) && (drives[d].tracks > 42);
+
+			if (sizes[f].cyls > drives[d].tracks)
+			{
+				continue;
+			}
+			for (int bpb = 0; bpb < 2; bpb++)
+			{
+				snprintf(what, sizeof(what), "%d x %d x %d, drive %u, %s", sizes[f].cyls, sizes[f].heads, sizes[f].spt, d, bpb ? "BPB" : "no BPB");
+				start(drives[d].tracks, 2, drives[d].rpm);
+				sim.rpm_low = drives[d].rpm_low;
+				sim.track_step = step ? 2 : 1;
+				fill_image((uint32_t)(sizes[f].cyls * sizes[f].heads * sizes[f].spt), bpb != 0, (uint16_t)sizes[f].spt, (uint16_t)sizes[f].heads);
+				check_format(what, sizes[f].cyls, sizes[f].heads, sizes[f].spt, drives[d].rate, step);
+			}
+		}
+	}
+}
+
 static void test_all(void)
 {
 	test_gotek();
 	test_525();
+	test_early_dos();
 	test_blank_sizes();
 	test_settings();
 	test_mode_button();
