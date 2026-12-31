@@ -18,6 +18,7 @@ Tests of Greaseweazle firmware on real hardware: a Greaseweazle (today the V4.1 
 | `tools/apple2_gotek.py` | Apple II GCR on the Gotek (2.15): reads a test slot with 64, 65, 74 and 82, or takes a scratch slot through 75, 83 and 66, each checked by 64, 74, 82 and stock flux (82 and 83 only on the FDC image) | Yes |
 | `tools/apple2_splice.py` | Where Write Sectors FDC (83) splices an Apple sector, measured from flux (FDC image) | Yes |
 | `tools/make_usbfloppy_images.py` | Makes the old PC discs for the USB floppy | Yes |
+| `tools/linux_mount_check.py` | Starts Linux in a virtual machine with those discs as USB discs, and mounts, reads and writes each | Yes |
 | `tools/build_stick.py` | Builds both stick folders (or one, `--stick`) from the catalogues, checking every hash | Yes |
 | `staging-images/` | Drop new images here to be added (see its README) | Folder only |
 | `$GW_HWTEST_DIR` (default `~/fordp2002/gotek-tests`) | The **master test directory** on the test machine | No |
@@ -51,7 +52,7 @@ The pytest suite needs the **tests** stick. No test writes to Tricky's stick, an
 | 910–912 | scratch | Acorn: blank DFS SS, DFS DS, ADFS L |
 | 913–915 | scratch | The same three as HFE, built by `tools/make_hfe.py` |
 | 920–922 | scratch | PC: blank 720K, 1.2M, 1.44M |
-| 924–928 | scratch | For the USB floppy (branch `usb-floppy`) only, unknown to the tests here: two 360K discs and DOS 1's 320K and 160K as a 1.2M drive sees them (360 rpm, 300 kbit/s, two steps for each track, by `IMG.CFG`), and a 360K one as a 360K drive does. Made by `tools/make_usbfloppy_images.py` |
+| 924–929, 981–992 | scratch | For the USB floppy (branch `usb-floppy`) only, unknown to the tests here: early DOS discs from 160K to 800K, as a 1.2M drive sees them (360 rpm, 300 kbit/s, two steps for each of 40 tracks, by `IMG.CFG`), and one 360K disc (928) as a 360K drive does. Made by `tools/make_usbfloppy_images.py`; `tools/linux_mount_check.py` finds what Linux does with each |
 | 930–933 | scratch | ZX Spectrum: blank +3, +D, TR-DOS and Opus, built by `tools/make_images.py` |
 | 923 | scratch | PC: blank 1.68M |
 | 940 | scratch | Commodore: blank 1581 (`.d81`) |

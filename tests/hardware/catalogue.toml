@@ -71,11 +71,87 @@ bps = 512
 rpm = 360
 rate = 300
 
+[xt180::184320]
+cyls = 40
+heads = 1
+step = 2
+secs = 9
+bps = 512
+rpm = 360
+rate = 300
+
+[xt200::204800]
+cyls = 40
+heads = 1
+step = 2
+secs = 10
+bps = 512
+rpm = 360
+rate = 300
+
+[xt400::409600]
+cyls = 40
+heads = 2
+step = 2
+secs = 10
+bps = 512
+rpm = 360
+rate = 300
+
 [xt160::163840]
 cyls = 40
 heads = 1
 step = 2
 secs = 8
+bps = 512
+rpm = 360
+rate = 300
+
+# An 80-track, double-density disc of other makers' DOS, in a 1.2M drive.
+[dd8s::327680]
+cyls = 80
+heads = 1
+secs = 8
+bps = 512
+rpm = 360
+rate = 300
+
+[dd9s::368640]
+cyls = 80
+heads = 1
+secs = 9
+bps = 512
+rpm = 360
+rate = 300
+
+[dd10s::409600]
+cyls = 80
+heads = 1
+secs = 10
+bps = 512
+rpm = 360
+rate = 300
+
+[dd8::655360]
+cyls = 80
+heads = 2
+secs = 8
+bps = 512
+rpm = 360
+rate = 300
+
+[dd9::737280]
+cyls = 80
+heads = 2
+secs = 9
+bps = 512
+rpm = 360
+rate = 300
+
+[dd10::819200]
+cyls = 80
+heads = 2
+secs = 10
 bps = 512
 rpm = 360
 rate = 300
@@ -1323,16 +1399,16 @@ slot = 926
 id = "dos1-320k"
 file = "usbfloppy/dos1-320k.img"
 tag = "xt320"
-sha256 = "72ee18f5d3b68dba537c70c0a8657344d5b0f8af738f7984645f8b2d58f4e32a"
-notes = "DOS 1's 320K, in a 1.2M drive."
+sha256 = "57c2547fa70a49da6d842cabd6a9cf8922bef09997556462204cfc6f9cc7a8f6"
+notes = "DOS 1.10's 320K, in a 1.2M drive."
 
 [[usb_floppy]]
 slot = 927
 id = "dos1-160k"
 file = "usbfloppy/dos1-160k.img"
 tag = "xt160"
-sha256 = "f8fff29c421aeb90b6ade1c519c37a84a140f4313762f61fe8d0f8a32e057a57"
-notes = "DOS 1's 160K, one side, in a 1.2M drive."
+sha256 = "c42586836e93af3ccbbfc03c07f12fd1031504f10912342ca2f847dc4a3f2b3b"
+notes = "DOS 1.00's 160K, one side, in a 1.2M drive."
 
 [[usb_floppy]]
 slot = 928
@@ -1341,3 +1417,107 @@ file = "usbfloppy/pc-360k-300rpm.img"
 tag = "pc360"
 sha256 = "da4405ad7a197631126a9e1261e875682d37fbc98306fb1394a35cf3524edb9f"
 notes = "360K disc as a 360K drive sees it: 300 rpm, 250 kbit/s. Set drive=360 in the USB floppy, as a Gotek has no end stop at track 40."
+
+[[usb_floppy]]
+slot = 929
+id = "dos2-360k-unsigned"
+file = "usbfloppy/dos2-360k-unsigned.img"
+tag = "xt360"
+sha256 = "4481101e635433feb4b844f9100db27cc834dfc711b3e07c930a0c446651bb0c"
+notes = "DOS 2's 360K, without the 55 AA at the end of the boot sector: Linux mounts it, but doesn't offer it by itself."
+
+[[usb_floppy]]
+slot = 981
+id = "dos11-160k"
+file = "usbfloppy/dos11-160k.img"
+tag = "xt160"
+sha256 = "3bae97fa3d8ebcc9f03753c20ef13e8e3bde8ea3a1ec3bd6b4a4426763dbfa19"
+notes = "DOS 1.10's 160K. Linux mounts it with dos1xfloppy; the DOS 1.00 one (927) it doesn't."
+
+[[usb_floppy]]
+slot = 982
+id = "dos2-160k"
+file = "usbfloppy/dos2-160k.img"
+tag = "xt160"
+sha256 = "8b0f805af8df395b5e17548dd1370ea73465e87454990a135d721be06467d611"
+notes = "160K with a parameter block, as DOS 2 and later write."
+
+[[usb_floppy]]
+slot = 983
+id = "dos2-180k"
+file = "usbfloppy/dos2-180k.img"
+tag = "xt180"
+sha256 = "0e529e5f4590f1e01ddb9fa3626626e652025c74c6d27f329b86253297794b7b"
+notes = "DOS 2's 180K."
+
+[[usb_floppy]]
+slot = 984
+id = "dos2-320k"
+file = "usbfloppy/dos2-320k.img"
+tag = "xt320"
+sha256 = "15d5dc6a561c2555f73b63bc5c35e5266d462f46d5cffb72201fe1a2f3a6fd34"
+notes = "320K with a parameter block."
+
+[[usb_floppy]]
+slot = 985
+id = "dos2-200k"
+file = "usbfloppy/dos2-200k.img"
+tag = "xt200"
+sha256 = "b4bc49caa03ea848daf4af3c49392cc4833f38bf9acce994c09341979694ad73"
+notes = "10 sectors, one side: special formatting programs."
+
+[[usb_floppy]]
+slot = 986
+id = "dos2-400k"
+file = "usbfloppy/dos2-400k.img"
+tag = "xt400"
+sha256 = "39111fa6b7af27a5caa6f58a1eaa22451a1b761148afada672921c76c3454fa3"
+notes = "10 sectors, two sides."
+
+[[usb_floppy]]
+slot = 987
+id = "dos2-320k-80t"
+file = "usbfloppy/dos2-320k-80t.img"
+tag = "dd8s"
+sha256 = "f14e33732d9c8ff0eea96bae8124d6773a681ffea6962212372506914ad6326e"
+notes = "80 tracks, one side, 8 sectors."
+
+[[usb_floppy]]
+slot = 988
+id = "dos2-360k-80t"
+file = "usbfloppy/dos2-360k-80t.img"
+tag = "dd9s"
+sha256 = "e0b79c37242f6b58348a9af67874b46f5d532dd000cda0a52be4e9a53aad98c6"
+notes = "80 tracks, one side, 9 sectors."
+
+[[usb_floppy]]
+slot = 989
+id = "dos2-400k-80t"
+file = "usbfloppy/dos2-400k-80t.img"
+tag = "dd10s"
+sha256 = "e3ed0172d52e4b1b92d3a39e0f12eeccf2cf6a26ce3af315df3408bf0e1b7c8a"
+notes = "80 tracks, one side, 10 sectors: the DEC Rainbow's shape, but not its file system."
+
+[[usb_floppy]]
+slot = 990
+id = "dos2-640k"
+file = "usbfloppy/dos2-640k.img"
+tag = "dd8"
+sha256 = "3498be586c6335f5729686a94042d5dd292982ef995d58a75983b1351f02b193"
+notes = "80 tracks, 8 sectors."
+
+[[usb_floppy]]
+slot = 991
+id = "dos2-720k"
+file = "usbfloppy/dos2-720k.img"
+tag = "dd9"
+sha256 = "10832a5d4a15e403cfdaded48e0ef665e254bc7071f8dfd84441e92a0bca6944"
+notes = "5.25 inch 720K."
+
+[[usb_floppy]]
+slot = 992
+id = "dos2-800k"
+file = "usbfloppy/dos2-800k.img"
+tag = "dd10"
+sha256 = "4428b1aed5050016b3e4bea144eeee22b621e1b551cd23ab5bf7e1753083dc06"
+notes = "80 tracks, 10 sectors."

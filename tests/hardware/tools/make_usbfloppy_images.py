@@ -6,8 +6,14 @@ SPDX-License-Identifier: MIT
 Into $GW_HWTEST_DIR/images/usbfloppy/: small DOS discs, each with a file that
 fills most of it. Every sector of that file names its disc and its place, so
 a sector from the wrong disc, track or side shows at once. The rest is free,
-for writing files. The 320K and 160K ones are DOS 1's: no parameter block in
-the boot sector, only the first byte of the FAT to know them by.
+for writing files.
+
+The boot sectors differ as the real ones do, because PCs of today go by them:
+DOS 1.00 and 1.10 have no parameter block, only the first byte of the FAT to
+know the disc by. The formats of IBM's DOS (160K to 360K) are as Linux's own
+table and Microsoft's have them. Of the others, only the sectors, sides and
+tracks are known: the sizes of the FAT and so on are likely ones, not taken
+from real discs.
 
 Nothing that exists is replaced. Prints each file's SHA-256, for the
 [[usb_floppy]] entries of catalogue.toml.
@@ -24,24 +30,68 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from hwtest.catalogue import master_dir, sha256  # noqa: E402
 
 SECTOR = 512
-#        heads, sectors, media, sectors per cluster, per FAT, root entries, DOS 2 or later
-LAYOUTS = {360: (2, 9, 0xFD, 2, 2, 112, True),
-           320: (2, 8, 0xFF, 2, 1, 112, False),
-           160: (1, 8, 0xFE, 1, 1, 64, False)}
-DISCS = {"xt-360k-a": 360, "xt-360k-b": 360, "dos1-320k": 320, "dos1-160k": 160,
-         "pc-360k-300rpm": 360}
+#        tracks, heads, sectors, media, sectors per cluster, per FAT, root entries
+LAYOUTS = {"160k": (40, 1, 8, 0xFE, 1, 1, 64),
+           "180k": (40, 1, 9, 0xFC, 1, 2, 64),
+           "320k": (40, 2, 8, 0xFF, 2, 1, 112),
+           "360k": (40, 2, 9, 0xFD, 2, 2, 112),
+           "200k": (40, 1, 10, 0xFC, 1, 2, 64),
+           "400k": (40, 2, 10, 0xFD, 2, 2, 112),
+           "320k-80t": (80, 1, 8, 0xFA, 2, 1, 112),
+           "360k-80t": (80, 1, 9, 0xF8, 2, 2, 112),
+           "400k-80t": (80, 1, 10, 0xFA, 1, 3, 96),
+           "640k": (80, 2, 8, 0xFB, 2, 2, 112),
+           "720k": (80, 2, 9, 0xF9, 2, 3, 112),
+           "800k": (80, 2, 10, 0xF9, 2, 3, 112)}
+# The start of the boot sector: "1.00" and "1.10" as on IBM's discs of these
+# versions; "2" has a parameter block; "2 unsigned" lacks 55 AA at the end;
+# "5" has the serial number and FAT12 as well.
+DISCS = {"xt-360k-a": ("360k", "5"), "xt-360k-b": ("360k", "5"),
+         "dos1-320k": ("320k", "1.10"), "dos1-160k": ("160k", "1.00"),
+         "pc-360k-300rpm": ("360k", "5"),
+         "dos2-360k-unsigned": ("360k", "2 unsigned"),
+         "dos11-160k": ("160k", "1.10"), "dos2-160k": ("160k", "2"),
+         "dos2-180k": ("180k", "2"), "dos2-320k": ("320k", "2"),
+         "dos2-200k": ("200k", "2"), "dos2-400k": ("400k", "2"),
+         "dos2-320k-80t": ("320k-80t", "2"), "dos2-360k-80t": ("360k-80t", "2"),
+         "dos2-400k-80t": ("400k-80t", "2"), "dos2-640k": ("640k", "2"),
+         "dos2-720k": ("720k", "2"), "dos2-800k": ("800k", "2")}
 DATE = struct.pack("<HH", 12 << 11, (2026 - 1980) << 9 | 12 << 5 | 31)   # noon, 31 Dec 2026
 
 
-def make(name, kb):
-    heads, spt, media, spc, spf, root, bpb = LAYOUTS[kb]
-    total = 40 * heads * spt
+def boot_start(kind, rng, layout):
+    """The boot sector's first bytes. No code: these discs don't start a PC."""
+    tracks, heads, spt, media, spc, spf, root = layout
+    if kind == "1.00":
+        return bytes.fromhex("EB2F140000006000") + b" 7-May-81"
+    if kind == "1.10":
+        return bytes.fromhex("EB2790080014")
+    old = kind != "5"
+    block = struct.pack("<3s8sHBHBHHBHHHH", b"\xeb\x2c\x90" if old else b"\xeb\x3c\x90",
+                        b"IBM  2.0" if old else b"MSDOS5.0", SECTOR, spc, 1, 2, root,
+                        tracks * heads * spt, media, spf, spt, heads, 0)
+    if not old:
+        block += struct.pack("<HIBBBI11s8s", 0, 0, 0, 0, 0x29, rng.getrandbits(32),
+                             b"NO NAME    ", b"FAT12   ")
+    return block
+
+
+def data_area(name):
+    """The first sector of the disc's file, and its length in sectors."""
+    tracks, heads, spt, _, spc, spf, root = LAYOUTS[DISCS[name][0]]
+    first = 1 + 2 * spf + root * 32 // SECTOR
+    return first, (tracks * heads * spt - first) // spc * 4 // 5 * spc
+
+
+def make(name):
+    layout, kind = LAYOUTS[DISCS[name][0]], DISCS[name][1]
+    tracks, heads, spt, media, spc, spf, root = layout
+    total = tracks * heads * spt
     rng = random.Random(name)
     disc = bytearray(total * SECTOR)
-    if bpb:
-        disc[0:62] = struct.pack("<3s8sHBHBHHBHHHIIBBBI11s8s", b"\xeb\x3c\x90", b"MSDOS5.0",
-                                 SECTOR, spc, 1, 2, root, total, media, spf, spt, heads, 0, 0,
-                                 0, 0, 0x29, rng.getrandbits(32), b"NO NAME    ", b"FAT12   ")
+    start = boot_start(kind, rng, layout)
+    disc[:len(start)] = start
+    if kind in ("2", "5"):
         disc[510:512] = b"\x55\xaa"
     root_at = 1 + 2 * spf
     data_at = root_at + root * 32 // SECTOR
@@ -73,11 +123,11 @@ def make(name, kb):
 def main():
     folder = os.path.join(master_dir(), "images", "usbfloppy")
     os.makedirs(folder, exist_ok=True)
-    for name, kb in DISCS.items():
+    for name in DISCS:
         path = os.path.join(folder, name + ".img")
         if not os.path.exists(path):
             with open(path, "xb") as f:
-                f.write(make(name, kb))
+                f.write(make(name))
             os.chmod(path, 0o444)
         print(f"{sha256(path)}  usbfloppy/{name}.img")
 
