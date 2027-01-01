@@ -76,7 +76,7 @@ def build(name, a):
         total += os.path.getsize(dst)
         manifest.append(f"{i.slot:5d}  {i.stick_name:14s} {i.role:8s} {i.format.name:9s} "
                         f"{i.id}  {i.title!r}  {i.sha256}")
-    for i in cat.usb_floppy:
+    for i in cat.usb_floppy + cat.usb_blank:
         shutil.copyfile(i.path, os.path.join(stick, i.stick_name))
         manifest.append(f"{i.slot:5d}  {i.stick_name:14s} for the USB floppy  {i.id}  {i.sha256}")
     with open(os.path.join(stick, "MANIFEST.txt"), "w", newline="\n") as f:
@@ -90,7 +90,7 @@ def build(name, a):
         n = sum(1 for i in cat.images if i.role == role)
         print(f"  {role:8s} {n}")
     if cat.usb_floppy:
-        print(f"  USB floppy {len(cat.usb_floppy)} more")
+        print(f"  USB floppy {len(cat.usb_floppy + cat.usb_blank)} more")
     if others:
         print(f"  Other files left in the folder (not from the catalogue): {others}")
     if new_digest != old_digest and name == "tests" and not a.keep_state:

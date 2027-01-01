@@ -299,23 +299,25 @@ class Gotek:
         Direct Access answers there. Otherwise the stock route. (Stock
         FlashFloppy ignores the steps below track 0, and the Greaseweazle
         then re-finds track 0, so trying is safe. The version string can't
-        tell: DA mode reports only 11 characters, "FF-3.44-dan".)"""
+        tell: DA mode reports only 11 characters, "FF-3.44-dan".)
+
+        The stock route comes second because an image may have an end stop
+        (max-cyl in IMG.CFG). The head then stays short of cylinder 254, and
+        as many steps back would go far below track 0."""
+        if n and self.firmware >= (2, 3):
+            self._set_min_cyl(-n)      # the next seek re-initialises from track 0
+            self.unit.seek(0, 0)
+            self.route = negative_route(n)
+            try:
+                self.ff_version = self.status().fw_ver
+                self.unit.seek(0, 0)
+                return
+            except (GotekError, gl.LogicalError):
+                self._set_min_cyl(0)   # re-initialises: finds track 0 again
+                self.unit.seek(0, 0)
         self.route = STOCK
-        st = self.status()
-        self.ff_version = st.fw_ver
+        self.ff_version = self.status().fw_ver
         self.unit.seek(0, 0)
-        if not (n and self.firmware >= (2, 3)):
-            return
-        self._set_min_cyl(-n)      # the next seek re-initialises from track 0
-        self.unit.seek(0, 0)
-        self.route = negative_route(n)
-        try:
-            self.status()
-            self.unit.seek(0, 0)
-        except (GotekError, gl.LogicalError):
-            self.route = STOCK
-            self._set_min_cyl(0)   # re-initialises: finds track 0 again
-            self.unit.seek(0, 0)
 
     # --- Direct Access ---------------------------------------------------
 

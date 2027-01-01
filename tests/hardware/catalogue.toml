@@ -22,8 +22,8 @@
 #   0    a disc no test writes: where a Gotek may land after a restart
 #   1xx  Acorn       2xx  PC       3xx  ZX Spectrum
 #   4xx  Commodore   5xx  Apple    (kept for them)
-#   9xx  scratch: 91x Acorn, 92x PC (924-928 for the USB floppy), 93x Spectrum, 94x Commodore, 95x Apple,
-#        96x Atari, 97x Dragon and CoCo, 98x PC-98
+#   9xx  scratch: 91x Acorn, 92x PC (924-929 for the USB floppy), 93x Spectrum, 94x Commodore, 95x Apple,
+#        96x Atari, 97x Dragon and CoCo, 98x PC-98 (981-996 for the USB floppy)
 # Tricky's stick has nothing past 436, so no test can write to it.
 
 [stick]
@@ -164,6 +164,49 @@ secs = 9
 bps = 512
 rpm = 300
 rate = 250
+
+# Unformatted discs (our FlashFloppy only). Each track is noise until it has
+# been formatted.
+[b1200::1228800]
+cyls = 80
+heads = 2
+secs = 15
+bps = 512
+rpm = 360
+rate = 500
+blank = yes
+
+[b1440::1474560]
+cyls = 80
+heads = 2
+secs = 18
+bps = 512
+rpm = 300
+rate = 500
+blank = yes
+
+# 40 tracks in a 1.2M drive: nothing between them, either.
+[b360x::368640]
+cyls = 40
+heads = 2
+step = 2
+secs = 9
+bps = 512
+rpm = 360
+rate = 300
+off-track = blank
+blank = yes
+
+# In a 360K drive, whose head stops at track 41
+[b360p::368640]
+cyls = 40
+heads = 2
+secs = 9
+bps = 512
+rpm = 300
+rate = 250
+max-cyl = 41
+blank = yes
 """
 
 [formats.dfs-ss80]
@@ -1521,3 +1564,35 @@ file = "usbfloppy/dos2-800k.img"
 tag = "dd10"
 sha256 = "4428b1aed5050016b3e4bea144eeee22b621e1b551cd23ab5bf7e1753083dc06"
 notes = "80 tracks, 10 sectors."
+
+[[usb_blank]]
+slot = 993
+id = "blank-1200k"
+file = "usbfloppy/blank-1200k.img"
+tag = "b1200"
+sha256 = "9d1d5f6848d0b2dcf38a6f241fd3b0a9c85a4cc274d27ebd670dfb5414b95b73"
+notes = "Unformatted, in a 1.2M drive."
+
+[[usb_blank]]
+slot = 994
+id = "blank-1440k"
+file = "usbfloppy/blank-1440k.img"
+tag = "b1440"
+sha256 = "0852397ef30022ed68f946bbe683adecde568dec6942fe8fefaa900780d82e83"
+notes = "Unformatted, in a 1.44M drive."
+
+[[usb_blank]]
+slot = 995
+id = "blank-360k-xt"
+file = "usbfloppy/blank-360k-xt.img"
+tag = "b360x"
+sha256 = "55efb74235483ae675b248d11a031772103aad4704a5de679f40400d2e252be2"
+notes = "Unformatted, in a 1.2M drive, for 360K: set blank=360 in the USB floppy. What is written between the 40 tracks is dropped."
+
+[[usb_blank]]
+slot = 996
+id = "blank-360k-pc"
+file = "usbfloppy/blank-360k-pc.img"
+tag = "b360p"
+sha256 = "55efb74235483ae675b248d11a031772103aad4704a5de679f40400d2e252be2"
+notes = "Unformatted, in a 360K drive, whose head stops at track 41."

@@ -15,8 +15,11 @@ table and Microsoft's have them. Of the others, only the sectors, sides and
 tracks are known: the sizes of the FAT and so on are likely ones, not taken
 from real discs.
 
+And unformatted discs, which need blank = yes in IMG.CFG and our FlashFloppy
+(branch drive-simulation, 3.44-d9s).
+
 Nothing that exists is replaced. Prints each file's SHA-256, for the
-[[usb_floppy]] entries of catalogue.toml.
+[[usb_floppy]] and [[usb_blank]] entries of catalogue.toml.
 
 Usage: python3 tools/make_usbfloppy_images.py
 """
@@ -56,6 +59,10 @@ DISCS = {"xt-360k-a": ("360k", "5"), "xt-360k-b": ("360k", "5"),
          "dos2-320k-80t": ("320k-80t", "2"), "dos2-360k-80t": ("360k-80t", "2"),
          "dos2-400k-80t": ("400k-80t", "2"), "dos2-640k": ("640k", "2"),
          "dos2-720k": ("720k", "2"), "dos2-800k": ("800k", "2")}
+# Unformatted discs: sides of tracks, and sectors on each
+BLANKS = {"blank-1200k": (160, 15), "blank-1440k": (160, 18),
+          "blank-360k-xt": (80, 9), "blank-360k-pc": (80, 9)}
+BLANK_MARK = b"FF-UNFORMATTED!\n"      # FlashFloppy's, in a track's first sector
 DATE = struct.pack("<HH", 12 << 11, (2026 - 1980) << 9 | 12 << 5 | 31)   # noon, 31 Dec 2026
 
 
@@ -126,14 +133,21 @@ def make(name):
     return bytes(disc)
 
 
+def make_blank(name):
+    sides, spt = BLANKS[name]
+    # What follows the mark should never be read: it isn't zeros, so that it shows
+    track = BLANK_MARK + b"never formatted " * ((spt * SECTOR - len(BLANK_MARK)) // 16)
+    return track * sides
+
+
 def main():
     folder = os.path.join(master_dir(), "images", "usbfloppy")
     os.makedirs(folder, exist_ok=True)
-    for name in DISCS:
+    for name in [*DISCS, *BLANKS]:
         path = os.path.join(folder, name + ".img")
         if not os.path.exists(path):
             with open(path, "xb") as f:
-                f.write(make(name))
+                f.write(make_blank(name) if name in BLANKS else make(name))
             os.chmod(path, 0o444)
         print(f"{sha256(path)}  usbfloppy/{name}.img")
 

@@ -241,6 +241,9 @@ class Catalogue:
         self.images.sort(key=lambda i: i.slot)
         self.usb_floppy = ([UsbFloppyImage(**d) for d in raw.get("usb_floppy", [])]
                            if stick == "tests" else [])
+        # Unformatted ones, apart as they have nothing to read
+        self.usb_blank = ([UsbFloppyImage(**d) for d in raw.get("usb_blank", [])]
+                          if stick == "tests" else [])
         self.by_slot = {i.slot: i for i in self.images}
         self.by_id = {i.id: i for i in self.images}
         for f in self.formats.values() if stick == "tests" else ():
@@ -264,7 +267,7 @@ class Catalogue:
     def problems(self, check_hashes=True):
         """Everything wrong with the catalogue or the library, as text."""
         out = []
-        slots = sorted(i.slot for i in self.images + self.usb_floppy)
+        slots = sorted(i.slot for i in self.images + self.usb_floppy + self.usb_blank)
         if len(set(slots)) != len(slots):
             out.append("duplicate slot numbers")
         if not slots or slots[0] != 0 or slots[-1] > MAX_SLOT:
@@ -275,12 +278,12 @@ class Catalogue:
             out.append("only the tests stick may have scratch slots")
         if len(self.by_id) != len(self.images):
             out.append("duplicate image ids")
-        for i in self.usb_floppy:
+        for i in self.usb_floppy + self.usb_blank:
             if not 900 <= i.slot <= MAX_SLOT:
                 out.append(f"slot {i.slot}: the USB floppy's discs are scratch ones, 9xx")
             if f"[{i.tag}" not in self.stick["img_cfg"]:
                 out.append(f"slot {i.slot}: no {i.tag} in IMG.CFG")
-        for i in self.images + self.usb_floppy:
+        for i in self.images + self.usb_floppy + self.usb_blank:
             if isinstance(i, Image) and i.role not in ROLES:
                 out.append(f"slot {i.slot}: unknown role {i.role!r}")
             if not os.path.exists(i.path):

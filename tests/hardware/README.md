@@ -54,6 +54,7 @@ The pytest suite needs the **tests** stick. No test writes to Tricky's stick, an
 | 913–915 | scratch | The same three as HFE, built by `tools/make_hfe.py` |
 | 920–922 | scratch | PC: blank 720K, 1.2M, 1.44M |
 | 924–929, 981–992 | scratch | For the USB floppy (branch `usb-floppy`) only, unknown to the tests here: early DOS discs from 160K to 800K, as a 1.2M drive sees them (360 rpm, 300 kbit/s, two steps for each of 40 tracks, by `IMG.CFG`), and one 360K disc (928) as a 360K drive does. Made by `tools/make_usbfloppy_images.py`; `tools/linux_mount_check.py` finds what Linux does with each |
+| 993–996 | scratch | For the USB floppy only: unformatted discs (1.2M, 1.44M, 360K in a 1.2M drive, and 360K in a 360K drive that stops at track 41), for formatting. They need our FlashFloppy `3.44-d9s`; others show a formatted disc. Made by `tools/make_usbfloppy_images.py` |
 | 930–933 | scratch | ZX Spectrum: blank +3, +D, TR-DOS and Opus, built by `tools/make_images.py` |
 | 923 | scratch | PC: blank 1.68M |
 | 940 | scratch | Commodore: blank 1581 (`.d81`) |
