@@ -269,6 +269,7 @@ static void test_unformatted(void)
 {
 	uint8_t blk[MFM_SECTOR_SIZE];
 	floppy_sense_t s;
+	floppy_info_t info;
 
 	printf("Blank disc: reported as 1.44M, a written track gets formatted\n");
 	start(80, 2, 300);
@@ -285,6 +286,11 @@ static void test_unformatted(void)
 	CHECK(sim_decode_track(0, 1, 18, trackbuf) == 0x3FFFFu, "c0 h1 not formatted");
 	CHECK(memcmp(trackbuf, &expect[18u * MFM_SECTOR_SIZE], 18u * MFM_SECTOR_SIZE) == 0, "c0 h1 contents");
 	CHECK(sim.track[0][0].ncells == 0, "c0 h0 should still be blank");
+	floppy_get_info(&info);
+	CHECK(!info.formatted, "blank until its first track is written");
+	CHECK(floppy_write_block(0, blk, &s) && floppy_flush(&s), "write 0");
+	floppy_get_info(&info);
+	CHECK(info.formatted, "still said to be blank after track 0 was formatted");
 }
 
 static void test_write_protect(void)

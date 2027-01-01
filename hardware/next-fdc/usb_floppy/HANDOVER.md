@@ -17,7 +17,8 @@ Design notes and bring-up plan. Read this first, then `README.md` (the user-faci
 | Firmware builds | ✅ Both boards (`gw_next`, `breadboard`), no warnings. ~328 KB of 520 KB SRAM |
 | UF2 | ✅ Loads at 0x20000000, family RP2350 ARM secure (0xE48BFF59) |
 | Host tests | ✅ `make -C tests/host test`: MFM codec, PIO model, and the block layer against a simulated drive |
-| **Gotek, 1.44M** | ✅ 31 Dec 2026, the first version: whole disc read, writes, FAT12 with Linux. Not yet: changes of image, back to the Greaseweazle, MODE when busy |
+| **Gotek, 1.44M** | ✅ 31 Dec 2026, the first version: whole disc read, writes, FAT12 with Linux. Not yet: MODE when busy |
+| **Gotek, 1.2M, damaged and blank discs** | ✅ 1 Jan 2027: a whole 1.2M disc read and written; a 720K disc with 13 bad sectors; blank discs formatted as 360K (two steps for each track, and with an end stop at track 41), 720K, 1.2M and 1.44M. All checked with `gw` |
 | **Real drives, 5.25"** | ❌ Never run. Host tests only |
 | Changed when added to the repository | The purpose is old PCs' 360K and 1.2M drives on a modern PC (README). Settings over a USB serial port. The module's LED (GPIO45) is active low; `load.sh` goes through `flash.sh`; the drive is found, and a change of disc noticed, as the Greaseweazle Logical firmware does it (README); built by `build.sh --board next` |
 

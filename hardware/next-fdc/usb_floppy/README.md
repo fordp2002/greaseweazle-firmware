@@ -14,14 +14,15 @@ It is a stand-alone binary for the Greaseweazle Next hardware. It makes the driv
 
 ## Status
 
-31 December 2026:
+1 January 2027:
 
 | What | State |
 |---|---|
 | On a Gotek, 1.44M (the first version) | Whole disc read (22 kB/s) and written (8 kB/s), FAT12 made and files copied with Linux: all right |
 | On a Gotek: 18 DOS discs, 160K to 800K, in Linux | Seen, mounted, read and written, except DOS 1.0's, which Linux can only copy (`tests/hardware/usb_floppy` on the branch `test-code`) |
 | On a Gotek: discs changed with its buttons, read only, back to the Greaseweazle by command | Right. Linux notices a change in 7 to 12 s |
-| The settings page, 1.2M, blank and damaged discs, the MODE button when busy | Host tests only |
+| On a Gotek: 1.2M, a damaged 720K disc, and blank discs formatted as 360K (in a 1.2M drive, and in a 360K one that stops at track 41), 720K, 1.2M and 1.44M (1 January 2027) | Right, and `gw` read the same from the discs afterwards |
+| The settings page, the MODE button when busy | Host tests only |
 | A real drive | Not yet |
 | Windows, macOS | Not tried |
 

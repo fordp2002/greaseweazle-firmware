@@ -484,6 +484,7 @@ static bool write_side(uint8_t cyl, uint8_t head)
 	if ((cyl == 0) && (head == 0))
 	{
 		remember_disc(sd->data, want);
+		disk.formatted = true;
 	}
 	sd->written = 0;
 	sd->dirty = false;
